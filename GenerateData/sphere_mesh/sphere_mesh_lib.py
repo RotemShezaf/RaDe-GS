@@ -342,6 +342,37 @@ def force_relax_sphere(V: np.ndarray, n_iters: int = 200,
     return V, F
 
 
+# --- sphere_iso production settings (Phase-1 benchmark, 2026-07-25) --------
+# 12-level ladder (Q2): the 10 doubling levels + two new coarse levels.
+ISO_TARGETS: Tuple[int, ...] = DEFAULT_TARGETS + (425, 212)
+ISO_FORCE_ITERS = 200        # benchmark winner (worst-seed CV 0.073-0.078)
+ISO_FIB_JITTER = 0.15        # fib-init jitter, in units of the lattice spacing
+ISO_EDGE_CV_MAX = 0.10       # HARD gate (Q14): edge-length CV < 10%
+ISO_MIN_ANGLE_DEG = 25.0     # HARD gate (Q15): worst passing combo was 31.4deg
+
+
+def build_iso_base(target: int, rng: np.random.Generator,
+                   base_mode: str = "iso_force_rand",
+                   n_iters: int = ISO_FORCE_ITERS
+                   ) -> Tuple[np.ndarray, np.ndarray]:
+    """Isotropic sphere mesh at EXACTLY ``target`` vertices (every point of a
+    spherical point set is a hull vertex, so force relaxation preserves the
+    count). ``iso_force_rand`` = i.i.d. random init (production default:
+    independent random topology per seed); ``iso_force_fib`` = jittered
+    Fibonacci-lattice init (tighter CV, seeds share the spiral backbone)."""
+    if base_mode == "iso_force_rand":
+        V0 = _project_unit(rng.normal(size=(int(target), 3)))
+    elif base_mode == "iso_force_fib":
+        from scipy.spatial import cKDTree
+        fib = fibonacci_sphere(int(target))
+        h = float(np.mean(cKDTree(fib).query(fib, k=2)[0][:, 1]))
+        V0 = _project_unit(fib + rng.normal(0.0, ISO_FIB_JITTER * h,
+                                            size=fib.shape))
+    else:
+        raise ValueError(f"unknown iso base_mode {base_mode!r}")
+    return force_relax_sphere(V0, n_iters=int(n_iters))
+
+
 # ---------------------------------------------------------------------------
 #  Isotropy + topology-variance metrics (sphere_iso track)
 # ---------------------------------------------------------------------------
@@ -581,6 +612,47 @@ def check_level_quality(V: np.ndarray, F: np.ndarray, target: int,
     return rep
 
 
+def check_level_quality_iso(V: np.ndarray, F: np.ndarray, target: int,
+                            count_tol: float = DEFAULT_COUNT_TOL,
+                            edge_cv_max: float = ISO_EDGE_CV_MAX,
+                            min_angle_deg: float = ISO_MIN_ANGLE_DEG) -> Dict:
+    """sphere_iso gate: the base topology gate PLUS hard edge-length-CV and
+    min-face-angle thresholds (Q14/Q15). All three isotropy metrics are
+    reported (Q3); max-dev and max/min stay warn-only."""
+    rep = check_level_quality(V, F, target, count_tol)
+    rep.update(edge_length_metrics(V, F))
+    rep["valence_hist"] = valence_histogram(V, F)
+    rep["edge_cv_gate"] = float(edge_cv_max)
+    rep["min_angle_gate_deg"] = float(min_angle_deg)
+    rep["pass"] = bool(rep["pass"]
+                       and rep["edge_cv"] <= edge_cv_max
+                       and rep["min_angle_deg"] >= min_angle_deg)
+    return rep
+
+
+def build_level_iso(shape_idx: int, level_idx: int, target: int,
+                    base_mode: str, n_iters: int = ISO_FORCE_ITERS,
+                    count_tol: float = DEFAULT_COUNT_TOL,
+                    max_attempts: int = DEFAULT_MAX_ATTEMPTS
+                    ) -> Tuple[np.ndarray, np.ndarray, Dict]:
+    """Build one iso level (retry with a bumped child seed on gate failure;
+    a retry re-draws the random init, which is the whole state here)."""
+    last = None
+    for attempt in range(max_attempts):
+        rng = _rng(shape_idx, level_idx, attempt)
+        V, F = build_iso_base(target, rng, base_mode, n_iters)
+        rep = check_level_quality_iso(V, F, target, count_tol)
+        rep["attempt"] = attempt
+        rep["base_points"] = int(target)
+        if rep["pass"]:
+            return V, F, rep
+        last = rep
+    raise RuntimeError(
+        f"{shape_name(shape_idx)} level_{level_idx} (target {target}, "
+        f"{base_mode}) failed the iso quality gate after {max_attempts} "
+        f"attempts; last report: {last}")
+
+
 # ---------------------------------------------------------------------------
 #  Analytic geodesic + FPS
 # ---------------------------------------------------------------------------
@@ -718,14 +790,22 @@ def build_shape(shape_idx: int, out_root: Path,
                 max_attempts: int = DEFAULT_MAX_ATTEMPTS,
                 base_floor: int = DEFAULT_BASE_FLOOR,
                 skip_existing: bool = False,
+                base_mode: str = "uv",
+                iso_iters: int = ISO_FORCE_ITERS,
                 verbose: bool = True) -> Dict:
-    """Build all levels of one sphere shape. Returns the manifest dict."""
+    """Build all levels of one sphere shape. Returns the manifest dict.
+
+    ``base_mode="uv"`` (default) is the original v2 noisy-UV + pyacvd path,
+    byte-identical to pre-iso behavior. ``iso_force_rand`` / ``iso_force_fib``
+    build the sphere_iso track (force relaxation, hard CV/min-angle gates,
+    no sigma/aspect draw — Q8)."""
     from scipy.spatial import cKDTree
 
     name = shape_name(shape_idx)
     shape_dir = Path(out_root) / name
     shape_dir.mkdir(parents=True, exist_ok=True)
-    params = draw_shape_params(shape_idx)
+    iso = base_mode != "uv"
+    params = None if iso else draw_shape_params(shape_idx)
     targets = sorted((int(t) for t in targets), reverse=True)
 
     manifest: Dict = {
@@ -733,7 +813,10 @@ def build_shape(shape_idx: int, out_root: Path,
         "radius": 1.0, "num_sources": int(num_sources),
         "base_factor": base_factor, "base_floor": int(base_floor),
         "count_tol": count_tol,
-        "sigma_rel": params["sigma_rel"], "aspect": params["aspect"],
+        **({"base_mode": base_mode, "iso_iters": int(iso_iters),
+            "edge_cv_gate": ISO_EDGE_CV_MAX,
+            "min_angle_gate_deg": ISO_MIN_ANGLE_DEG} if iso else
+           {"sigma_rel": params["sigma_rel"], "aspect": params["aspect"]}),
         "targets": list(targets), "nested_levels": False,
         "geodesic": "analytic great-circle arccos(u.v)",
         "levels": [],
@@ -754,9 +837,15 @@ def build_shape(shape_idx: int, out_root: Path,
                                        "skipped_existing": True})
             continue
 
-        V, F, rep = build_level(shape_idx, li, target, params,
-                                base_factor, count_tol, max_attempts,
-                                base_floor=base_floor)
+        if iso:
+            V, F, rep = build_level_iso(shape_idx, li, target, base_mode,
+                                        n_iters=iso_iters,
+                                        count_tol=count_tol,
+                                        max_attempts=max_attempts)
+        else:
+            V, F, rep = build_level(shape_idx, li, target, params,
+                                    base_factor, count_tol, max_attempts,
+                                    base_floor=base_floor)
         if finest_tree is None:
             finest_tree = cKDTree(V)
         src = analytic_fps(V, num_sources, _rng(shape_idx, li, 999))

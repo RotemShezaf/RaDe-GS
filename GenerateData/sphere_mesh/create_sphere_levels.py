@@ -32,10 +32,18 @@ def build_argparser() -> argparse.ArgumentParser:
     g.add_argument("--shapes_list", help=".txt with one shape name per line (# comments)")
     g.add_argument("--num_shapes", type=int,
                    help="build sphere0..sphere<N-1>")
-    p.add_argument("--out_root", default="TrainData/Sphere/mesh_multilevel")
-    p.add_argument("--targets",
-                   default=",".join(str(t) for t in sml.DEFAULT_TARGETS),
-                   help="comma-separated vertex targets, finest first")
+    p.add_argument("--out_root", default=None,
+                   help="default: TrainData/Sphere/mesh_multilevel (uv) or "
+                        "TrainData/Sphere/mesh_multilevel_iso (iso modes)")
+    p.add_argument("--base_mode", default="uv",
+                   choices=["uv", "iso_force_rand", "iso_force_fib"],
+                   help="uv = original noisy-UV+pyacvd path (unchanged); "
+                        "iso_* = sphere_iso force-relaxation track")
+    p.add_argument("--iso_iters", type=int, default=sml.ISO_FORCE_ITERS,
+                   help="force-relaxation iterations (iso modes only)")
+    p.add_argument("--targets", default=None,
+                   help="comma-separated vertex targets, finest first "
+                        "(default: the track's standard ladder)")
     p.add_argument("--num_sources", type=int, default=sml.DEFAULT_NUM_SOURCES)
     p.add_argument("--base_factor", type=float, default=sml.DEFAULT_BASE_FACTOR)
     p.add_argument("--base_floor", type=int, default=sml.DEFAULT_BASE_FLOOR)
@@ -65,9 +73,17 @@ def resolve_shapes(args) -> list:
 def main(argv=None) -> int:
     args = build_argparser().parse_args(argv)
     shapes = resolve_shapes(args)
+    iso = args.base_mode != "uv"
+    if args.out_root is None:
+        args.out_root = ("TrainData/Sphere/mesh_multilevel_iso" if iso
+                         else "TrainData/Sphere/mesh_multilevel")
+    if args.targets is None:
+        args.targets = ",".join(
+            str(t) for t in (sml.ISO_TARGETS if iso else sml.DEFAULT_TARGETS))
     targets = [int(t) for t in args.targets.split(",") if t.strip()]
     print(f"[sphere_mesh] {len(shapes)} shape(s) -> {args.out_root} "
-          f"targets={targets} sources={args.num_sources}")
+          f"base_mode={args.base_mode} targets={targets} "
+          f"sources={args.num_sources}")
     if args.dry_run:
         for s in shapes:
             print(f"  would build {s} (seed {sml.parse_shape_name(s)})")
@@ -81,7 +97,8 @@ def main(argv=None) -> int:
                 targets=targets, num_sources=args.num_sources,
                 base_factor=args.base_factor, count_tol=args.count_tol,
                 max_attempts=args.max_attempts, base_floor=args.base_floor,
-                skip_existing=args.skip_existing)
+                skip_existing=args.skip_existing,
+                base_mode=args.base_mode, iso_iters=args.iso_iters)
         except Exception:
             traceback.print_exc()
             failed.append(s)
