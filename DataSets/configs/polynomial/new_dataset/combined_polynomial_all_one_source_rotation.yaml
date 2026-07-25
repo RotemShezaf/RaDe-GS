@@ -111,3 +111,6 @@ dataset:
     - "45 total Gaussian outputs"
     - "Attributes: xyz + rotation (quaternion)"
     - "Weighted sampling for balanced training"
+
+# Use old normalization: max_dist from the predicted point (origin)
+normalize_from_center: false

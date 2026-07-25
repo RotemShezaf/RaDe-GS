@@ -1,0 +1,10 @@
+# tosca_mm_clrf_v2_84_mmp per-shape selector — centaur5 (9 levels)
+centaur5/level_1_v217600
+centaur5/level_2_v108800
+centaur5/level_3_v54400
+centaur5/level_4_v27200
+centaur5/level_5_v13600
+centaur5/level_6_v6800
+centaur5/level_7_v3400
+centaur5/level_ex1_v870400
+centaur5/level_ex2_v435200

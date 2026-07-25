@@ -262,6 +262,11 @@ SHARED_CONFIG_KEYS = [
     'mask_constant',
     'nn_mean',
     'normalize_per_patch',
+    # Task 3 (plan_pipeline_bias_fixes_2026-07-14): saved-vs-model neighbour caps.
+    # Load-time keys that must reach each sub-dataset of a combined config.
+    'patch_max_neighbors',
+    'model_ring_size_mapping',
+    'cap_drop_policy',
 ]
 
 

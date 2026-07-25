@@ -1,0 +1,90 @@
+# Training config: TOSCA mesh-multilevel (87 shapes) — Ring 3 — INDEX positional encoding
+#
+# A/B COMPARISON twin of combined_tosca_mesh_multilevel_none_ring3.yaml: IDENTICAL in
+# every hyperparameter EXCEPT pos_encoding_type (index here vs none there), so the only
+# variable is the positional-encoding method. `index` = sinusoidal encoding of the
+# sorted-by-distance neighbor order. point_attributes stays [] (no point token) to keep
+# the comparison clean.
+#
+# Usage:
+#   python models/train_gaussian_patch_transformer.py \
+#       --train_config models/configs/subdivide_mesh/combined_tosca_mesh_multilevel_index_ring3.yaml
+
+# ── Dataset ────────────────────────────────────────────────────────────
+dataset:
+  dataset_config: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel/combined_tosca_mesh_multilevel.yaml
+  ring: 3
+  train_split: 0.8
+  use_r1_min: false            # dataset patches carry no r1_min column (use_r1_min_val: false)
+  transforms:
+    - name: GaussianPatchCanonicalRotate
+    - name: SparseContextDropout
+      min_valid: 1
+      max_valid_ratio: 1.00
+      p: 0.3
+      p_dropout: 1
+      max_dropout_ratio: 0.9
+  subset_seed: 42
+  max_examples: null
+
+# ── Model ──────────────────────────────────────────────────────────────
+model:
+  embed_dim: 128
+  encoder_depth: 4
+  num_heads: 8
+  mlp_ratio: 4.0
+  dropout: 0.0001
+  attn_dropout: 0.0001
+  drop_path_rate: 0.0001
+  point_attributes: []         # [] = NO point token (same as the none twin)
+  pool: max
+  pos_encoding_type: index     # <-- ONLY difference vs the none twin
+  encoder_type: linear
+
+# ── Training ───────────────────────────────────────────────────────────
+training:
+  # num_epochs sets the cosine T_max. 60 made the cosine anneal cleanly, but the
+  # model was STILL improving at epoch 60 (val MAE fell monotonically through the
+  # 50s to 0.003737) — i.e. cut off by the schedule, not converged. Extended to
+  # 100 to give the resume room to keep descending. The resume warm-restarts the
+  # LR (run with: --resume --resume_learning_rate 2e-5); a fresh cosine then
+  # re-anneals 2e-5 -> 1e-6 over the remaining epochs. warmup does NOT re-apply on
+  # resume (the resume path rebuilds a plain cosine), so warmup_epochs only
+  # affects a from-scratch run.
+  num_epochs: 100
+  warmup_epochs: 3             # short linear LR warmup -> stabilizes the high-LR early epochs (from-scratch only)
+  batch_size: 512
+  learning_rate: 3.0e-4
+  min_learning_rate: 1.0e-6
+  weight_decay: 5.0e-5
+  loss_type: mse
+  blended_mse_lambda: 1
+  huber_delta: 1.0
+  gradient_clip_norm: 1.0
+  seed: 42
+
+# ── Early stopping ─────────────────────────────────────────────────────
+# patience raised 8 -> 16: val MAE is noisy epoch-to-epoch (optimization jitter,
+# not augmentation — val is deterministic), and patience=8 stopped the run while
+# train loss was still falling. The best checkpoint is saved independently
+# (restore_best_weights=False), so over-running past the optimum costs only GPU
+# time, never model quality -> generous patience is nearly free.
+# min_delta kept at 0.0 on purpose: a value like 1e-5 is ~0.16% of a ~0.006 val
+# MAE, i.e. inside the noise floor, and would re-introduce premature stops.
+early_stopping_cfg:
+  early_stopping: true
+  patience: 16
+  min_delta: 0.0
+
+# ── Infrastructure ─────────────────────────────────────────────────────
+infrastructure:
+  save_dir: ./checkpoints/subdivide_mesh/tosca_mesh_multilevel_87_index_ring3
+  save_every: 10
+  num_workers: 6
+
+# ── Logging ────────────────────────────────────────────────────────────
+logging:
+  use_wandb: true
+  wandb_project: gaussian-patch-transformer
+  wandb_run_name: tosca-mesh-multilevel-87-index-ring3
+  log_file: ./checkpoints/subdivide_mesh/tosca_mesh_multilevel_87_index_ring3/train.log

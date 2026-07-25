@@ -87,3 +87,6 @@ ring_size_mapping:
 
 # Outlier filtering
 disable_outlier_filtering: true
+
+# Use old normalization: max_dist from the predicted point (origin)
+normalize_from_center: false

@@ -1,0 +1,60 @@
+# TOSCA cat - ncc_3d_texture, butterfly ω=0.4-subdivide, light_0
+#
+# 2 pose(s) of cat mesh
+#
+# Usage:
+#   python DataSets/create_gaussian_training_patches.py \
+#       --config DataSets/configs/tosca/subdivide/tosca_cat_ncc_3d.yaml
+
+dataset_class: GaussianPatchDataset
+
+gaussian_output: "DataSets/configs/tosca/subdivide/gaussian_sources/tosca_cat_ncc_3d.txt"
+geodesic_data: null
+output_dir: "TrainData/datasets/gaussian_patches/tosca_cat_ncc_3d_subdivide"
+iteration: null
+
+num_iterations: 1000
+num_sources: 2
+num_train_points: 50
+seed: 42
+
+use_mahalanobis: false
+n_neighbors: 6
+adaptive_target_ring: 3
+adaptive_target_neighbors: 192
+adaptive_k_boost: 16
+adaptive_max_mean_cut: 0.00
+adaptive_max_steps: 10
+# --- Recursive KNN (paper KNN_{i,k}, Eq 15; arXiv:2602.22275v1 §5.3) ---
+# Opt-in; takes precedence over adaptive kNN when true. ring-1 = KNN with the
+# small fixed recursive_k (works with use_mahalanobis); `rings` drives the
+# recursion depth i (ring-2 -> KNN_{2,k}, ring-3 -> KNN_{3,k}).
+use_recursive_knn: false
+recursive_k: 6
+recursive_levels: 3
+disable_outlier_filtering: true
+normalize_per_patch: false
+
+rings: [2, 3]
+
+ring_size_mapping:
+  euclidean:
+    2: 64
+    3: 192
+    4: 512
+  mahalanobis:
+    2: 90
+    3: 250
+    4: 600
+
+attributes:
+  - xyz
+
+nn_mean: 1
+use_r1_min_val: true
+mask_constant: -10.0
+
+dataset:
+  name: "TOSCA cat (2 poses, ncc_3d butterfly ω=0.4-subdivide)"
+  type: "TOSCA"
+  description: "Training examples from TOSCA cat mesh, ncc_3d_texture, butterfly ω=0.4-subdivide variant"

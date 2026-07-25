@@ -1,0 +1,19 @@
+# tosca_mesh90 category wolf: 3 shapes x 6 levels
+wolf0/level_1
+wolf0/level_2
+wolf0/level_3
+wolf0/level_4
+wolf0/level_5
+wolf0/level_6
+wolf1/level_1
+wolf1/level_2
+wolf1/level_3
+wolf1/level_4
+wolf1/level_5
+wolf1/level_6
+wolf2/level_1
+wolf2/level_2
+wolf2/level_3
+wolf2/level_4
+wolf2/level_5
+wolf2/level_6

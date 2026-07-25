@@ -1,0 +1,232 @@
+# models/ — GaussianPatchTransformer Training
+
+Trains a Transformer to predict the geodesic distance from a source to a target Gaussian, given the target's neighborhood (ring-k Gaussians with known geodesic distances from the source).
+
+## Current Best Configuration
+
+```
+models/configs/combined_polynomial_ring3.yaml          ← main active config
+models/configs/new_data_4_sources/combined_polynomial_ring3.yaml   ← 4-source variant
+```
+
+Key hyperparameters from current configs:
+- `embed_dim: 128`, `encoder_depth: 4`, `num_heads: 8`
+- `encoder_type: linear` (MLP encoder, not Conv1d)
+- `pool: max`, `pos_encoding_type: index`
+- `loss_type: blended_mse` (check `models/GaussianPatchTransformer.py` for exact formula)
+- `ring: 3`, `dataset: new_data_4_sources`
+- Checkpoints: `./checkpoints/down_sample_dataset/new_data_4_sources/combined_polynomial_ring3/`
+
+---
+
+## Architecture
+
+```
+Input: neighborhood (max_neighbors, feature_dim), point_features (feature_dim), valid_mask (max_neighbors,)
+  │
+  ├─ Encode neighbors → neighbor_tokens (batch, max_neighbors, embed_dim)
+  │   encoder_type: "linear" → MLP (Linear + LayerNorm + GELU)
+  │   encoder_type: "conv"   → Conv1d PointNet (GroupNorm + LeakyReLU)  [older]
+  │   encoder_type: "residual" → MLP with skip connection
+  │
+  ├─ Sort neighbors by Euclidean distance from target point
+  ├─ Prepend learnable CLS token
+  ├─ Apply positional encoding (index/spatial/relative_bias)
+  │
+  ▼
+[CLS, neighbor_1, …, neighbor_N]  (sorted by distance)
+  │
+  ▼
+Transformer Encoder (encoder_depth blocks, num_heads, embed_dim)
+  │
+  ├─ Extract CLS output
+  ├─ Pool neighbor features (max / mean / max_mean)
+  │
+  ▼
+Prediction Head (MLP) → geodesic distance (scalar)
+```
+
+### Positional Encoding Options
+| Type | Description | Requires |
+|------|-------------|----------|
+| `index` | Sinusoidal on sorted neighbor order | Nothing extra |
+| `spatial` | Sinusoidal on relative 3D XYZ | `xyz` in attributes |
+| `relative_bias` | Per-head learnable bias at each layer | `xyz` in attributes |
+| `none` | No PE (permutation-invariant set; optional segment marker) | Nothing extra |
+| `geodesic_center` | Sort by + sinusoidal PE of the per-neighbor **geodesic-from-center** column (mesh track) | `geodesic_center` in attributes |
+
+**`geodesic_center` PE (2026-06-30):** sets `sort_by=geodesic` (sort neighbors by
+the `geodesic_center` column) and adds a 1-D sinusoidal encoding of that scalar
+(`GeodesicScalarEncoding` in `utils.py`). The `geodesic_center` column is **zeroed
+before the neighbor encoder whenever it is present** (2026-07-01: made unconditional,
+was gated on `pos_encoding_type==geodesic_center`) so it drives sort + PE ONLY — never
+a learned feature, in ANY `pos_encoding_type` (incl. `none`). This enables a clean
+**`none`-PE ablation on the SAME geodesic-culled data** (test
+`test_none_pe_zeroes_geodesic_center_column`). A separate `sort_by` arg
+`{euclidean (default), geodesic, none}` controls the in-model neighbor sort
+(auto = `geodesic` for this PE). Requires patches generated with
+`use_geodesic_neighbors: true` (see DataSets/CLAUDE.md). Strictly opt-in.
+Plan/report: `plans/{plan,report}_local_geodesic_neighbors_2026-06-30.md`.
+
+**CLS/point-token PE rule (2026-07-14, `_prefix_pe`):** every PE-adding branch
+(`index`/`spatial`/`geodesic_center`) treats the special prefix tokens uniformly:
+**no point token → CLS PE = 0** (fixes `index` silently adding `pe[0]` to the CLS);
+**point token present → point PE = 0 and CLS gets a learned `cls_pos` vector**
+(created only when both a CLS and a point token exist). Active configs have
+`point_attributes: []` ⇒ CLS PE = 0, byte-identical to before. Tests:
+`models/tests/test_cls_pe_rule.py`. Plan/report: `plans/{plan,report}_pipeline_bias_fixes_2026-07-14.md`.
+
+**`tosca_mm_clrf_81_tight` models (2026-07-01):** 4 configs
+`combined_tosca_mm_clrf_81_tight_{geo_ring3,geo_ring4,geo_ring3_2layer,none_ring4}.yaml`
+(geodesic_center PE + `none` ablation; caps 60/80/46; warmup 10, lr 2e-4, patience 20).
+Scripts: `scripts/tosca/subdivide_mesh/mesh_multilevel_clrf_tight/`. Report:
+`plans/report_clrf81_geodesic_pe_2026-06-30.md`.
+
+### Attention Types
+- `standard` — Vanilla multi-head (default, current best)
+- `geodesic` — Graph-based geodesic distance score (NeurIPS 2022 approach)
+- `split` / `split_enc_dec` — Split embedding (attribute/geodesic tokens interleaved) — experimental
+
+---
+
+## Key Classes (`GaussianPatchTransformer.py`)
+
+- `GaussianPatchTransformer` — Main model (2018 lines, all variants)
+- `GaussianPatchSplitTransformer` — Split-embedding encoder-only variant
+- `GeodesicEncoderDecoderTransformer` — Encoder-decoder with geodesic attention
+
+---
+
+## Training
+
+```bash
+# Train with a YAML config
+python models/train_gaussian_patch_transformer.py \
+    --train_config models/configs/new_data_4_sources/combined_polynomial_ring3.yaml
+
+# Override specific args
+python models/train_gaussian_patch_transformer.py \
+    --train_config models/configs/new_data_4_sources/combined_polynomial_ring3.yaml \
+    --learning_rate 3e-4 --num_epochs 200
+
+# On SLURM GPU node
+bash scripts/polynomial/new_data_4_sources/train_model/train_combined_polynomial.sh
+```
+
+Three config layers (later overrides earlier):
+1. Built-in defaults in `args.py`
+2. YAML config file
+3. CLI arguments
+
+---
+
+## Model Config Structure
+
+```yaml
+dataset:
+  dataset_config: DataSets/configs/polynomial/new_data_4_sources/combined_polynomial_all.yaml
+  ring: 3
+  train_split: 0.8
+  use_r1_min: true                  # SparseContextDropout uses ring-1 min as threshold
+  transforms:
+    - name: GaussianPatchCanonicalRotate   # PCA-align neighborhood
+    - name: SparseContextDropout
+      min_valid: 1
+      max_valid_ratio: 1.00
+      p: 0.5
+      p_dropout: 0.8
+      max_dropout_ratio: 1.00
+
+model:
+  embed_dim: 128
+  encoder_depth: 4
+  num_heads: 8
+  encoder_type: linear
+  pool: max
+  pos_encoding_type: index
+  point_attributes: []              # [] = no separate point token (point = CLS only)
+
+training:
+  num_epochs: 150
+  batch_size: 512
+  learning_rate: 6.0e-4
+  loss_type: blended_mse
+
+infrastructure:
+  save_dir: ./checkpoints/…        # ← checkpoint location
+  num_workers: 6
+  
+logging:
+  use_wandb: true
+  wandb_project: gaussian-patch-transformer
+```
+
+---
+
+## Checkpoint Format
+
+Each checkpoint contains:
+- Model weights (`state_dict`)
+- Training config (attributes, ring, dataset config path, transforms)
+- `mask_constant` — must match dataset config at inference
+
+The companion YAML (`<save_dir>/config.yaml`) is read automatically by `ModelHandler` and `create_propagator()` — so `dataset_config` and `ring` can be resolved without manual passing.
+
+---
+
+## Loss Functions
+
+| Type | Description |
+|------|-------------|
+| `mse` | Mean squared error |
+| `l1` | L1 loss |
+| `smooth_l1` | Smooth L1 |
+| `log_mse` | Log-space MSE (penalizes relative error equally) |
+| `blended_mse` | MSE blended with another term (check code for current formula; `blended_mse_lambda` controls weight) — note: may not be actively used in newest experiments |
+
+## Metrics
+
+MAE, RMSE, `relative_error_pct`, `max_error` — reported on validation set each epoch.
+
+---
+
+## GaussianPatchCanonicalRotate
+
+PCA-aligns the neighborhood: computes principal axes of the k-NN point cloud, rotates so PC1=X, PC2=Y, PC3=Z. This removes arbitrary frame orientation and makes the model rotation-invariant in the learned-PCA sense.
+
+---
+
+## Transforms Available (`const.py`)
+
+| Name | Description |
+|------|-------------|
+| `GaussianPatchCanonicalRotate` | PCA axis alignment |
+| `GaussianPatchRandomRotation` | Random SO(3) rotation (augmentation) |
+| `SparseContextDropout` | Neighbor dropout (standard + sparse-context modes) |
+| `GaussianPatchSurfacePerturb` | Isotropic/normal-guided XYZ perturbation |
+| `GeodesicNoiseAugmentation` | Simulate min_input prediction error |
+
+---
+
+## Deprecated Model Variants
+
+- `models/configs/combined_polynomial_ring2*.yaml` — Ring-2 configs (ring-3 performs better)
+- `models/configs/geodesic_attention/` — Geodesic attention configs (experimental, not current focus)
+- `models/configs/split_enc_dec/` — Split encoder-decoder configs (experimental)
+- `models/configs/outlier_filtering/` — Old outlier experiments
+
+---
+
+## Evaluating a Trained Model
+
+```bash
+# Per-point model vs GT (bypass FM — tests model intrinsic accuracy)
+python geodesic_propagation/evaluate_model_vs_gt.py \
+    --train_config models/configs/combined_polynomial_ring3.yaml
+
+# Full FM propagation + GT comparison
+python -m geodesic_propagation.evaluate_geodesic \
+    --model_path checkpoints/…/best_model.pth \
+    --gaussian_output TrainData/…/output \
+    --source_indices 0
+```

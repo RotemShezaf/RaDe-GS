@@ -1091,3 +1091,569 @@ class TestAdaptiveRing1Neighbors:
         )
         assert len(ring1) == 100
         assert len(ring3) == 100
+
+
+class TestSymmetricRing1:
+    """Tests for graph symmetrization via symmetrize=True on standard and adaptive KNN."""
+
+    def _check_symmetry(self, ring1_nbrs):
+        """Assert every directed edge has a corresponding reverse edge."""
+        for u, neighbors in ring1_nbrs.items():
+            for v in neighbors.tolist():
+                assert u in set(ring1_nbrs[v].tolist()), (
+                    f"Edge {u}→{v} exists but reverse {v}→{u} is missing"
+                )
+
+    def test_symmetry_property_standard_knn(self):
+        """ring1_neighbors_gaussians with symmetrize=True must produce undirected graph."""
+        np.random.seed(0)
+        vertices = np.random.randn(50, 3).astype(np.float32)
+        nbrs, _, _ = ring1_neighbors_gaussians(
+            vertices, n_neighbors=6, use_mahalanobis=False, symmetrize=True
+        )
+        self._check_symmetry(nbrs)
+
+    def test_symmetrize_is_superset_of_original(self):
+        """Every original edge must be present in the symmetrized graph."""
+        np.random.seed(1)
+        vertices = np.random.randn(50, 3).astype(np.float32)
+        nbrs_orig, _, _ = ring1_neighbors_gaussians(
+            vertices, n_neighbors=6, use_mahalanobis=False, symmetrize=False
+        )
+        nbrs_sym, _, _ = ring1_neighbors_gaussians(
+            vertices, n_neighbors=6, use_mahalanobis=False, symmetrize=True
+        )
+        for u, orig_neighbors in nbrs_orig.items():
+            sym_set = set(nbrs_sym[u].tolist())
+            for v in orig_neighbors.tolist():
+                assert v in sym_set, f"Original edge {u}→{v} lost in symmetrized graph"
+
+    def test_no_self_loops_after_symmetrize(self):
+        """Symmetrization must not introduce self-loops."""
+        np.random.seed(7)
+        vertices = np.random.randn(30, 3).astype(np.float32)
+        nbrs, _, _ = ring1_neighbors_gaussians(
+            vertices, n_neighbors=6, use_mahalanobis=False, symmetrize=True
+        )
+        for u, neighbors in nbrs.items():
+            assert u not in neighbors.tolist(), f"Self-loop found at node {u}"
+
+    def test_no_duplicates_after_symmetrize(self):
+        """Neighbor arrays must contain no duplicates after symmetrization."""
+        np.random.seed(9)
+        vertices = np.random.randn(30, 3).astype(np.float32)
+        nbrs, _, _ = ring1_neighbors_gaussians(
+            vertices, n_neighbors=6, use_mahalanobis=False, symmetrize=True
+        )
+        for u, neighbors in nbrs.items():
+            neighbor_list = neighbors.tolist()
+            assert len(neighbor_list) == len(set(neighbor_list)), (
+                f"Duplicates in neighbors of {u}: {neighbor_list}"
+            )
+
+    def test_symmetrize_increases_ring3_for_isolated_cluster(self):
+        """Symmetrization must help a dense cluster point reach its sparse neighbor.
+
+        Reproduces the P=673/S=671 scenario: dense cluster + one sparse point nearby.
+        Without symmetrization the sparse point is unreachable by ring-3 BFS from
+        any cluster point.  With symmetrization it must be reachable.
+        """
+        np.random.seed(42)
+        # 20 tightly-packed cluster points
+        cluster = np.random.randn(20, 3).astype(np.float32) * 0.01
+        # One sparse point at distance sufficiently far that it is NOT in
+        # the top-k nearest neighbors of cluster points, yet cluster points
+        # ARE within the sparse point's top-k.
+        sparse_pt = np.array([[0.5, 0.0, 0.0]], dtype=np.float32)
+        vertices = np.vstack([cluster, sparse_pt])   # idx 20 = sparse point
+
+        k = 5
+        ring1_asym, _, _ = ring1_neighbors_gaussians(
+            vertices, n_neighbors=k, use_mahalanobis=False, symmetrize=False
+        )
+        ring1_sym, _, _ = ring1_neighbors_gaussians(
+            vertices, n_neighbors=k, use_mahalanobis=False, symmetrize=True
+        )
+
+        # Find cluster points that have an edge TO the sparse point in asym graph
+        # (i.e. sparse point is in their k-NN list)
+        cluster_pts_pointing_to_sparse = [
+            u for u in range(20) if 20 in ring1_asym[u].tolist()
+        ]
+        # After symmetrization, the sparse point must point back to all of them
+        sym_sparse_neighbors = set(ring1_sym[20].tolist())
+        for u in cluster_pts_pointing_to_sparse:
+            assert u in sym_sparse_neighbors, (
+                f"Cluster point {u} points to sparse 20, but reverse edge missing "
+                f"after symmetrization"
+            )
+
+    def test_adaptive_symmetry_property(self):
+        """adaptive_ring1_neighbors with symmetrize=True must produce undirected graph."""
+        np.random.seed(5)
+        vertices = np.random.randn(100, 3).astype(np.float32)
+        nbrs, _, _ = adaptive_ring1_neighbors(
+            vertices, target_ring=3, target_ring_neighbors=50,
+            n_neighbors_base=6, k_boost=14, use_mahalanobis=False,
+            adaptive_max_steps=3, symmetrize=True,
+        )
+        self._check_symmetry(nbrs)
+
+    def test_adaptive_symmetrize_is_superset_of_original(self):
+        """Adaptive symmetric graph must keep all asymmetric edges."""
+        np.random.seed(3)
+        vertices = np.random.randn(80, 3).astype(np.float32)
+        nbrs_asym, _, _ = adaptive_ring1_neighbors(
+            vertices, target_ring=3, target_ring_neighbors=50,
+            n_neighbors_base=6, k_boost=14, use_mahalanobis=False,
+            adaptive_max_steps=3, symmetrize=False,
+        )
+        nbrs_sym, _, _ = adaptive_ring1_neighbors(
+            vertices, target_ring=3, target_ring_neighbors=50,
+            n_neighbors_base=6, k_boost=14, use_mahalanobis=False,
+            adaptive_max_steps=3, symmetrize=True,
+        )
+        for u, asym_neighbors in nbrs_asym.items():
+            sym_set = set(nbrs_sym[u].tolist())
+            for v in asym_neighbors.tolist():
+                assert v in sym_set, (
+                    f"Adaptive: original edge {u}→{v} lost after symmetrization"
+                )
+
+    def test_symmetric_ring3_count_geq_asymmetric(self):
+        """Symmetrization should never decrease ring-3 counts."""
+        np.random.seed(11)
+        vertices = np.random.randn(60, 3).astype(np.float32)
+        nbrs_asym, _, _ = ring1_neighbors_gaussians(
+            vertices, n_neighbors=6, use_mahalanobis=False, symmetrize=False
+        )
+        nbrs_sym, _, _ = ring1_neighbors_gaussians(
+            vertices, n_neighbors=6, use_mahalanobis=False, symmetrize=True
+        )
+        for i in range(len(vertices)):
+            cnt_asym = len(get_neighborhood_by_ring(i, 3, nbrs_asym))
+            cnt_sym = len(get_neighborhood_by_ring(i, 3, nbrs_sym))
+            assert cnt_sym >= cnt_asym, (
+                f"Point {i}: symmetric ring-3 count {cnt_sym} < asymmetric {cnt_asym}"
+            )
+
+
+# ===========================================================================
+# Two-stage symmetric Mahalanobis neighbor selection
+# (Euclidean candidate selection + symmetric-Mahalanobis re-rank)
+# ===========================================================================
+
+def _sym_maha_matrix(vertices, scales, rotations):
+    """Brute-force (N, N) symmetric-Mahalanobis distance matrix.
+
+    d_sym(i, j) = 0.5 * ( sqrt(dᵀ Σ_i⁻¹ d) + sqrt(dᵀ Σ_j⁻¹ d) ), d = μ_j - μ_i.
+    """
+    from utils.general_utils import build_scaling_rotation
+    L = build_scaling_rotation(torch.from_numpy(scales).float(),
+                               torch.from_numpy(rotations).float())
+    cov_inv = torch.linalg.inv(L @ L.transpose(1, 2)).numpy()  # (N, 3, 3)
+    N = len(vertices)
+    D = np.zeros((N, N), dtype=np.float64)
+    for i in range(N):
+        for j in range(N):
+            d = vertices[j] - vertices[i]
+            qi = float(d @ cov_inv[i] @ d)
+            qj = float(d @ cov_inv[j] @ d)
+            D[i, j] = 0.5 * (np.sqrt(max(qi, 0.0)) + np.sqrt(max(qj, 0.0)))
+    return D
+
+
+def _topk_sets(D, k):
+    """Top-k nearest (excluding self) per row as a dict of index sets."""
+    nbrs = {}
+    for i in range(D.shape[0]):
+        order = np.argsort(D[i], kind="stable")
+        order = order[order != i][:k]
+        nbrs[i] = set(int(x) for x in order)
+    return nbrs
+
+
+class TestTwoStageSymmetricMahalanobis:
+    """Tests for the Euclidean-candidate + symmetric-Mahalanobis re-rank rule."""
+
+    def test_identity_covariance_matches_euclidean(self):
+        """Isotropic identity covariance ⇒ symmetric-Maha ranking == Euclidean."""
+        np.random.seed(0)
+        N = 40
+        vertices = np.random.randn(N, 3).astype(np.float32)
+        scales = np.full((N, 3), 0.5, dtype=np.float32)  # isotropic
+        rotations = np.zeros((N, 4), dtype=np.float32)
+        rotations[:, 0] = 1.0  # identity quaternion
+
+        k = 5
+        maha_nbrs, _, _ = ring1_neighbors_gaussians(
+            vertices, n_neighbors=k, use_mahalanobis=True,
+            gaussian_scales=scales, gaussian_rotations=rotations,
+        )
+        eucl_nbrs, _, _ = ring1_neighbors_gaussians(
+            vertices, n_neighbors=k, use_mahalanobis=False,
+        )
+        for i in range(N):
+            assert set(maha_nbrs[i].tolist()) == set(eucl_nbrs[i].tolist()), (
+                f"Point {i}: identity-cov Mahalanobis neighbors differ from Euclidean"
+            )
+
+    def test_rerank_matches_brute_force_full_pool(self):
+        """With a full candidate pool, the result equals brute-force sym-Maha top-k."""
+        np.random.seed(7)
+        N = 14
+        vertices = np.random.randn(N, 3).astype(np.float32)
+        scales = (np.abs(np.random.randn(N, 3)).astype(np.float32) + 0.2)
+        rotations = np.random.randn(N, 4).astype(np.float32)  # normalized inside
+
+        k = 3
+        # candidate_factor large ⇒ pool clamps to N-1 (all candidates)
+        maha_nbrs, _, _ = ring1_neighbors_gaussians(
+            vertices, n_neighbors=k, use_mahalanobis=True,
+            gaussian_scales=scales, gaussian_rotations=rotations,
+            candidate_factor=50,
+        )
+        D = _sym_maha_matrix(vertices, scales, rotations)
+        ref = _topk_sets(D, k)
+        for i in range(N):
+            assert set(maha_nbrs[i].tolist()) == ref[i], (
+                f"Point {i}: two-stage neighbors {sorted(maha_nbrs[i].tolist())} "
+                f"!= brute-force {sorted(ref[i])}"
+            )
+
+    def test_distances_are_symmetric(self):
+        """The brute-force matrix used as ground truth must be symmetric."""
+        np.random.seed(8)
+        N = 10
+        vertices = np.random.randn(N, 3).astype(np.float32)
+        scales = (np.abs(np.random.randn(N, 3)).astype(np.float32) + 0.2)
+        rotations = np.random.randn(N, 4).astype(np.float32)
+        D = _sym_maha_matrix(vertices, scales, rotations)
+        np.testing.assert_allclose(D, D.T, rtol=1e-5, atol=1e-6)
+
+    def test_normalization_stat_is_euclidean(self):
+        """per_point_nn_dist from the Maha path equals the Euclidean NN distance."""
+        np.random.seed(9)
+        N = 30
+        vertices = np.random.randn(N, 3).astype(np.float32)
+        scales = (np.abs(np.random.randn(N, 3)).astype(np.float32) + 0.2)
+        rotations = np.random.randn(N, 4).astype(np.float32)
+
+        _, _, maha_pp = ring1_neighbors_gaussians(
+            vertices, n_neighbors=5, use_mahalanobis=True,
+            gaussian_scales=scales, gaussian_rotations=rotations,
+        )
+        _, _, eucl_pp = ring1_neighbors_gaussians(
+            vertices, n_neighbors=5, use_mahalanobis=False,
+        )
+        np.testing.assert_allclose(maha_pp, eucl_pp, rtol=1e-4, atol=1e-5)
+
+    def test_singular_covariance_falls_back(self):
+        """Zero scales ⇒ singular covariance ⇒ Euclidean fallback, no crash."""
+        np.random.seed(10)
+        N = 12
+        vertices = np.random.randn(N, 3).astype(np.float32)
+        scales = np.zeros((N, 3), dtype=np.float32)  # singular Σ
+        rotations = np.zeros((N, 4), dtype=np.float32)
+        rotations[:, 0] = 1.0
+
+        nbrs, mean_dist, pp = ring1_neighbors_gaussians(
+            vertices, n_neighbors=4, use_mahalanobis=True,
+            gaussian_scales=scales, gaussian_rotations=rotations,
+        )
+        assert len(nbrs) == N
+        assert mean_dist > 0
+        for i in range(N):
+            assert len(nbrs[i]) == 4
+            assert i not in nbrs[i].tolist()
+
+
+class TestMapPointsToSurfaceMahalanobisRerank:
+    """map_points_to_surface: Euclidean-candidate + single-sided Maha re-rank."""
+
+    def _brute_force_map(self, query, target, cov_inv, cov_mode):
+        M, N = len(query), len(target)
+        idx = np.zeros(M, dtype=np.int64)
+        dist = np.zeros(M, dtype=np.float64)
+        for q in range(M):
+            best_t, best_d = -1, np.inf
+            for t in range(N):
+                d = target[t] - query[q]
+                C = cov_inv[q] if cov_mode == "query" else cov_inv[t]
+                val = np.sqrt(max(float(d @ C @ d), 0.0))
+                if val < best_d:
+                    best_d, best_t = val, t
+            idx[q], dist[q] = best_t, best_d
+        return idx, dist
+
+    def test_query_cov_full_pool_matches_brute_force(self):
+        from utils.general_utils import build_scaling_rotation
+        np.random.seed(21)
+        M, N = 10, 18
+        query = np.random.randn(M, 3).astype(np.float32)
+        target = np.random.randn(N, 3).astype(np.float32)
+        qscales = (np.abs(np.random.randn(M, 3)).astype(np.float32) + 0.2)
+        qrot = np.random.randn(M, 4).astype(np.float32)
+
+        idx, dist = map_points_to_surface(
+            query, target, use_mahalanobis=True,
+            query_scales=qscales, query_rotations=qrot,
+            return_distances=True, n_candidates=N,  # full pool
+        )
+        L = build_scaling_rotation(torch.from_numpy(qscales).float(),
+                                   torch.from_numpy(qrot).float())
+        cov_inv = torch.linalg.inv(L @ L.transpose(1, 2)).numpy()
+        ref_idx, ref_dist = self._brute_force_map(query, target, cov_inv, "query")
+        np.testing.assert_array_equal(idx, ref_idx)
+        np.testing.assert_allclose(dist, ref_dist, rtol=1e-4, atol=1e-5)
+
+    def test_target_cov_full_pool_matches_brute_force(self):
+        from utils.general_utils import build_scaling_rotation
+        np.random.seed(22)
+        M, N = 8, 16
+        query = np.random.randn(M, 3).astype(np.float32)
+        target = np.random.randn(N, 3).astype(np.float32)
+        tscales = (np.abs(np.random.randn(N, 3)).astype(np.float32) + 0.2)
+        trot = np.random.randn(N, 4).astype(np.float32)
+
+        idx, dist = map_points_to_surface(
+            query, target, use_mahalanobis=True,
+            target_scales=tscales, target_rotations=trot,
+            return_distances=True, n_candidates=N,  # full pool
+        )
+        L = build_scaling_rotation(torch.from_numpy(tscales).float(),
+                                   torch.from_numpy(trot).float())
+        cov_inv = torch.linalg.inv(L @ L.transpose(1, 2)).numpy()
+        ref_idx, ref_dist = self._brute_force_map(query, target, cov_inv, "target")
+        np.testing.assert_array_equal(idx, ref_idx)
+        np.testing.assert_allclose(dist, ref_dist, rtol=1e-4, atol=1e-5)
+
+    def test_batched_equals_nonbatched(self):
+        """Batched and non-batched Maha re-rank give identical results."""
+        np.random.seed(23)
+        M, N = 60, 40
+        query = np.random.randn(M, 3).astype(np.float32)
+        target = np.random.randn(N, 3).astype(np.float32)
+        qscales = (np.abs(np.random.randn(M, 3)).astype(np.float32) + 0.2)
+        qrot = np.random.randn(M, 4).astype(np.float32)
+
+        idx_b, dist_b = map_points_to_surface(
+            query, target, use_mahalanobis=True,
+            query_scales=qscales, query_rotations=qrot,
+            return_distances=True, batch_size=16, n_candidates=N,
+        )
+        idx_f, dist_f = map_points_to_surface(
+            query, target, use_mahalanobis=True,
+            query_scales=qscales, query_rotations=qrot,
+            return_distances=True, batch_size=None, n_candidates=N,
+        )
+        np.testing.assert_array_equal(idx_b, idx_f)
+        np.testing.assert_allclose(dist_b, dist_f, rtol=1e-5, atol=1e-6)
+
+
+# ===========================================================================
+# Recursive KNN (paper KNN_{i,k}, Eq 15; arXiv:2602.22275v1 §5.3)
+# ===========================================================================
+
+def _recursive_knn_from_scratch(ring1, point, levels):
+    """Reference implementation of the article's recursive KNN_{i,k} (Eq 15),
+    starting from a fixed ring-1 (= KNN_k) adjacency ``ring1``.
+
+        KNN_{1,k}(p)   = KNN_k(p)
+        KNN_{i+1,k}(p) = KNN_{i,k}(p) ∪ ( ∪_{p_j ∈ KNN_{i,k}(p)} KNN_{1,k}(p_j) )
+
+    Returns the neighbor set of ``point`` (self excluded).
+    """
+    current = set(ring1[point].tolist())                 # KNN_{1,k}
+    for _ in range(2, levels + 1):
+        nxt = set(current)
+        for j in list(current):
+            nxt.update(ring1[j].tolist())                # ∪ KNN_{1,k}(p_j)
+        current = nxt
+    current.discard(point)
+    return current
+
+
+def _aniso_gaussians(n, seed=7):
+    """Random positions + strongly anisotropic scales + unit quaternions."""
+    rng = np.random.RandomState(seed)
+    positions = rng.randn(n, 3).astype(np.float32)
+    # very anisotropic: one axis ~10x the others so Mahalanobis != Euclidean
+    scales = np.empty((n, 3), dtype=np.float32)
+    scales[:, 0] = 0.5 + 0.2 * rng.rand(n)
+    scales[:, 1] = 0.05 + 0.02 * rng.rand(n)
+    scales[:, 2] = 0.05 + 0.02 * rng.rand(n)
+    rot = rng.randn(n, 4).astype(np.float32)
+    rot /= np.linalg.norm(rot, axis=1, keepdims=True)
+    return positions, scales, rot
+
+
+class TestRecursiveKNN:
+    """The opt-in recursive KNN_{i,k} neighborhood option (Eq 15)."""
+
+    def test_ring1_uses_recursive_k(self):
+        """ring-1 has exactly recursive_k neighbours per point (directed)."""
+        positions = np.random.RandomState(0).randn(40, 3).astype(np.float32)
+        ring1, _ = get_all_points_nbrs_single_ring(
+            positions, ring=2, use_recursive_knn=True, recursive_k=6,
+        )
+        for i in range(len(positions)):
+            assert len(ring1[i]) == 6, (i, len(ring1[i]))
+
+    def test_eq15_exact_euclidean_ring2(self):
+        """ring-2 output equals the from-scratch KNN_{2,k} recursion (Eq 15)."""
+        positions = np.random.RandomState(1).randn(50, 3).astype(np.float32)
+        ring1, ring2 = get_all_points_nbrs_single_ring(
+            positions, ring=2, use_recursive_knn=True, recursive_k=6,
+        )
+        for p in range(len(positions)):
+            assert set(ring2[p].tolist()) == _recursive_knn_from_scratch(ring1, p, 2), p
+
+    def test_eq15_exact_euclidean_ring3(self):
+        """ring-3 output equals the from-scratch KNN_{3,k} recursion (Eq 15)."""
+        positions = np.random.RandomState(2).randn(60, 3).astype(np.float32)
+        ring1, ring3 = get_all_points_nbrs_single_ring(
+            positions, ring=3, use_recursive_knn=True, recursive_k=6,
+        )
+        for p in range(len(positions)):
+            assert set(ring3[p].tolist()) == _recursive_knn_from_scratch(ring1, p, 3), p
+
+    def test_monotonic_growth_with_depth(self):
+        """KNN_{1,k} ⊆ KNN_{2,k} ⊆ KNN_{3,k} ⊆ KNN_{4,k} per point."""
+        positions = np.random.RandomState(3).randn(50, 3).astype(np.float32)
+        r1, r2, r3, r4, _, _ = get_all_points_nbrs_all_rings(
+            positions, use_recursive_knn=True, recursive_k=6,
+        )
+        for p in range(len(positions)):
+            s1, s2, s3, s4 = (set(r1[p].tolist()), set(r2[p].tolist()),
+                              set(r3[p].tolist()), set(r4[p].tolist()))
+            assert s1 <= s2 <= s3 <= s4, p
+
+    def test_mahalanobis_path_runs_and_differs(self):
+        """Recursive Mahalanobis runs and differs from Euclidean on ≥1 point."""
+        positions, scales, rot = _aniso_gaussians(40)
+        ring1_eucl, _ = get_all_points_nbrs_single_ring(
+            positions, ring=2, use_recursive_knn=True, recursive_k=6,
+            use_mahalanobis=False,
+        )
+        ring1_maha, ring2_maha = get_all_points_nbrs_single_ring(
+            positions, ring=2, use_recursive_knn=True, recursive_k=6,
+            use_mahalanobis=True, gaussian_scales=scales, gaussian_rotations=rot,
+        )
+        # Valid structure
+        assert len(ring1_maha) == len(positions)
+        for i in range(len(positions)):
+            assert len(ring1_maha[i]) == 6
+        # Eq 15 still holds for the Mahalanobis ring-1 basis
+        for p in range(len(positions)):
+            assert set(ring2_maha[p].tolist()) == _recursive_knn_from_scratch(ring1_maha, p, 2), p
+        # The anisotropic covariance must change ≥1 point's ring-1 set
+        differs = any(
+            set(ring1_eucl[i].tolist()) != set(ring1_maha[i].tolist())
+            for i in range(len(positions))
+        )
+        assert differs, "Mahalanobis recursive ring-1 identical to Euclidean"
+
+    def test_backward_compat_off_is_identity(self):
+        """use_recursive_knn=False ⇒ byte-identical to omitting the flag."""
+        positions = np.random.RandomState(4).randn(45, 3).astype(np.float32)
+        legacy = get_all_points_nbrs_all_rings(positions, n_neighbors_ring1=10)
+        explicit_off = get_all_points_nbrs_all_rings(
+            positions, n_neighbors_ring1=10, use_recursive_knn=False,
+        )
+        for ring_legacy, ring_off in zip(legacy[:4], explicit_off[:4]):
+            assert ring_legacy.keys() == ring_off.keys()
+            for k in ring_legacy:
+                np.testing.assert_array_equal(np.sort(ring_legacy[k]), np.sort(ring_off[k]))
+
+    def test_precedence_over_adaptive(self):
+        """Recursive KNN takes precedence over adaptive params (ring-1 == recursive_k)."""
+        positions = np.random.RandomState(5).randn(60, 3).astype(np.float32)
+        ring1, _ = get_all_points_nbrs_single_ring(
+            positions, ring=3,
+            use_recursive_knn=True, recursive_k=6,
+            adaptive_target_ring=3, adaptive_target_neighbors=128,
+            adaptive_k_boost=30, n_neighbors_ring1=10,
+        )
+        # If adaptive had run, ring-1 sizes would vary / be boosted (>6 in places).
+        for i in range(len(positions)):
+            assert len(ring1[i]) == 6, (i, len(ring1[i]))
+
+    def test_train_equals_inference(self):
+        """The FM inference builder produces the same recursive neighborhoods
+        as the training-patch path for the same points."""
+        try:
+            from geodesic_propagation.input_builder import GaussianInputBuilder
+        except Exception as e:  # pragma: no cover - env-dependent import
+            pytest.skip(f"geodesic_propagation import unavailable: {e}")
+
+        positions = np.random.RandomState(6).randn(40, 3).astype(np.float32)
+
+        # Training-patch path
+        t_ring1, t_ring = get_all_points_nbrs_single_ring(
+            positions, ring=2, use_recursive_knn=True, recursive_k=6,
+        )
+
+        # Inference path (exercises input_builder._compute_neighborhoods)
+        cfg = {
+            "output_dir": "/tmp/nonexistent_fake_dir_recursive_knn_test",
+            "attributes": ["xyz"],
+            "nn_mean": 1.0,
+            "mask_constant": -10.0,
+            "use_r1_min_val": False,
+            "use_mahalanobis": False,
+            "use_recursive_knn": True,
+            "recursive_k": 6,
+            "ring_size_mapping": {"euclidean": {2: 64, 3: 192}},
+        }
+        builder = GaussianInputBuilder(
+            positions=positions, dataset_config=cfg, ring=2,
+            normalization_factor=1.0, device="cpu",
+        )
+        assert builder.ring1_neighbors is not None
+        assert builder.ring_neighbors is not None
+        for p in range(len(positions)):
+            assert set(builder.ring1_neighbors[p].tolist()) == set(t_ring1[p].tolist()), p
+            assert set(builder.ring_neighbors[p].tolist()) == set(t_ring[p].tolist()), p
+
+    def test_smoke_recursive_patch_build(self):
+        """End-to-end smoke: recursive neighborhoods feed a valid training patch
+        through the shared create_train_example / two-stage normalization path."""
+        try:
+            from geodesic_propagation.input_builder import GaussianInputBuilder
+        except Exception as e:  # pragma: no cover - env-dependent import
+            pytest.skip(f"geodesic_propagation import unavailable: {e}")
+
+        positions = np.random.RandomState(8).randn(40, 3).astype(np.float32)
+        cfg = {
+            "output_dir": "/tmp/nonexistent_fake_dir_recursive_knn_smoke",
+            "attributes": ["xyz"],
+            "nn_mean": 1.0,
+            "mask_constant": -10.0,
+            "use_r1_min_val": False,
+            "use_mahalanobis": False,
+            "use_recursive_knn": True,
+            "recursive_k": 6,
+            "ring_size_mapping": {"euclidean": {2: 64, 3: 192}},
+        }
+        builder = GaussianInputBuilder(
+            positions=positions, dataset_config=cfg, ring=2,
+            normalization_factor=1.0, device="cpu",
+        )
+        # All-visited so build_input has full context for point 0's recursive nbrs.
+        nbr_idx = np.asarray(builder.ring_neighbors[0], dtype=np.int64)
+        assert len(nbr_idx) > 0
+        gdist = np.full(builder.num_points, 1e12, dtype=np.float64)
+        gdist[nbr_idx] = np.linalg.norm(
+            positions[nbr_idx] - positions[0], axis=1).astype(np.float64)
+        result = builder.build_input(
+            point_idx=0,
+            all_neighbor_indices=nbr_idx,
+            neighbor_distances=gdist,
+            visited_mask=np.ones(builder.num_points, dtype=bool),
+        )
+        assert result is not None, "recursive-KNN patch rejected by create_train_example"
+        neighborhood, point_features, valid_mask, build_info = result
+        assert neighborhood.shape[1] == builder.get_neighbor_feature_dim()
+        assert point_features.shape[0] == builder.get_point_feature_dim()
+        assert valid_mask.any()

@@ -1,0 +1,37 @@
+{
+  "animal": "victoria",
+  "patch_dir": "/home/rotem.shezaf/RaDe-GS/TrainData/datasets/gaussian_patches/tosca_victoria_ncc_3d_subdivide_sdf",
+  "status": "PASS",
+  "checks": {
+    "dir_exists": true,
+    "ring2_file_exists": false,
+    "ring3_file_exists": true
+  },
+  "stats": {
+    "ring3": {
+      "file": "gaussian_examples_ring3_n149991.npy",
+      "rows": 149991,
+      "cols": 966,
+      "expected_cols": 966,
+      "col_count_ok": true,
+      "n_inf_total": 0,
+      "no_inf": true,
+      "target_inf": 0,
+      "target_nan": 0,
+      "target_nonpos": 0,
+      "target_ok": true,
+      "sdf_neighbor_inf": 0,
+      "sdf_neighbors_ok": true,
+      "target_stats": {
+        "min": 0.007272908727192428,
+        "max": 800.3311570668187,
+        "mean": 6.185313158046137,
+        "std": 4.252201160363469,
+        "p25": 4.570464489759393,
+        "p50": 5.807656825077144,
+        "p75": 7.352776203440616
+      }
+    }
+  },
+  "errors": []
+}

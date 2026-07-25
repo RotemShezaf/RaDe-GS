@@ -20,8 +20,10 @@ ATTRIBUTE_DIMS = {
     "sh": 3,
     "rotation": 4,
     "opacity": 1,
+    "sdf": 1,
     "euclidean_distances": 1,
     "geodesic_distance": 1,
+    "geodesic_center": 1,
 }
 
 
@@ -60,7 +62,7 @@ def get_attributes_indices(attributes: List[str], all_attributes: List[str], inc
     # Standard attribute order
     standard_attrs = [
         "xyz", "opacity", "scale", "rotation", "sh",
-        "euclidean_distances", "normals",
+        "euclidean_distances", "normals", "sdf",
     ]
     if include_geodesic:
         standard_attrs.append("geodesic_distance")
@@ -98,7 +100,7 @@ def get_attribute_indices(attributes: List[str], include_geodesic: bool = True) 
     # Standard attribute order
     standard_attrs = [
         "xyz", "opacity", "scale", "rotation", "sh",
-        "euclidean_distances", "normals",
+        "euclidean_distances", "normals", "sdf",
     ]
     if include_geodesic:
         standard_attrs.append("geodesic_distance")
@@ -265,6 +267,38 @@ class SpatialPositionalEncoding(nn.Module):
         pe_raw = sinusoidal(rel_xyz, self.pe_features, self.pe_periods)
         pe_raw = pe_raw.flatten(-3)  # (B, N, 3 * pe_features * 2)
         return self.proj(pe_raw)  # (B, N, embed_dim)
+
+
+class GeodesicScalarEncoding(nn.Module):
+    """1-D positional encoding of the per-neighbour geodesic-from-center scalar.
+
+    The geodesic distance from the center vertex to each neighbour (computed by the
+    local_geodesic FMM solver and carried in the ``geodesic_center`` column) is
+    encoded with multi-frequency sinusoids and projected to ``embed_dim``. This is
+    the geodesic analogue of :class:`SpatialPositionalEncoding` (which encodes the
+    relative XYZ): an ordering-faithful, surface-aware positional signal. The value
+    is used for sort + positional encoding ONLY; it is never fed to the neighbour
+    feature encoder.
+    """
+
+    def __init__(self, embed_dim: int, pe_features: int = 32, pe_periods: int = 10000):
+        super().__init__()
+        self.pe_features = pe_features
+        self.pe_periods = pe_periods
+        raw_dim = pe_features * 2  # 1 scalar × features × 2 (sin + cos)
+        self.proj = nn.Linear(raw_dim, embed_dim)
+
+    def forward(self, geo_center: torch.Tensor) -> torch.Tensor:
+        """
+        Args:
+            geo_center: per-neighbour geodesic-from-center of shape ``(B, N, 1)``.
+
+        Returns:
+            Positional encodings of shape ``(B, N, embed_dim)``.
+        """
+        pe_raw = sinusoidal(geo_center, self.pe_features, self.pe_periods)  # (B,N,1,F,2)
+        pe_raw = pe_raw.flatten(-3)  # (B, N, F*2)
+        return self.proj(pe_raw)
 
 
 class RelativePositionBias(nn.Module):

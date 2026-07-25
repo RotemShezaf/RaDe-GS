@@ -7,8 +7,7 @@
 #  1. evaluate_geodesic.sh     – Geodesic distance propagation
 #  2. evaluate_model_vs_gt.sh  – Model accuracy vs ground truth
 #  3. analyze_nn_stats.sh      – Nearest-neighbor statistics
-#  4. run_eval_fps.sh          – FPS-downsampled evaluation
-#  5. run_eval_propagation.sh  – Debug FM propagation (first N visited)
+#  4. run_eval_propagation.sh  – Debug FM propagation (first N visited)
 #
 # USAGE:
 #   bash scripts/tosca/evaluate_scripts/run_all_evaluations.sh [options]
@@ -90,7 +89,6 @@ echo "  Scripts to run:"
 echo "    1. evaluate_geodesic.sh"
 echo "    2. evaluate_model_vs_gt.sh"
 echo "    3. analyze_nn_stats.sh"
-echo "    4. run_eval_fps.sh"
 echo "    5. run_eval_propagation.sh"
 echo ""
 
@@ -115,29 +113,25 @@ if [[ -n "$DATASET_CONFIG" ]]; then COMMON_ARGS="$COMMON_ARGS --dataset_config $
 if [[ -n "$GAUSSIAN_DIR" ]]; then COMMON_ARGS="$COMMON_ARGS --gaussian_dir $GAUSSIAN_DIR"; fi
 
 # 1. Evaluate geodesic
-echo "[1/5] Launching evaluate_geodesic.sh..."
+echo "[1/4] Launching evaluate_geodesic.sh..."
 bash "$SCRIPT_DIR/evaluate_geodesic.sh" --gpus $GPUS $COMMON_ARGS $DRY_FLAG
 if [ "$SEQUENTIAL" = true ]; then sleep 5; fi
 
 # 2. Evaluate model vs GT
-echo "[2/5] Launching evaluate_model_vs_gt.sh..."
+echo "[2/4] Launching evaluate_model_vs_gt.sh..."
 bash "$SCRIPT_DIR/evaluate_model_vs_gt.sh" --gpus $GPUS $COMMON_ARGS $DRY_FLAG
 if [ "$SEQUENTIAL" = true ]; then sleep 5; fi
 
 # 3. Analyze NN stats
-echo "[3/5] Launching analyze_nn_stats.sh..."
+echo "[3/4] Launching analyze_nn_stats.sh..."
 STATS_ARGS="--node $NODE --time $TIME --config $CONFIG"
 if [[ -n "$GAUSSIAN_DIR" ]]; then STATS_ARGS="$STATS_ARGS --gaussian_dir $GAUSSIAN_DIR"; fi
 bash "$SCRIPT_DIR/analyze_nn_stats.sh" $STATS_ARGS $DRY_FLAG
 if [ "$SEQUENTIAL" = true ]; then sleep 5; fi
 
-# 4. Run eval FPS
-echo "[4/5] Launching run_eval_fps.sh..."
-bash "$SCRIPT_DIR/run_eval_fps.sh" --gpus $GPUS $COMMON_ARGS $DRY_FLAG
-if [ "$SEQUENTIAL" = true ]; then sleep 5; fi
 
 # 5. Run eval propagation (does not accept --config)
-echo "[5/5] Launching run_eval_propagation.sh..."
+echo "[4/4] Launching run_eval_propagation.sh..."
 PROP_ARGS="--node $NODE --time $TIME --gpus $GPUS"
 if [[ -n "$MODEL_PATH" ]]; then PROP_ARGS="$PROP_ARGS --model_path $MODEL_PATH"; fi
 if [[ -n "$TRAIN_CONFIG" ]]; then PROP_ARGS="$PROP_ARGS --train_config $TRAIN_CONFIG"; fi

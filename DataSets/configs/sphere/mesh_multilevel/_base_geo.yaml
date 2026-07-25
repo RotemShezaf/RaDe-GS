@@ -1,0 +1,81 @@
+# Per-shape launcher base: sphere mesh-vertex track (sphere_mm_80)
+#   * mesh_root = TrainData/Sphere/mesh_multilevel - 80 noisy unit spheres,
+#     10 independent pyacvd levels each (435200..850, NOT nested), ANALYTIC
+#     great-circle geodesic GT (128 sources/level).
+#   * Mirrors the active TOSCA mesh config (mesh_multilevel_clrf_v2_mmp):
+#     geodesic-from-center neighbours (EXACT mmp) + saved/model cap split.
+#   * patch_max_neighbors / ring_size_mapping = the EXACT dataset-wide max
+#     ring sizes measured over ALL vertices of all 800 levels (2026-07-17
+#     ring-size scan, _validation_summary.json: r1=14 r2=38 r3=71 r4=108)
+#     => saved width = full ring, generation culls NOTHING (v2_84_mmp lesson).
+# See plans/plan_sphere_mesh_track_2026-07-16.md.
+dataset_class: GaussianPatchDataset
+input_type: mesh
+mesh_root: TrainData/Sphere/mesh_multilevel
+gaussian_output: null
+geodesic_data: null
+output_dir: null
+iteration: null
+num_iterations: 500
+num_sources: 4
+num_train_points: 20
+seed: 42
+use_mahalanobis: false
+disable_outlier_filtering: true
+normalize_per_patch: false
+normalize_from_center: true
+normalize_all_neighbors: false
+use_r1_min_val: true
+
+# -- geodesic-from-center neighbours (sort/cull + geodesic_center PE) ---------
+use_geodesic_neighbors: true
+geodesic_method: mmp          # EXACT (submesh MMP); fmm = approximate/biased.
+geodesic_margin: 2
+geodesic_n_threads: 4
+
+rings:
+- 2
+- 3
+- 4
+
+# SAVED (on-disk) width = EXACT dataset-wide max (see header). Mean ring
+# sizes are ~19/39/67 (near-regular valence-6); the max includes the rare
+# irregular-vertex tail.
+patch_max_neighbors:
+  euclidean:
+    2: 38
+    3: 71
+    4: 108
+ring_size_mapping:
+  euclidean:
+    2: 38
+    3: 71
+    4: 108
+
+# MODEL cap (transformer seq-len), applied at LOAD after dropout, BEFORE
+# normalization. Chosen from the measured sphere VALID-neighbour-count distribution
+# (11.5 M patches sampled: valid = dvert[src,nbr] <= dvert[src,pt] over topology rings
+# + 128 sources; scripts/sphere_mesh/patches/_valid_count_topo.py, 2026-07-17):
+#   valid: ring2 mean 9.4 / p99.9 15 / max 26 ; ring3 mean 19.4 / p99.9 33 / max 52
+#          ring4 mean 33.1 / p99.9 59 / max 84   (only ~half the ring is ever visited).
+# The geo-cap sorts invalid/padding rows LAST, so it only drops a VALID neighbour when
+# valid_count > cap. At {16, 34, 58} it truncates ~0.05% / ~0.09% / ~0.12% of patches
+# (>=99.97% of valid neighbours kept) -- ~p99.9 per ring. Applied AFTER dropout, keeps
+# the CLOSEST by geodesic-from-center, so ring-1 + the geo-min anchor always survive.
+# NOTE: this is model_ring_size_mapping (the MODEL cap the loader reads); ring_size_mapping
+# is UNUSED here because patch_max_neighbors is present and overrides it for the saved cap.
+model_ring_size_mapping:
+  euclidean:
+    2: 16
+    3: 34
+    4: 58
+cap_drop_policy: farthest
+
+attributes:
+- xyz
+- geodesic_center
+nn_mean: 1
+mask_constant: -10.0
+dataset:
+  name: sphere_mm_80 base (noisy unit spheres, analytic geodesic, mmp PE)
+  type: Sphere-mesh

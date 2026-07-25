@@ -1,0 +1,34 @@
+# Per-shape launcher: tosca_mm_clrf_81_tight_r3q (geo, ring3 cap46).
+dataset_class: GaussianPatchDataset
+input_type: mesh
+mesh_root: TrainData/TOSCA/mesh_multilevel_subset_cascade_ladder_rf
+gaussian_output: null
+geodesic_data: null
+output_dir: null
+iteration: null
+num_iterations: 500
+num_sources: 4
+num_train_points: 20
+seed: 42
+use_mahalanobis: false
+disable_outlier_filtering: true
+normalize_per_patch: false
+normalize_from_center: true
+normalize_all_neighbors: false
+use_r1_min_val: false
+use_geodesic_neighbors: true
+geodesic_margin: 2
+geodesic_n_threads: 4
+rings:
+- 3
+ring_size_mapping:
+  euclidean:
+    3: 46
+attributes:
+- xyz
+- geodesic_center
+nn_mean: 1
+mask_constant: -10.0
+dataset:
+  name: tosca_mm_clrf_81_tight_r3q base (geo, ring3 cap46)
+  type: TOSCA-mesh

@@ -1,0 +1,20 @@
+# Gaussian output paths for ALL TOSCA shapes (butterfly ω=0.4-subdivide variant)
+# blue_texture, high_res_subdivide_butterfly_<N> per shape, light_0
+# 17 pose(s) across 9 animal(s)
+TrainData/TOSCA/SyntheticColmapData/blue_texture/cat0/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/cat2/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/centaur0/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/centaur1/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/centaur5/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/david0/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/dog0/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/gorilla5/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/gorilla8/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/horse0/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/horse10/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/michael0/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/michael16/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/michael2/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/victoria0/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/victoria2/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/wolf0/high_res_subdivide_butterfly_4/light_0/output

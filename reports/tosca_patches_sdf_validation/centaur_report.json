@@ -1,0 +1,37 @@
+{
+  "animal": "centaur",
+  "patch_dir": "/home/rotem.shezaf/RaDe-GS/TrainData/datasets/gaussian_patches/tosca_centaur_ncc_3d_subdivide_sdf",
+  "status": "PASS",
+  "checks": {
+    "dir_exists": true,
+    "ring2_file_exists": false,
+    "ring3_file_exists": true
+  },
+  "stats": {
+    "ring3": {
+      "file": "gaussian_examples_ring3_n599992.npy",
+      "rows": 599992,
+      "cols": 966,
+      "expected_cols": 966,
+      "col_count_ok": true,
+      "n_inf_total": 0,
+      "no_inf": true,
+      "target_inf": 0,
+      "target_nan": 0,
+      "target_nonpos": 0,
+      "target_ok": true,
+      "sdf_neighbor_inf": 0,
+      "sdf_neighbors_ok": true,
+      "target_stats": {
+        "min": 0.045847159986718684,
+        "max": 461.43317173341575,
+        "mean": 6.4233380759135335,
+        "std": 3.4159724565972405,
+        "p25": 4.368621973537946,
+        "p50": 5.7981229461541295,
+        "p75": 7.998122511821459
+      }
+    }
+  },
+  "errors": []
+}

@@ -1,0 +1,39 @@
+Mode C Inflection Analysis Report
+================================================================================
+
+Run configuration
+- surface_type: Saddle
+- mesh_path: None
+- side_override: above
+- tau: 0.5
+- n_gaussians: 500
+- n_points: 500
+- t_range: 4.0
+- seed: 0
+
+Coverage
+- with >=1 inflection: 500/500
+- with >=2 inflections: 500/500
+
+Distance between max-deriv and min-deriv inflections
+- count:  500
+- mean:   0.009253
+- median: 0.006073
+- p90:    0.023868
+- max:    0.098396
+
+Absolute error to GT signed projection distance |t_candidate - t_gt|
+- max_deriv:
+  count=500 mean=0.006432 median=0.003469 p90=0.018219 max=0.100576
+- min_deriv:
+  count=500 mean=0.003109 median=0.001382 p90=0.006617 max=0.030543
+- max_abs_deriv:
+  count=500 mean=0.005723 median=0.001987 p90=0.018255 max=0.034748
+- mean_max_min:
+  count=500 mean=0.003887 median=0.002152 p90=0.011155 max=0.051378
+
+Which candidate is closest to GT (winner rates)
+- max_deriv: 107/500 (21.40%)
+- min_deriv: 256/500 (51.20%)
+- max_abs_deriv: 0/500 (0.00%)
+- mean_max_min: 137/500 (27.40%)

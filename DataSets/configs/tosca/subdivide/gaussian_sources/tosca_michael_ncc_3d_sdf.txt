@@ -1,0 +1,6 @@
+# Gaussian output paths for TOSCA michael - ncc_3d_texture, butterfly ω=0.4-subdivide
+# SDF variant: only paths with valid centers_sdf_mode_a_k2_rec.ply
+# michael0 and michael16 excluded — no repair_partial geodesic data and no SDF file
+# 1 shape(s): michael2  |  2 output(s)
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael2/high_res_subdivide_butterfly_3/light_0/sweep_u14
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael2/high_res_subdivide_butterfly_3/light_0/sweep_u17

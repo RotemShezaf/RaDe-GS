@@ -323,9 +323,9 @@ def analyze_shape(
     outlier_fallback_floor,
     adaptive_target_ring=None,
     adaptive_target_neighbors=None,
-    adaptive_k_boost=20,
-    adaptive_max_mean_cut=2.0,
-    adaptive_max_steps=5,
+    adaptive_k_boost=22,
+    adaptive_max_mean_cut=0,
+    adaptive_max_steps=8,
     outlier_max_removal_fraction=None,
 ):
     """Analyze outlier filtering statistics for a single shape."""

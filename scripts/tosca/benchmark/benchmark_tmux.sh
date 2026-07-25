@@ -28,8 +28,8 @@
 
 set -e
 
-NODE="gipdeep10"
-GPUS=2
+NODE="gipdeep6"
+GPUS=4
 CPUS=32
 CPUS_EVAL=32
 TIME="48:00:00"

@@ -9,7 +9,7 @@ The Gaussian Patch Transformer is designed to predict geodesic distances for poi
 - **Encoder-only architecture** – uses CLS token pooling similar to BERT/ViT
 - **Encoder-decoder architecture** – XYZ geodesic encoder + geodesic-distance decoder (`attention_type="geodesic_enc_dec"`)
 - **Split-embedding encoder-only** – interleaved attribute/geodesic tokens with type embeddings and mask only on geodesic tokens (`attention_type="split"`)
-- **Split-embedding encoder-decoder** – encoder on attributes (standard attention, no mask), decoder on geodesic with cross-attention (`attention_type="split_enc_dec"`)
+- **Split-embedding encoder-decoder** – encoder on attributes (standard attention, XYZ-sentinel mask), decoder on geodesic with cross-attention and full PE support (`attention_type="split_enc_dec"`), configurable `pos_encoding_type` and `mask_constant`
 - **Handles variable neighbor counts** – uses attention masking for padded/invalid neighbors
 - **Configurable point attributes** – can use all, subset, or no point features
 - **Sorts neighbors by Euclidean distance** – for positional encoding consistency
@@ -104,6 +104,8 @@ Switch via `encoder_type` in the YAML config or `--encoder_type` on the CLI.
 | `spatial` | Once, before layer 1 | Sinusoidal encoding of relative 3-D XYZ displacement; requires `xyz` in attributes. |
 | `relative_bias` | At every layer | Learned per-head bias added to attention logits from pairwise 3-D positions (`RelativePositionBias`). Keeps geometry alive through all layers. Requires `xyz` in attributes. |
 
+> All three PE types are supported by `split`, `split_enc_dec`, and the encoder-only models. For `split_enc_dec`, PE is applied independently to the encoder (N tokens) and decoder (1+N tokens).
+
 #### Other Components
 
 - **CLS Token**: Learnable token prepended to the sequence for aggregation.
@@ -111,7 +113,7 @@ Switch via `encoder_type` in the YAML config or `--encoder_type` on the CLI.
 - **Pooling** (`pool`): Aggregates neighbor tokens — `max` (default), `mean`, or `max_mean` (concatenation of both; head input becomes 3×embed_dim).
 - **Geodesic Self-Attention** (`attention_type`): `standard` (default) uses vanilla multi-head self-attention (Q·K^T). `geodesic` replaces Q·K^T with attention weights from a *Graph-based Geodesic Distance Score* (GDS) matrix computed on-the-fly from token XYZ positions: K-NN graph construction + vectorised tropical-semiring shortest paths (Algorithm 1 from *Geodesic Self-Attention for 3D Point Clouds*, NeurIPS 2022). Attention formula: `softmax(-GDS / τ) · V(X)` with a learnable per-head temperature τ. Requires `"xyz"` in `attributes`. Can be combined with any positional encoding type. `geodesic_enc_dec` uses a full encoder-decoder transformer: the encoder processes raw XYZ with geodesic self-attention (no masking), while the decoder processes raw geodesic distances with standard self-attention + cross-attention to the encoder (valid mask applied only on the decoder side). Requires `"xyz"` in `attributes`.
 - **Split Embedding** (`attention_type="split"`): Creates two tokens per neighbor — an attribute token (all Gaussian attributes except geodesic) and a geodesic token (scalar geodesic distance via `GeodesicEmbedding`). Tokens are interleaved: `[CLS, (point?), attr_1, geo_1, attr_2, geo_2, …]`. A learnable type embedding (3 types: CLS/point, attribute, geodesic) is added. Attention mask applied only to geodesic tokens. Uses standard self-attention.
-- **Split Embedding Encoder-Decoder** (`attention_type="split_enc_dec"`): Encoder processes all Gaussian attributes (no geodesic) with standard self-attention and no mask. Decoder processes geodesic distances via `GeodesicEmbedding` with self-attention + cross-attention to the encoder. Valid mask applied only on the decoder side. Supports all encoder types.
+- **Split Embedding Encoder-Decoder** (`attention_type="split_enc_dec"`): Encoder processes all Gaussian attributes (no geodesic) with standard self-attention; decoder processes geodesic distances via `GeodesicEmbedding` with self-attention + cross-attention to the encoder. Supports all three `pos_encoding_type` options (applied separately to encoder N tokens and decoder 1+N tokens). Encoder mask uses an XYZ sentinel (`mask_constant`, default `-10.0`): padded slots in the input must have their XYZ columns set to `mask_constant` so the encoder correctly ignores them — this is automatically satisfied when using `create_train_example()` from `training_patches_helpers.py`. Decoder self-attention mask is geo-validity based (unchanged). Supports `relative_bias` on both encoder self-attention and decoder self-attention via the extended `TransformerDecoderBlock.forward(self_attn_bias=…)` parameter. Supports all encoder types.
 - **Prediction Head**: MLP (Linear → LayerNorm → GELU → Dropout) × 2 → Linear → LeakyReLU. Final LeakyReLU ensures non-negative output while avoiding dead gradients near zero.
 
 ## Installation

@@ -143,7 +143,7 @@ wait_for_slot() {
         done
         RUNNING_PIDS=("${NEW_PIDS[@]}")
         RUNNING_JOBS=("${NEW_JOBS[@]}")
-        [ ${#RUNNING_PIDS[@]} -ge $MAX_PARALLEL ] && sleep 5
+        if [ ${#RUNNING_PIDS[@]} -ge $MAX_PARALLEL ]; then sleep 5; fi
     done
 }
 

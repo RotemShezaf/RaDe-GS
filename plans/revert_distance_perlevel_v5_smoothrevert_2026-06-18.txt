@@ -1,0 +1,4 @@
+v5 PER-LEVEL + SMOOTH-REVERT off-L0 distance to L0 (all 87, 2026-06-18)
+off-L0: 1,364/46,495,340 (0.00293%) -> 99.99707% exactly on L0  (v4 was 2,118)
+%bbox: p50=0.0330 p95=0.1131 p99=0.1760 max=0.2732 mean=0.0425
+abs:   p50=6.819e-02 p95=2.457e-01 max=9.749e-01

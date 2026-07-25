@@ -37,6 +37,7 @@ def get_attribute_size(attr: str) -> int:
         'sh': 3,  # Only first 3 SH coefficients typically used
         'rotation': 4,
         'opacity': 1,
+        'sdf': 1,
         'euclidean_distances': 1,
         'geodesic_distance': 1
     }

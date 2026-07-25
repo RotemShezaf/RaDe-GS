@@ -3240,66 +3240,201 @@ def repair_orphan_gaussians(
     faces: np.ndarray,
     gaussian_vertex_indices: np.ndarray,
     *,
+    snap_vert_tol: float = 1e-6,
+    snap_edge_tol: float = 1e-3,
     verbose: bool = False,
+    _max_passes: int = 6,
 ) -> np.ndarray:
-    """Re-insert orphaned Gaussian vertices by splitting the enclosing face.
+    """Re-insert orphaned Gaussian vertices using surface-projected closest-face.
 
     After refinement, some Gaussian vertices may lose all incident faces
-    (valence 0).  For each such orphan, this function locates the face
-    whose 2-D ``(x, y)`` projection is nearest and splits it into three
-    sub-triangles that all share the orphan vertex.
+    (valence 0).  For each such orphan we:
 
-    Parameters
-    ----------
-    vertices : ndarray ``(V, 3)``
-    faces : ndarray ``(F, 3)``
-    gaussian_vertex_indices : ndarray ``(G,)``
-    verbose : bool
+    1. Locate the closest mesh face via 3-D surface projection
+       (``trimesh.proximity.ProximityQuery.on_surface``) — NOT 2-D XY
+       centroid distance, which was the previous (sliver-producing)
+       heuristic.
+    2. Compute barycentric coordinates on that face from the projected
+       point.
+    3. Choose an action based on where the projection lands:
 
-    Returns
-    -------
-    faces : ndarray ``(F', 3)``
-        Updated face array.  The vertex array is unchanged.
+       - ``snap-vert``  (``max bary >= 1 - snap_vert_tol``): the orphan
+         coincides with an existing face vertex; rewrite the orphan's
+         entry in ``gaussian_vertex_indices`` to point at that vertex.
+         No face mutation.
+       - ``snap-edge`` (``min bary < snap_edge_tol``): the orphan sits on
+         a face edge; move the orphan's stored position onto that edge
+         and 2-split BOTH faces sharing the edge into 4 sub-tris.
+       - ``three-split`` (interior): move the orphan onto the projected
+         surface point and split the face into 3 sub-tris.
+
+    Vertex/orphan positions are mutated *in-place* in ``vertices`` and
+    ``gaussian_vertex_indices`` (numpy buffers shared with caller).
+
+    When several orphans claim the same face within one pass, only the
+    first is processed; the remainder are deferred and the function
+    recurses (up to ``_max_passes`` times).
     """
     valence = np.zeros(len(vertices), dtype=np.int32)
     for c in range(3):
         np.add.at(valence, faces[:, c], 1)
 
-    orphans = gaussian_vertex_indices[valence[gaussian_vertex_indices] == 0]
+    orphan_mask = valence[gaussian_vertex_indices] == 0
+    orphans = np.unique(gaussian_vertex_indices[orphan_mask])
     if len(orphans) == 0:
         return faces
 
     if verbose:
-        print(f"        → {len(orphans)} orphaned Gaussian(s) after refinement — "
-              f"repairing via face-split")
+        print(f"        → {len(orphans)} orphaned Gaussian vertex(es) — "
+              f"repairing via surface-projected closest-face "
+              f"(pass budget: {_max_passes})")
 
-    # Process orphans one at a time so that when two orphans map to the
-    # same face, the second one lands in a sub-face created by the first.
-    for og in orphans:
-        centroids_xy = (
-            vertices[faces[:, 0], :2]
-            + vertices[faces[:, 1], :2]
-            + vertices[faces[:, 2], :2]
-        ) / 3.0
-        og_xy = vertices[og, :2]
-        dists = np.linalg.norm(centroids_xy - og_xy, axis=1)
-        nearest_fi = int(np.argmin(dists))
-        f_tri = faces[nearest_fi]
-        # Split face [a, b, c] into [og, a, b], [og, b, c], [og, c, a]
-        new_faces = np.array([
-            [og, int(f_tri[0]), int(f_tri[1])],
-            [og, int(f_tri[1]), int(f_tri[2])],
-            [og, int(f_tri[2]), int(f_tri[0])],
-        ], dtype=faces.dtype)
-        # Remove the split face and append the 3 new sub-faces
-        faces = np.vstack([
-            faces[:nearest_fi],
-            faces[nearest_fi + 1:],
-            new_faces,
-        ])
-        if verbose:
-            print(f"          inserted v[{og}] into face {f_tri.tolist()} "
-                  f"(centroid dist {dists[nearest_fi]:.2e})")
+    # ── 1. Bulk closest-face / on-surface projection ────────────────────
+    import trimesh
+    tm = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+    pq = trimesh.proximity.ProximityQuery(tm)
+    proj, _dists, face_ids = pq.on_surface(vertices[orphans])
+    face_ids = np.asarray(face_ids, dtype=np.int64)
+
+    # Barycentric coordinates of projection on its face.
+    fv = faces[face_ids].astype(np.int64)               # (n_orphan, 3)
+    A = vertices[fv[:, 0]]
+    B = vertices[fv[:, 1]]
+    C = vertices[fv[:, 2]]
+    # Edge vectors / normals for bary (Cramer's rule on 3-D triangle).
+    v0 = B - A
+    v1 = C - A
+    v2 = proj - A
+    d00 = np.einsum("ij,ij->i", v0, v0)
+    d01 = np.einsum("ij,ij->i", v0, v1)
+    d11 = np.einsum("ij,ij->i", v1, v1)
+    d20 = np.einsum("ij,ij->i", v2, v0)
+    d21 = np.einsum("ij,ij->i", v2, v1)
+    denom = d00 * d11 - d01 * d01
+    safe = np.where(np.abs(denom) < 1e-30, 1.0, denom)
+    bary_b = (d11 * d20 - d01 * d21) / safe
+    bary_c = (d00 * d21 - d01 * d20) / safe
+    bary_a = 1.0 - bary_b - bary_c
+    bary = np.stack([bary_a, bary_b, bary_c], axis=1)
+    bary = np.clip(bary, 0.0, 1.0)
+    bary = bary / np.clip(bary.sum(axis=1, keepdims=True), 1e-30, None)
+
+    # ── 2. Build edge → faces map for snap-edge neighbour lookup. ──────
+    edge_to_faces: dict = {}
+    for fi in range(len(faces)):
+        a, b, c = int(faces[fi, 0]), int(faces[fi, 1]), int(faces[fi, 2])
+        for u, v in ((a, b), (b, c), (c, a)):
+            key = (u, v) if u < v else (v, u)
+            edge_to_faces.setdefault(key, []).append(fi)
+
+    # ── 3. Classify + apply mutations, deferring face collisions. ──────
+    used_faces: set = set()
+    new_faces: list = []
+    deferred_orphans: list = []
+    n_sv = n_se = n_3s = 0
+
+    for i, og in enumerate(orphans):
+        og = int(og)
+        fi = int(face_ids[i])
+        if fi in used_faces:
+            deferred_orphans.append(og)
+            continue
+
+        b = bary[i]
+        face_verts = fv[i]
+        vmax_local = int(np.argmax(b))
+        vmin_local = int(np.argmin(b))
+
+        # 3a. snap-to-vertex
+        if b[vmax_local] >= 1.0 - snap_vert_tol:
+            winner = int(face_verts[vmax_local])
+            if winner == og:
+                # Degenerate: orphan IS the dominant vertex but has zero
+                # incident faces → defer and let next pass recompute.
+                deferred_orphans.append(og)
+                continue
+            # Rewrite all Gaussians currently anchored to og → winner.
+            gaussian_vertex_indices[gaussian_vertex_indices == og] = winner
+            n_sv += 1
+            continue
+
+        # 3b. snap-to-edge
+        if b[vmin_local] < snap_edge_tol:
+            i0 = (vmin_local + 1) % 3
+            i1 = (vmin_local + 2) % 3
+            ev0 = int(face_verts[i0])
+            ev1 = int(face_verts[i1])
+            ekey = (ev0, ev1) if ev0 < ev1 else (ev1, ev0)
+            adj_faces = edge_to_faces.get(ekey, [])
+            adj_fi = None
+            for f in adj_faces:
+                if f != fi and f not in used_faces:
+                    adj_fi = f
+                    break
+
+            if adj_fi is not None:
+                # Move orphan onto edge-projection point.
+                bo0 = float(b[i0])
+                bo1 = float(b[i1])
+                s = bo0 + bo1
+                if s > 1e-30:
+                    vertices[og] = (bo0 / s) * vertices[ev0] + (bo1 / s) * vertices[ev1]
+                else:
+                    vertices[og] = 0.5 * (vertices[ev0] + vertices[ev1])
+
+                opp_this = int(face_verts[vmin_local])
+                # 2-split this face: [og, opp, ev0] + [og, ev1, opp]
+                new_faces.append([og, opp_this, ev0])
+                new_faces.append([og, ev1, opp_this])
+                # 2-split adjacent face: [og, ev0, opp_adj] + [og, opp_adj, ev1]
+                adj_fv = faces[adj_fi]
+                opp_adj = int(
+                    next(
+                        int(v) for v in adj_fv
+                        if int(v) != ev0 and int(v) != ev1
+                    )
+                )
+                new_faces.append([og, ev0, opp_adj])
+                new_faces.append([og, opp_adj, ev1])
+                used_faces.add(fi)
+                used_faces.add(adj_fi)
+                n_se += 1
+                continue
+            # else: boundary edge — fall through to 3-split.
+
+        # 3c. interior 3-split (move orphan to projection first)
+        vertices[og] = proj[i]
+        a = int(face_verts[0]); bb = int(face_verts[1]); c = int(face_verts[2])
+        new_faces.append([og, a, bb])
+        new_faces.append([og, bb, c])
+        new_faces.append([og, c, a])
+        used_faces.add(fi)
+        n_3s += 1
+
+    # ── 4. Commit face mutations. ───────────────────────────────────────
+    if used_faces:
+        keep_mask = np.ones(len(faces), dtype=bool)
+        keep_mask[np.fromiter(used_faces, dtype=np.int64)] = False
+        new_arr = np.asarray(new_faces, dtype=faces.dtype) if new_faces else \
+            np.empty((0, 3), dtype=faces.dtype)
+        faces = np.vstack([faces[keep_mask], new_arr])
+
+    if verbose:
+        print(f"          snap_vert={n_sv} snap_edge={n_se} three_split={n_3s} "
+              f"deferred={len(deferred_orphans)}")
+
+    # ── 5. Recurse on deferred orphans (face collisions). ──────────────
+    if deferred_orphans and _max_passes > 1:
+        faces = repair_orphan_gaussians(
+            vertices, faces, gaussian_vertex_indices,
+            snap_vert_tol=snap_vert_tol,
+            snap_edge_tol=snap_edge_tol,
+            verbose=verbose,
+            _max_passes=_max_passes - 1,
+        )
+    elif deferred_orphans and verbose:
+        print(f"          ⚠ {len(deferred_orphans)} orphans still deferred after "
+              f"pass budget exhausted")
 
     return faces
 

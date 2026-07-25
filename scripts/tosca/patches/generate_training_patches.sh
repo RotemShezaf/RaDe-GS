@@ -154,7 +154,7 @@ for animal in "${ANIMAL_ARRAY[@]}"; do
                 fi
             done
             PIDS=("${NEW_PIDS[@]}")
-            [ ${#PIDS[@]} -ge "$MAX_PARALLEL" ] && sleep 2
+            if [ ${#PIDS[@]} -ge "$MAX_PARALLEL" ]; then sleep 2; fi
         done
     fi
 done

@@ -11,7 +11,7 @@ EVAL_SCRIPT="$PROJECT_ROOT/scripts/tosca/benchmark/evaluate_benchmark.py"
 GT_ROOT="$PROJECT_ROOT/TrainData/TOSCA/processed"
 DATA_ROOT="$PROJECT_ROOT/TrainData/TOSCA/SyntheticColmapData/blue_texture"
 ITERATIONS=45000
-MAX_PARALLEL=4
+MAX_PARALLEL=1
 LOGDIR="$PROJECT_ROOT/logs/benchmark_eval_$(date +%Y%m%d_%H%M%S)"
 
 mkdir -p "$LOGDIR"

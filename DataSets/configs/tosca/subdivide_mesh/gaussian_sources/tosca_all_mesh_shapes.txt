@@ -1,0 +1,20 @@
+# Active TOSCA shapes for the multi-level MESH track.
+# Derived from tosca_all_ncc_3d.txt (one shape name per line).
+# Used by create_mesh_levels.py (--shapes_list) and compute_mesh_geodesic.py (--dataset_txt).
+cat0
+cat2
+centaur0
+centaur1
+centaur5
+david0
+dog0
+gorilla5
+gorilla8
+horse0
+horse10
+michael0
+michael16
+michael2
+victoria0
+victoria2
+wolf0

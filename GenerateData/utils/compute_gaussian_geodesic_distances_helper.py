@@ -11,13 +11,14 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import Tuple, Optional
+from typing import Tuple, Optional, Union
 import numpy as np
 from scipy.spatial import KDTree
 import json
 from datetime import datetime
 from tqdm import tqdm
 from multiprocessing import Pool, cpu_count
+from multiprocessing.shared_memory import SharedMemory
 from functools import partial
 
 # Ensure project root is in sys.path for module imports
@@ -102,6 +103,7 @@ def _compute_batch_source_geodesic(
     faces: np.ndarray,
     geodesic_method: str = 'vtp',
     partial_save_dir: Optional[str] = None,
+    per_source_timeout: Optional[int] = None,
 ) -> np.ndarray:
     """
     Compute geodesic distances for a batch of sources to all vertices.
@@ -139,40 +141,57 @@ def _compute_batch_source_geodesic(
                 pass  # corrupted cache; recompute
 
     try:
+        # NOTE: we do NOT drop faces here.  The normal shapes pass VTP as-is (the
+        # validated 1-source pilot used no face-dropping), so dropping slivers /
+        # degenerate faces would needlessly alter clean meshes — and it does NOT
+        # fix gorilla, whose real problem is NON-MANIFOLD topology (use FMM there).
+        # We only strip ISOLATED vertices below (required by orphan-append).
+        #
+        # VTP/MMP (pygeodesic) require every vertex to be referenced by a face
+        # (sequential numbering).  Orphan-appended meshes contain ISOLATED
+        # vertices → strip them, solve on the clean submesh, then scatter the
+        # result back to full indexing with isolated vertices = inf.  No-op when
+        # the mesh is already clean (the legacy non-orphan path).
+        _used = np.zeros(len(vertices), dtype=bool)
+        _used[np.unique(np.asarray(faces).ravel())] = True
+        if _used.all():
+            _sv, _sf, _ssrc, _scatter = vertices, faces, batch_source_indices, None
+        else:
+            _new = np.full(len(vertices), -1, dtype=np.int64)
+            _new[_used] = np.arange(int(_used.sum()))
+            _sv = vertices[_used]
+            _sf = _new[np.asarray(faces)]
+            _ssrc = _new[batch_source_indices]
+            _scatter = _used
+            print(f"  [vtp] stripped {int((~_used).sum())} isolated vertex(es) "
+                  f"(orphans) before solve → {len(_sv):,} clean vertices")
+
         if geodesic_method == 'mmp':
-            distances = compute_exact_geodesic(
-                vertices=vertices,
-                faces=faces,
-                sources_id=batch_source_indices,
-                sources_are_disjoint=True
+            _d = compute_exact_geodesic(
+                vertices=_sv, faces=_sf, sources_id=_ssrc,
+                sources_are_disjoint=True, per_source_timeout=per_source_timeout,
             )
         elif geodesic_method == 'fmm':
-            distances = geodesic_via_fmm_vertex_distance(
-                v=vertices,
-                f=faces,
-                src_vi=batch_source_indices.tolist(),
-                sources_are_disjoint=True
-            )
+            _d = geodesic_via_fmm_vertex_distance(
+                v=_sv, f=_sf, src_vi=_ssrc.tolist(), sources_are_disjoint=True)
         else:
             # Use VTP for batch computation (efficient)
-            distances = exact_geodesic_via_vtp_vertex_distance(
-                v=vertices,
-                f=faces,
-                src_vi=batch_source_indices.tolist(),
-                sources_are_disjoint=True
-            )
-            
+            _d = exact_geodesic_via_vtp_vertex_distance(
+                v=_sv, f=_sf, src_vi=_ssrc.tolist(), sources_are_disjoint=True)
             # Check for problematic results and fix with MMP
-            valid_mask = distances.max(axis=1) > 10000
+            valid_mask = _d.max(axis=1) > 10000
             if valid_mask.any():
-                problematic_indices = batch_source_indices[valid_mask]
-                distances_fix = compute_exact_geodesic(
-                    vertices=vertices,
-                    faces=faces,
-                    sources_id=problematic_indices,
-                    sources_are_disjoint=True
-                )
-                distances[valid_mask, :] = distances_fix
+                _fix = compute_exact_geodesic(
+                    vertices=_sv, faces=_sf, sources_id=_ssrc[valid_mask],
+                    sources_are_disjoint=True)
+                _d[valid_mask, :] = _fix
+
+        if _scatter is None:
+            distances = _d
+        else:
+            distances = np.full((len(batch_source_indices), len(vertices)),
+                                np.inf, dtype=np.float32)
+            distances[:, _scatter] = _d
 
         # -- Save to cache ------------------------------------------------
         if save_path is not None:
@@ -329,6 +348,9 @@ def _compute_batch_pipeline(
     barycentric_face_vertices: Optional[np.ndarray] = None,
     barycentric_weights: Optional[np.ndarray] = None,
     gaussian_vertex_indices: Optional[np.ndarray] = None,
+    gaussian_main_component: Optional[np.ndarray] = None,
+    orphan_gaussian_mask: Optional[np.ndarray] = None,
+    per_source_timeout: Optional[int] = None,
 ) -> None:
     """Compute geodesics, transfer to Gaussians, and save for one batch.
 
@@ -367,6 +389,7 @@ def _compute_batch_pipeline(
         faces=faces,
         geodesic_method=geodesic_method,
         partial_save_dir=partial_save_dir,
+        per_source_timeout=per_source_timeout,
     )
 
     # Cap inf/nan
@@ -379,7 +402,29 @@ def _compute_batch_pipeline(
 
     # 2. Transfer to Gaussians
     if gaussian_vertex_indices is not None:
-        gaussian_geodesic_distances = mesh_distances[:, gaussian_vertex_indices]
+        # Handle disconnected Gaussians (index == -1): use placeholder 0 for
+        # safe numpy indexing, then overwrite those columns with inf.
+        disconnected = gaussian_vertex_indices < 0
+        if disconnected.any():
+            safe_gvi = gaussian_vertex_indices.copy()
+            safe_gvi[disconnected] = 0
+            gaussian_geodesic_distances = mesh_distances[:, safe_gvi].copy()
+            gaussian_geodesic_distances[:, disconnected] = np.inf
+        else:
+            gaussian_geodesic_distances = mesh_distances[:, gaussian_vertex_indices].copy()
+        # ORPHAN rescue: dup-coord-dropped Gaussians were appended as ISOLATED
+        # vertices (their own vertex is unreachable).  Re-project them onto the
+        # nearest REAL face and barycentric-interpolate, so they get a valid
+        # geodesic instead of inf.  Normal (embedded) Gaussians keep their exact
+        # at-vertex value.
+        if (orphan_gaussian_mask is not None and orphan_gaussian_mask.any()
+                and barycentric_face_vertices is not None and barycentric_weights is not None):
+            om = orphan_gaussian_mask.astype(bool)
+            fv = barycentric_face_vertices[om]; bw = barycentric_weights[om]
+            gaussian_geodesic_distances[:, om] = (
+                mesh_distances[:, fv[:, 0]] * bw[:, 0][None, :]
+                + mesh_distances[:, fv[:, 1]] * bw[:, 1][None, :]
+                + mesh_distances[:, fv[:, 2]] * bw[:, 2][None, :])
     else:
         gaussian_geodesic_distances = transfer_geodesic_to_gaussians(
             mesh_geodesic_distances=mesh_distances,
@@ -389,6 +434,15 @@ def _compute_batch_pipeline(
             barycentric_face_vertices=barycentric_face_vertices,
             barycentric_weights=barycentric_weights,
         )
+
+    # Re-apply inf for Gaussians not in the main mesh component (e.g. gorilla
+    # teeth — legitimately unreachable).  EXCLUDE orphan Gaussians, which we
+    # barycentric-rescued above (they are surface points, not a separate sheet).
+    if gaussian_main_component is not None:
+        force_inf = ~gaussian_main_component
+        if orphan_gaussian_mask is not None:
+            force_inf = force_inf & ~orphan_gaussian_mask.astype(bool)
+        gaussian_geodesic_distances[:, force_inf] = np.inf
 
     # 3. Save partial results
     if output_dir is not None:
@@ -407,6 +461,59 @@ def _compute_batch_pipeline(
         )
 
 
+# ── Shared-memory Pool helpers ────────────────────────────────────────────────
+_worker_shared_arrays: dict = {}
+
+
+def _init_worker(shm_descs: dict) -> None:
+    """Pool initializer: attach once per worker process to shared-memory blocks."""
+    global _worker_shared_arrays
+    _worker_shared_arrays = {}
+    for key, desc in shm_descs.items():
+        if desc is None:
+            _worker_shared_arrays[key] = None
+        else:
+            name, shape, dtype = desc
+            shm = SharedMemory(name=name, create=False)
+            _worker_shared_arrays[key] = np.ndarray(shape, dtype=dtype, buffer=shm.buf)
+            _worker_shared_arrays[f'_shm_{key}'] = shm  # keep ref alive
+
+
+def _compute_batch_pipeline_wrapper_shm(
+    batch_args: tuple,
+    *,
+    geodesic_method: str,
+    partial_save_dir: Optional[str],
+    output_dir: Optional[str],
+    per_source_timeout: Optional[int] = None,
+) -> None:
+    """Worker variant that reads large arrays from _worker_shared_arrays.
+    Avoids pickling mesh/Gaussian arrays for each task — they are already
+    mapped into every worker's address space via SharedMemory.
+    """
+    batch_index, src_idx, src_pos, src_gauss_idx = batch_args
+    d = _worker_shared_arrays
+    _compute_batch_pipeline(
+        batch_source_indices=src_idx,
+        batch_source_positions=src_pos,
+        batch_source_gaussian_indices=src_gauss_idx,
+        batch_index=batch_index,
+        vertices=d['vertices'],
+        faces=d['faces'],
+        gaussian_positions=d['gaussian_positions'],
+        gaussian_to_mesh_indices=d['gaussian_to_mesh_indices'],
+        gaussian_to_mesh_distances=d['gaussian_to_mesh_distances'],
+        geodesic_method=geodesic_method,
+        partial_save_dir=partial_save_dir,
+        output_dir=output_dir,
+        barycentric_face_vertices=d.get('barycentric_face_vertices'),
+        barycentric_weights=d.get('barycentric_weights'),
+        gaussian_vertex_indices=d.get('gaussian_vertex_indices'),
+        gaussian_main_component=d.get('gaussian_main_component'),
+        per_source_timeout=per_source_timeout,
+    )
+
+
 def compute_and_save_geodesic_pipeline(
     vertices: np.ndarray,
     faces: np.ndarray,
@@ -423,7 +530,10 @@ def compute_and_save_geodesic_pipeline(
     barycentric_face_vertices: Optional[np.ndarray] = None,
     barycentric_weights: Optional[np.ndarray] = None,
     gaussian_vertex_indices: Optional[np.ndarray] = None,
+    gaussian_main_component: Optional[np.ndarray] = None,
+    orphan_gaussian_mask: Optional[np.ndarray] = None,
     verbose: bool = False,
+    per_source_timeout: Optional[int] = None,
 ) -> None:
     """High-level pipeline: split sources → compute geodesics → transfer → save.
 
@@ -480,6 +590,20 @@ def compute_and_save_geodesic_pipeline(
                 source_gaussian_indices[s:e],
             ))
 
+    # Skip batches whose output file was already saved (restart safety net).
+    if output_dir is not None and batches:
+        _out_path = Path(output_dir)
+        _n_before = len(batches)
+        batches = [
+            b for b in batches
+            if not (_out_path / f"sources_batch_{b[0]}_{int(b[1][0])}_{int(b[1][-1])+1}.npz").exists()
+        ]
+        if len(batches) < _n_before:
+            print(f"  Skipped {_n_before - len(batches)} already-saved batch(es).")
+    if not batches:
+        print("  All batches already saved — nothing to dispatch.")
+        return
+
     method_labels = {'fmm': 'FMM', 'mmp': 'MMP', 'vtp': 'VTP'}
     print(f"\n{'='*80}")
     print(f"Geodesic Pipeline ({method_labels.get(geodesic_method, geodesic_method)})")
@@ -504,17 +628,60 @@ def compute_and_save_geodesic_pipeline(
         barycentric_face_vertices=barycentric_face_vertices,
         barycentric_weights=barycentric_weights,
         gaussian_vertex_indices=gaussian_vertex_indices,
+        gaussian_main_component=gaussian_main_component,
+        orphan_gaussian_mask=orphan_gaussian_mask,
+        per_source_timeout=per_source_timeout,
     )
 
     if use_parallel and n_processes > 1:
         print(f"  Dispatching {len(batches)} batches across {n_processes} processes ...\n")
-        with Pool(processes=n_processes) as pool:
-            list(tqdm(
-                pool.imap_unordered(worker, batches),
-                total=len(batches),
-                desc="  Pipeline batches",
-                unit="batch",
-            ))
+        # Use SharedMemory so large read-only arrays are mapped once per worker
+        # rather than pickled into each task through the IPC queue (~6-10 GB savings).
+        _shm_arrays = {
+            'vertices': vertices,
+            'faces': faces,
+            'gaussian_positions': gaussian_positions,
+            'gaussian_to_mesh_indices': gaussian_to_mesh_indices,
+            'gaussian_to_mesh_distances': gaussian_to_mesh_distances,
+            'barycentric_face_vertices': barycentric_face_vertices,
+            'barycentric_weights': barycentric_weights,
+            'gaussian_vertex_indices': gaussian_vertex_indices,
+            'gaussian_main_component': gaussian_main_component,
+        }
+        _shm_blocks: dict = {}
+        _shm_descs: dict = {}
+        try:
+            for _key, _arr in _shm_arrays.items():
+                if _arr is not None:
+                    _shm = SharedMemory(create=True, size=max(_arr.nbytes, 1))
+                    np.ndarray(_arr.shape, dtype=_arr.dtype, buffer=_shm.buf)[:] = _arr
+                    _shm_blocks[_key] = _shm
+                    _shm_descs[_key] = (_shm.name, _arr.shape, _arr.dtype)
+                else:
+                    _shm_descs[_key] = None
+            _worker_shm = partial(
+                _compute_batch_pipeline_wrapper_shm,
+                geodesic_method=geodesic_method,
+                partial_save_dir=partial_save_dir,
+                output_dir=output_dir,
+                per_source_timeout=per_source_timeout,
+            )
+            with Pool(processes=n_processes,
+                      initializer=_init_worker,
+                      initargs=(_shm_descs,)) as pool:
+                list(tqdm(
+                    pool.imap_unordered(_worker_shm, batches),
+                    total=len(batches),
+                    desc="  Pipeline batches",
+                    unit="batch",
+                ))
+        finally:
+            for _shm in _shm_blocks.values():
+                try:
+                    _shm.close()
+                    _shm.unlink()
+                except Exception:
+                    pass
     else:
         print(f"  Running {len(batches)} batches sequentially ...\n")
         for batch_args in tqdm(batches, desc="  Pipeline batches", unit="batch"):
@@ -537,6 +704,9 @@ def _compute_batch_pipeline_wrapper(
     barycentric_face_vertices: Optional[np.ndarray],
     barycentric_weights: Optional[np.ndarray],
     gaussian_vertex_indices: Optional[np.ndarray],
+    gaussian_main_component: Optional[np.ndarray] = None,
+    orphan_gaussian_mask: Optional[np.ndarray] = None,
+    per_source_timeout: Optional[int] = None,
 ) -> None:
     """Unpack batch tuple and call :func:`_compute_batch_pipeline`.
 
@@ -561,6 +731,9 @@ def _compute_batch_pipeline_wrapper(
         barycentric_face_vertices=barycentric_face_vertices,
         barycentric_weights=barycentric_weights,
         gaussian_vertex_indices=gaussian_vertex_indices,
+        gaussian_main_component=gaussian_main_component,
+        orphan_gaussian_mask=orphan_gaussian_mask,
+        per_source_timeout=per_source_timeout,
     )
 
 
@@ -867,74 +1040,163 @@ def project_points_to_triangles_vectorized(
     return bary, dists
 
 
+def find_closest_mesh_faces_barycentric_cgal(
+    gaussian_centers: np.ndarray,
+    mesh_vertices: np.ndarray,
+    mesh_faces: np.ndarray,
+    return_distances: bool = False,
+    return_face_ids: bool = False,
+) -> Union[Tuple[np.ndarray, np.ndarray], Tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """CGAL-backed closest-face + barycentric projection.
+
+    Same signature as :func:`find_closest_mesh_faces_barycentric` but uses
+    CGAL's AABB tree over the polyhedron facets for nearest-point queries.
+    Barycentric coords are then computed from the returned projection point
+    in numpy (same routine as the trimesh backend, so the embedding logic
+    downstream is identical).
+
+    Vertex/face indices returned refer to the INPUT ``mesh_vertices`` /
+    ``mesh_faces`` arrays.  Mapping is byte-exact because Point_3 stores
+    the same ``float()`` values we put in.
+    """
+    from CGAL.CGAL_Kernel import Point_3
+    from CGAL.CGAL_AABB_tree import AABB_tree_Polyhedron_3_Facet_handle
+    # Reuse the build_polyhedron helper from the protected-remesh tool.
+    from GenerateData.tools.protected_remesh_embedded import build_polyhedron
+
+    print(f"\n  [CGAL] Closest-face / barycentric for "
+          f"{len(gaussian_centers):,} Gaussians over "
+          f"{len(mesh_faces):,} faces ...")
+
+    P = build_polyhedron(mesh_vertices.astype(np.float64), mesh_faces)
+    # Position → input-vertex-index map (byte-identical doubles).
+    # FIRST-wins: dup-coord Gaussians are appended as ISOLATED orphan vertices at
+    # the END at the same coordinate as their real (earlier, in-face, main-component)
+    # twin. Last-wins would resolve the shared coordinate to the isolated orphan
+    # index (unreachable -> Inf -> capped), corrupting any barycentric transfer that
+    # lands on that face. setdefault keeps the earliest index = the real twin.
+    pos_to_idx: dict[tuple, int] = {}
+    for i, v in enumerate(mesh_vertices):
+        pos_to_idx.setdefault((float(v[0]), float(v[1]), float(v[2])), i)
+
+    tree = AABB_tree_Polyhedron_3_Facet_handle(P.facets())
+    tree.accelerate_distance_queries()
+
+    G = len(gaussian_centers)
+    face_vertices = np.empty((G, 3), dtype=np.int64)
+    proj_points = np.empty((G, 3), dtype=np.float64)
+    for g in range(G):
+        q = gaussian_centers[g]
+        pt, fh = tree.closest_point_and_primitive(
+            Point_3(float(q[0]), float(q[1]), float(q[2]))
+        )
+        proj_points[g] = (pt.x(), pt.y(), pt.z())
+        he = fh.halfedge()
+        for k in range(3):
+            p = he.vertex().point()
+            face_vertices[g, k] = pos_to_idx[(p.x(), p.y(), p.z())]
+            he = he.next()
+
+    # Distances: query → closest point.
+    distances = np.linalg.norm(
+        gaussian_centers.astype(np.float64) - proj_points, axis=1
+    )
+
+    # Barycentric weights from the on-surface projection.
+    A = mesh_vertices[face_vertices[:, 0]]
+    B = mesh_vertices[face_vertices[:, 1]]
+    C = mesh_vertices[face_vertices[:, 2]]
+    bary_weights, _ = project_points_to_triangles_vectorized(proj_points, A, B, C)
+
+    print(f"    [CGAL] Projection-distance stats: "
+          f"mean={distances.mean():.6f} median={np.median(distances):.6f} "
+          f"max={distances.max():.6f}")
+
+    if return_distances and return_face_ids:
+        face_lookup: dict[frozenset, int] = {
+            frozenset(mesh_faces[fi].tolist()): fi for fi in range(len(mesh_faces))
+        }
+        face_ids = np.array(
+            [face_lookup[frozenset(face_vertices[g].tolist())] for g in range(G)],
+            dtype=np.int64,
+        )
+        return face_vertices, bary_weights, distances, face_ids
+    if return_distances:
+        return face_vertices, bary_weights, distances
+    if return_face_ids:
+        face_lookup = {
+            frozenset(mesh_faces[fi].tolist()): fi for fi in range(len(mesh_faces))
+        }
+        face_ids = np.array(
+            [face_lookup[frozenset(face_vertices[g].tolist())] for g in range(G)],
+            dtype=np.int64,
+        )
+        return face_vertices, bary_weights, face_ids
+    return face_vertices, bary_weights
+
+
 def find_closest_mesh_faces_barycentric(
     gaussian_centers: np.ndarray,
     mesh_vertices: np.ndarray,
     mesh_faces: np.ndarray,
-    closest_vertex_indices: np.ndarray,
-) -> Tuple[np.ndarray, np.ndarray]:
+    return_distances: bool = False,
+    return_face_ids: bool = False,
+) -> Union[Tuple[np.ndarray, np.ndarray], Tuple[np.ndarray, np.ndarray, np.ndarray]]:
     """
     For each Gaussian, find the closest mesh face and the barycentric
     coordinates of its projection onto that face.
 
-    Uses the 1-ring of each Gaussian's already-computed closest vertex to
-    restrict candidate faces, giving O(G * avg_degree) cost.
+    Uses trimesh.proximity.ProximityQuery.on_surface() for fast and robust
+    closest-point projection, then computes barycentric coordinates via the
+    local 2D projection on each face triangle.
 
     Args:
-        gaussian_centers:       (G, 3) Gaussian center positions
-        mesh_vertices:          (V, 3) mesh vertex positions
-        mesh_faces:             (F, 3) face connectivity (integer indices)
-        closest_vertex_indices: (G,)  nearest mesh vertex per Gaussian
-                                      (pre-computed by find_closest_mesh_vertices)
+        gaussian_centers:  (G, 3) Gaussian center positions
+        mesh_vertices:     (V, 3) mesh vertex positions
+        mesh_faces:        (F, 3) face connectivity (integer indices)
+        return_distances:  If True, also return (G,) projection distances.
+        return_face_ids:   If True, also return (G,) face indices of the
+                           closest face per Gaussian.
 
     Returns:
         face_vertices: (G, 3) vertex indices of the closest face per Gaussian
         bary_weights:  (G, 3) barycentric weights (non-negative, sum ≈ 1)
+        distances:     (G,)  Euclidean distance from each Gaussian centre to
+                       the closest surface point (only when return_distances=True)
+        face_ids:      (G,)  index into mesh_faces of the closest face
+                       (only when return_face_ids=True)
     """
+    import trimesh
+
     print(f"\n  Computing barycentric face projections for {len(gaussian_centers)} Gaussians...")
 
-    # Build vertex -> list-of-face-index adjacency
-    V = len(mesh_vertices)
-    vertex_to_faces: list = [[] for _ in range(V)]
-    for f_idx, face in enumerate(mesh_faces):
-        vertex_to_faces[face[0]].append(f_idx)
-        vertex_to_faces[face[1]].append(f_idx)
-        vertex_to_faces[face[2]].append(f_idx)
+    tm = trimesh.Trimesh(vertices=mesh_vertices, faces=mesh_faces, process=False)
+    query = trimesh.proximity.ProximityQuery(tm)
+    points_on_surface, distances, face_ids = query.on_surface(gaussian_centers)
 
-    # Enumerate all (Gaussian, candidate-face) pairs
-    g_idx_list, f_idx_list = [], []
-    for g_idx, v_idx in enumerate(closest_vertex_indices):
-        for f_idx in vertex_to_faces[v_idx]:
-            g_idx_list.append(g_idx)
-            f_idx_list.append(f_idx)
+    face_vertices = mesh_faces[face_ids]  # (G, 3)
 
-    G_idx  = np.array(g_idx_list, dtype=np.int64)  # (P,)
-    F_idx  = np.array(f_idx_list, dtype=np.int64)  # (P,)
+    # Gather triangle vertex positions
+    A = mesh_vertices[face_vertices[:, 0]]
+    B = mesh_vertices[face_vertices[:, 1]]
+    C = mesh_vertices[face_vertices[:, 2]]
 
-    # Gather triangle vertex positions for all candidate pairs
-    V_faces = mesh_faces[F_idx]               # (P, 3)
-    P_pts   = gaussian_centers[G_idx]          # (P, 3)
-    A       = mesh_vertices[V_faces[:, 0]]     # (P, 3)
-    B       = mesh_vertices[V_faces[:, 1]]     # (P, 3)
-    C       = mesh_vertices[V_faces[:, 2]]     # (P, 3)
+    # Compute barycentric coordinates using the on-surface projected points
+    # (already lying on the triangle), so weights are always geometrically valid.
+    bary_weights, _ = project_points_to_triangles_vectorized(
+        points_on_surface.astype(np.float64), A, B, C
+    )
 
-    # Vectorised projection onto all candidate triangles
-    bary, dists = project_points_to_triangles_vectorized(P_pts, A, B, C)
-
-    # For each Gaussian keep the candidate with minimum projection distance.
-    # lexsort with (dists, G_idx) → primary sort by G_idx, tie-break by dists;
-    # np.unique with return_index gives the first (= min-dist) occurrence per G.
-    order    = np.lexsort((dists, G_idx))
-    _, first = np.unique(G_idx[order], return_index=True)
-    best     = order[first]  # indices into the candidate arrays
-
-    face_vertices = V_faces[best]   # (G, 3)
-    bary_weights  = bary[best]      # (G, 3)
-
-    best_dists = dists[best]
     print(f"    Projection-distance stats (Gaussian → closest face surface):")
-    print(f"      Mean={best_dists.mean():.6f}  Median={np.median(best_dists):.6f}  "
-          f"Max={best_dists.max():.6f}")
+    print(f"      Mean={distances.mean():.6f}  Median={np.median(distances):.6f}  "
+          f"Max={distances.max():.6f}")
+
+    if return_distances and return_face_ids:
+        return face_vertices, bary_weights, distances, face_ids
+    if return_distances:
+        return face_vertices, bary_weights, distances
+    if return_face_ids:
+        return face_vertices, bary_weights, face_ids
     return face_vertices, bary_weights
 
 
@@ -998,6 +1260,7 @@ def transfer_geodesic_to_gaussians(
     source_gaussian_indices: np.ndarray,
     barycentric_face_vertices: Optional[np.ndarray] = None,
     barycentric_weights: Optional[np.ndarray] = None,
+    embedded: bool = False,
 ) -> np.ndarray:
     """
     Transfer geodesic distances from mesh vertices to Gaussian splats.
@@ -1032,21 +1295,35 @@ def transfer_geodesic_to_gaussians(
     num_gaussians = len(gaussian_to_mesh_indices)
     use_bary      = (barycentric_face_vertices is not None) and (barycentric_weights is not None)
 
-    print(f"  Sources:   {num_sources}")
-    print(f"  Gaussians: {num_gaussians}")
-    print(f"  Mode:      {'Barycentric interpolation' if use_bary else 'Vertex snapping (fallback)'}")
-
-    if use_bary:
+    def _bary():
         # dist[i, j] = w0[j]*D[i,v0[j]] + w1[j]*D[i,v1[j]] + w2[j]*D[i,v2[j]]
         d0 = mesh_geodesic_distances[:, barycentric_face_vertices[:, 0]]  # (S, G)
-        d1 = mesh_geodesic_distances[:, barycentric_face_vertices[:, 1]]  # (S, G)
-        d2 = mesh_geodesic_distances[:, barycentric_face_vertices[:, 2]]  # (S, G)
-        w0 = barycentric_weights[:, 0]  # (G,)
-        w1 = barycentric_weights[:, 1]
-        w2 = barycentric_weights[:, 2]
-        gaussian_geodesic_distances = (
-            d0 * w0[None, :] + d1 * w1[None, :] + d2 * w2[None, :]
-        )
+        d1 = mesh_geodesic_distances[:, barycentric_face_vertices[:, 1]]
+        d2 = mesh_geodesic_distances[:, barycentric_face_vertices[:, 2]]
+        return (d0 * barycentric_weights[:, 0][None, :]
+                + d1 * barycentric_weights[:, 1][None, :]
+                + d2 * barycentric_weights[:, 2][None, :])
+
+    mode = ("Embedded(exact)+barycentric-orphan-fallback" if embedded
+            else ("Barycentric interpolation" if use_bary else "Vertex snapping (fallback)"))
+    print(f"  Sources:   {num_sources}")
+    print(f"  Gaussians: {num_gaussians}")
+    print(f"  Mode:      {mode}")
+
+    if embedded:
+        # Gaussians are embedded as mesh vertices → EXACT transfer at their own
+        # vertex (no interpolation error).  Orphan / off-mesh Gaussians map to an
+        # ISOLATED vertex the wavefront can't reach (inf); rescue ONLY those via
+        # barycentric projection onto the nearest real face.
+        gaussian_geodesic_distances = mesh_geodesic_distances[:, gaussian_to_mesh_indices]
+        if use_bary:
+            nonfin = ~np.isfinite(gaussian_geodesic_distances)
+            if nonfin.any():
+                gaussian_geodesic_distances = np.where(nonfin, _bary(), gaussian_geodesic_distances)
+                print(f"    [orphan] barycentric fallback applied to "
+                      f"{int(nonfin.any(axis=0).sum())} orphan Gaussian(s)")
+    elif use_bary:
+        gaussian_geodesic_distances = _bary()
     else:
         # Fallback: vertex snapping
         gaussian_geodesic_distances = mesh_geodesic_distances[:, gaussian_to_mesh_indices]

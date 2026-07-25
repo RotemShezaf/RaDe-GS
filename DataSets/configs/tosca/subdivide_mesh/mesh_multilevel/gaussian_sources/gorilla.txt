@@ -1,0 +1,30 @@
+# TOSCA mesh-multilevel selector — animal 'gorilla' (4 shapes), levels 1-7.
+# dataset: TrainData/TOSCA/mesh_multilevel_subset_cascade_ladder_rf  (david3 + horse9/12/13/16 dropped). <shape>/level_N; res dir by glob.
+gorilla1/level_1
+gorilla1/level_2
+gorilla1/level_3
+gorilla1/level_4
+gorilla1/level_5
+gorilla1/level_6
+gorilla1/level_7
+gorilla14/level_1
+gorilla14/level_2
+gorilla14/level_3
+gorilla14/level_4
+gorilla14/level_5
+gorilla14/level_6
+gorilla14/level_7
+gorilla5/level_1
+gorilla5/level_2
+gorilla5/level_3
+gorilla5/level_4
+gorilla5/level_5
+gorilla5/level_6
+gorilla5/level_7
+gorilla8/level_1
+gorilla8/level_2
+gorilla8/level_3
+gorilla8/level_4
+gorilla8/level_5
+gorilla8/level_6
+gorilla8/level_7

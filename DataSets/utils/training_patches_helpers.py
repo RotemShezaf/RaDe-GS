@@ -48,6 +48,49 @@ class GaussianData:
     normals: Optional[np.ndarray] = None         # (N, 3)
     sh_features: Optional[np.ndarray] = None     # (N, K)
     per_point_nn_distances: Optional[np.ndarray] = None  # (N,)
+    sdfs: Optional[np.ndarray] = None            # (N, 1) or (N,)
+
+
+def load_sdf_values(
+    gaussian_output,
+    iteration: Optional[int] = None,
+    filename: str = "centers_sdf.ply",
+) -> np.ndarray:
+    """Load per-Gaussian SDF values from the specified PLY file.
+
+    The SDF PLY is written by ``calculate_sdf.py`` next to ``point_cloud.ply``
+    in the same iteration directory, with the same row order.
+
+    Args:
+        gaussian_output: Path to the trained Gaussian output folder (the
+            folder that contains ``point_cloud/iteration_*/``).
+        iteration: Specific iteration to load (None = highest available).
+        filename: Name of the SDF PLY file inside
+            ``point_cloud/iteration_*/``.  Defaults to ``centers_sdf.ply``
+            for backward compatibility.  Pass
+            ``"centers_sdf_mode_a_k2_rec.ply"`` for the canonical TOSCA SDF.
+
+    Returns:
+        ``(N, 1)`` float32 array of SDF values in PLY row order.
+    """
+    from plyfile import PlyData
+    from GenerateData.utils.load_utils import find_available_iterations
+
+    out = Path(gaussian_output)
+    if iteration is None or iteration < 0:
+        iters = find_available_iterations(out)
+        if not iters:
+            raise FileNotFoundError(f"No iterations found in {out}/point_cloud")
+        iteration = max(iters)
+    sdf_path = out / "point_cloud" / f"iteration_{iteration}" / filename
+    if not sdf_path.exists():
+        raise FileNotFoundError(
+            f"SDF PLY not found: {sdf_path}. "
+            f"Run calculate_sdf.py for this Gaussian output first."
+        )
+    plydata = PlyData.read(str(sdf_path))
+    sdf = np.asarray(plydata.elements[0]["sdf"]).astype(np.float32)
+    return sdf.reshape(-1, 1)
 
 
 @dataclass
@@ -77,9 +120,38 @@ class PatchConfig:
     outlier_fallback_floor: float = 3.0
     # Outlier filtering parameters (inference path — _filter_outliers_without_pu)
     outlier_max_removal_fraction: Optional[float] = None
+    # Stage 0: ring-1 cleaning thresholds
+    outlier_without_pu_r1_clean_multiplier: float = 4.0
+    outlier_without_pu_r1_clean_floor: float = 3.0
+    # Shared geo/euc hard cap (Stage 0 ring-1 check and Stage 3 visited check)
+    outlier_without_pu_geo_euc_hard_cap: float = 50.0
+    # Stage 2: gradient threshold parameters
+    outlier_without_pu_grad_multiplier: float = 5.0
+    outlier_without_pu_grad_floor: float = 10.0
+    outlier_without_pu_grad_cap: float = 20.0
+    # Fallback path (< 2 ring-1 refs) hard cap
+    outlier_without_pu_fallback_hard_cap: float = 20.0
     # When True, outlier neighbors have their geodesic set to mask_constant
     # instead of being removed entirely.  This preserves spatial (xyz) info.
     mask_outliers_only: bool = False
+    # When True, training points are sampled so that every geodesic-distance
+    # stratum is equally represented (uniform by distance rather than uniform
+    # by point count).  Mutually exclusive with near_source_oversample.
+    uniform_wavefront_sampling: bool = False
+    # When True and a point has no valid (geo ≤ p_u) ring-k neighbors,
+    # inverse ring-1 neighbors whose geodesic ≤ p_u are injected as valid
+    # neighbors so that the example is not discarded.
+    add_reverse_ring1_neighbors: bool = False
+    # When True, truncating valid neighbors over the ring_size_mapping cap removes
+    # OUTER-ring neighbors first (higher BFS hop from the target), then farthest-
+    # Euclidean within a hop, while ALWAYS keeping the geo-min (min_input) neighbor.
+    # Default False = closest-Euclidean only (legacy behavior, all tracks unchanged).
+    truncate_ring_priority: bool = False
+    # When True (mesh track, opt-in), neighbors carry a `geodesic_center` column
+    # (geodesic distance from the center vertex, via the local_geodesic solver) and
+    # sorting / over-cap culling rank by it instead of by Euclidean distance.
+    # Strictly opt-in; absent ⇒ unchanged. See plan_local_geodesic_neighbors.
+    use_geodesic_neighbors: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -107,7 +179,11 @@ def _generate_chunk(params: Tuple) -> List[np.ndarray]:
                 num_train_points, normalization_factor, nn_mean, attributes,
                 use_mahalanobis, use_r1_min_val, mask_attributes, mask_constant,
                 ring_size_mapping, normalize_per_patch, near_source_oversample,
-                surface_type)
+                surface_type, disable_outlier_filtering,
+                outlier_median_multiplier, outlier_threshold_floor,
+                outlier_hard_cap, outlier_fallback_multiplier,
+                outlier_fallback_floor, uniform_wavefront_sampling,
+                add_reverse_ring1_neighbors, truncate_ring_priority)
 
     Returns:
         List of example arrays generated in this chunk.
@@ -122,7 +198,8 @@ def _generate_chunk(params: Tuple) -> List[np.ndarray]:
      surface_type, disable_outlier_filtering,
      outlier_median_multiplier, outlier_threshold_floor,
      outlier_hard_cap, outlier_fallback_multiplier,
-     outlier_fallback_floor) = params
+     outlier_fallback_floor, uniform_wavefront_sampling,
+     add_reverse_ring1_neighbors, truncate_ring_priority) = params
 
     gdata = GaussianData(
         positions=d['positions'],
@@ -132,6 +209,7 @@ def _generate_chunk(params: Tuple) -> List[np.ndarray]:
         normals=d['normals'],
         sh_features=d['sh_features'],
         per_point_nn_distances=d['per_point_nn_distances'],
+        sdfs=d.get('sdfs'),
     )
     pcfg = PatchConfig(
         ring=ring,
@@ -151,12 +229,19 @@ def _generate_chunk(params: Tuple) -> List[np.ndarray]:
         outlier_hard_cap=outlier_hard_cap,
         outlier_fallback_multiplier=outlier_fallback_multiplier,
         outlier_fallback_floor=outlier_fallback_floor,
+        uniform_wavefront_sampling=uniform_wavefront_sampling,
+        add_reverse_ring1_neighbors=add_reverse_ring1_neighbors,
+        truncate_ring_priority=truncate_ring_priority,
     )
 
     geodesic_data = d['geodesic_data']
     ring_nbrs_dict = d['ring_nbrs_dict']
     ring1_nbrs = d['ring1_nbrs']
     inv_ring1 = d['inverse_ring1_nbrs']
+    bad_gaussian_set = d.get('bad_gaussian_set')
+    geo_center_dict = d.get('geo_center_dict')
+    pcfg.use_geodesic_neighbors = bool(d.get('use_geodesic_neighbors', False))
+    geo_center_nbrs = geo_center_dict.get(pcfg.ring) if geo_center_dict else None
 
     num_gaussians = len(gdata.positions)
     all_source_indices = geodesic_data['source_gaussian_indices']
@@ -182,6 +267,9 @@ def _generate_chunk(params: Tuple) -> List[np.ndarray]:
 
         source_gaussian_idxs = all_source_indices[selected_source_idxs]
         available_points = np.setdiff1d(np.arange(num_gaussians), source_gaussian_idxs)
+        if bad_gaussian_set:
+            bad_arr = np.fromiter(bad_gaussian_set, dtype=np.intp)
+            available_points = np.setdiff1d(available_points, bad_arr)
 
         if len(available_points) < num_train_points:
             train_points = available_points
@@ -189,6 +277,7 @@ def _generate_chunk(params: Tuple) -> List[np.ndarray]:
             train_points = _sample_train_points(
                 rng, available_points, num_train_points, min_distances,
                 near_source_oversample,
+                uniform_wavefront=uniform_wavefront_sampling,
             )
 
         for point_idx in train_points:
@@ -199,6 +288,8 @@ def _generate_chunk(params: Tuple) -> List[np.ndarray]:
                 gaussian_data=gdata, patch_config=pcfg,
                 _stats_out=_ex_stats,
                 inverse_ring1_nbrs=inv_ring1,
+                bad_gaussian_set=bad_gaussian_set,
+                geo_center_nbrs=geo_center_nbrs,
             )
             if example is not None:
                 examples.append(example)
@@ -221,25 +312,37 @@ def _sample_train_points(
     num_train_points: int,
     min_distances: np.ndarray,
     near_source_oversample: float,
+    uniform_wavefront: bool = False,
 ) -> np.ndarray:
-    """Sample training points with optional near-source oversampling.
+    """Sample training points with optional near-source oversampling or uniform-wavefront sampling.
 
-    When ``near_source_oversample > 0``, **all** ``num_train_points`` are
-    drawn from a single weighted distribution that smoothly transitions
-    from heavy near-source bias to uniform far from the source.
+    Three modes are supported (in order of precedence):
 
-    The weighting function is::
+    1. **Uniform-wavefront** (``uniform_wavefront=True``): available points are
+       sorted by geodesic distance and divided into ``num_train_points`` equal-
+       count buckets; one point is drawn at random from each bucket.  This
+       ensures every distance stratum is equally represented regardless of how
+       many Gaussians happen to lie at each distance.
 
-        w(d) = exp(-alpha * d / median_d) + 1
+    2. **Near-source oversampling** (``near_source_oversample > 0``): **all**
+       ``num_train_points`` are drawn from a single weighted distribution that
+       smoothly transitions from heavy near-source bias to uniform far from the
+       source.
 
-    where ``median_d`` is the median non-zero geodesic distance among
-    ``available_points`` and ``alpha`` controls the sharpness.  The ``+1``
-    floor ensures that far-away points always retain at least uniform
-    probability — i.e.  the distribution *collapses* to uniform at large
-    distances.  ``near_source_oversample`` controls ``alpha``:
+       The weighting function is::
 
-    * 0.0 → uniform (alpha = 0, all weights equal).
-    * 1.0 → very aggressive near-source bias (alpha = 10).
+           w(d) = exp(-alpha * d / median_d) + 1
+
+       where ``median_d`` is the median non-zero geodesic distance among
+       ``available_points`` and ``alpha`` controls the sharpness.  The ``+1``
+       floor ensures that far-away points always retain at least uniform
+       probability — i.e.  the distribution *collapses* to uniform at large
+       distances.  ``near_source_oversample`` controls ``alpha``:
+
+       * 0.0 → uniform (alpha = 0, all weights equal).
+       * 1.0 → very aggressive near-source bias (alpha = 10).
+
+    3. **Uniform** (default): standard ``rng.choice`` without replacement.
 
     Args:
         rng:  Seeded random state.
@@ -247,11 +350,28 @@ def _sample_train_points(
         num_train_points: Total number of training points to return.
         min_distances: (N_gaussians,) minimum geodesic distance from source(s).
         near_source_oversample: Strength of near-source bias (0–1).
+        uniform_wavefront: When True, sample uniformly across distance strata.
 
     Returns:
         Array of selected point indices (length ≤ num_train_points).
     """
-    if near_source_oversample <= 0 or len(available_points) <= num_train_points:
+    if len(available_points) <= num_train_points:
+        return available_points.copy()
+
+    if uniform_wavefront:
+        dists = min_distances[available_points]
+        sort_idx = np.argsort(dists, kind='stable')
+        sorted_points = available_points[sort_idx]
+        n = len(sorted_points)
+        # Divide into num_train_points equal-count buckets; sample one per bucket
+        bucket_edges = np.linspace(0, n, num_train_points + 1, dtype=int)
+        selected = np.empty(num_train_points, dtype=available_points.dtype)
+        for b in range(num_train_points):
+            start, end = bucket_edges[b], bucket_edges[b + 1]
+            selected[b] = rng.choice(sorted_points[start:end])
+        return selected
+
+    if near_source_oversample <= 0:
         return rng.choice(available_points, num_train_points, replace=False)
 
     dists = min_distances[available_points]
@@ -347,11 +467,13 @@ def normalize_neighborhood(
                 attr_index += 3  # unit vectors, no scaling
             elif attr == "opacity":
                 attr_index += 1
+            elif attr == "sdf":
+                attr_index += 1  # SDF is unitless, no spatial scaling
             elif attr == "rotation":
                 attr_index += 4
             elif attr == "sh":
                 attr_index += sh_features.shape[1] if sh_features is not None else 0
-            elif attr == "euclidean_distances":
+            elif attr in ("euclidean_distances", "geodesic_center"):
                 part[:, attr_index:attr_index + 1] = (
                     part[:, attr_index:attr_index + 1] / current_normalization
                 ) * nn_mean
@@ -384,11 +506,13 @@ def normalize_neighborhood(
             attr_index += 3  # unit vectors, no scaling
         elif attr == "opacity":
             attr_index += 1
+        elif attr == "sdf":
+            attr_index += 1  # SDF is unitless, no spatial scaling
         elif attr == "rotation":
             attr_index += 4
         elif attr == "sh":
             attr_index += sh_features.shape[1] if sh_features is not None else 0
-        elif attr == "euclidean_distances":
+        elif attr in ("euclidean_distances", "geodesic_center"):
             r1_neighborhood[:, attr_index:attr_index + 1] = (
                 r1_neighborhood[:, attr_index:attr_index + 1] / current_normalization
             ) * nn_mean
@@ -474,11 +598,13 @@ def denormalize_neighborhood(
             attr_index += 3  # unit vectors, no denormalization needed
         elif attr == "opacity":
             attr_index += 1
+        elif attr == "sdf":
+            attr_index += 1  # SDF is unitless, no spatial denormalization
         elif attr == "rotation":
             attr_index += 4
         elif attr == "sh":
             attr_index += sh_features.shape[1] if sh_features is not None else 0
-        elif attr == "euclidean_distances":
+        elif attr in ("euclidean_distances", "geodesic_center"):
             neighborhood[:, attr_index:attr_index + 1] *= scale
             attr_index += 1
 
@@ -537,8 +663,16 @@ def _filter_outliers_without_pu(
     nbrs_u: np.ndarray,
     r1_nbrs_xyz: np.ndarray,
     r1_nbrs_u: np.ndarray,
+    pu: float,
     sentinel: float = 1e10,
     max_removal_fraction: Optional[float] = None,
+    r1_clean_multiplier: float = 4.0,
+    r1_clean_floor: float = 3.0,
+    geo_euc_hard_cap: float = 50.0,
+    grad_multiplier: float = 5.0,
+    grad_floor: float = 10.0,
+    grad_cap: float = 20.0,
+    fallback_hard_cap: float = 20.0,
 ) -> np.ndarray:
     """
     Outlier filter that does not depend on the center point's geodesic (p_u).
@@ -592,16 +726,17 @@ def _filter_outliers_without_pu(
     inlier_mask = np.ones(n_nbrs, dtype=bool)
 
     # Only use visited ring-1 neighbors as the trusted reference set.
-    r1_visited = r1_nbrs_u < sentinel
+    r1_visited = r1_nbrs_u <= min(sentinel-eps,pu)
+    
     if r1_visited.sum() < 2:
         # Not enough ring-1 references — fall back to geo/euc hard cap only.
-        visited_nbr = nbrs_u < sentinel
+        visited_nbr = nbrs_u <= min(sentinel-eps,pu)
         if visited_nbr.any():
             euc_from_center = LA.norm(nbrs_xyz[visited_nbr], axis=1)
             vis_geo = nbrs_u[visited_nbr]
             shifted_geo = vis_geo - vis_geo.min()
             ratio = shifted_geo / np.maximum(euc_from_center, eps)
-            hard_outlier = ratio > 50.0
+            hard_outlier = ratio > fallback_hard_cap
             if hard_outlier.any():
                 idx = np.where(visited_nbr)[0]
                 inlier_mask[idx[hard_outlier]] = False
@@ -631,7 +766,7 @@ def _filter_outliers_without_pu(
             for i in range(n_r1_v)
         ])
         overall_median = np.median(r1_per_nbr_median)
-        r1_clean_thresh = max(overall_median * 5.0, 3.0)
+        r1_clean_thresh = max(overall_median * r1_clean_multiplier, r1_clean_floor)
         r1_clean_mask = r1_per_nbr_median <= r1_clean_thresh
     else:
         # Only 2 ring-1 neighbors — keep both (can't determine which is fold).
@@ -641,7 +776,7 @@ def _filter_outliers_without_pu(
     r1_euc_from_center = LA.norm(r1_xyz_v, axis=1)
     r1_shifted_geo = r1_u_v - r1_u_v.min()
     r1_ratio = r1_shifted_geo / np.maximum(r1_euc_from_center, eps)
-    r1_clean_mask &= r1_ratio <= 50.0
+    r1_clean_mask &= r1_ratio <= geo_euc_hard_cap
 
     if r1_clean_mask.sum() < 2:
         # Cleaning removed too many — fall back to uncleaned ring-1.
@@ -666,11 +801,11 @@ def _filter_outliers_without_pu(
     else:
         baseline = 1.0  # safe default
 
-    # 5× baseline, floored at 3.0, capped at 50.0
-    threshold = min(max(baseline * 5.0, 3.0), 50.0)
+    # grad_multiplier× baseline, floored at grad_floor, capped at grad_cap
+    threshold = min(max(baseline * grad_multiplier, grad_floor), grad_cap)
 
     # --- Stage 2: check each visited ring-k neighbor ---
-    visited_nbr = nbrs_u < sentinel
+    visited_nbr = nbrs_u  <= min(sentinel-eps,pu)
     if not visited_nbr.any():
         return inlier_mask
 
@@ -691,7 +826,7 @@ def _filter_outliers_without_pu(
     euc_from_center = LA.norm(vis_xyz, axis=1)
     shifted_geo = vis_u - vis_u.min()
     ratio = shifted_geo / np.maximum(euc_from_center, eps)
-    outlier |= ratio > 50.0
+    outlier |= ratio > geo_euc_hard_cap
 
     if outlier.any():
         idx = np.where(visited_nbr)[0]
@@ -743,6 +878,31 @@ def build_inverse_ring1(ring1_nbrs: Dict[int, np.ndarray], num_points: int) -> D
     return {k: np.array(v, dtype=np.intp) for k, v in inv.items()}
 
 
+def _bfs_hop_levels(point_idx: int, ring1_nbrs: Dict[int, np.ndarray],
+                    max_ring: int) -> Dict[int, int]:
+    """BFS hop level (1..max_ring) of every vertex within ``max_ring`` hops of
+    ``point_idx`` over the ring-1 adjacency. Used by ring-priority truncation to
+    prefer keeping inner-ring neighbors. Returns ``{vertex_idx: hop}`` (the target
+    itself is excluded). Cheap: only called for the rare patches that exceed the cap.
+    """
+    level: Dict[int, int] = {}
+    visited = {int(point_idx)}
+    frontier = [int(point_idx)]
+    for h in range(1, int(max_ring) + 1):
+        nxt: List[int] = []
+        for u in frontier:
+            for v in ring1_nbrs[u]:
+                vi = int(v)
+                if vi not in visited:
+                    visited.add(vi)
+                    level[vi] = h
+                    nxt.append(vi)
+        frontier = nxt
+        if not frontier:
+            break
+    return level
+
+
 def create_train_example(
     point_idx: int,
     geodesic_distances: np.ndarray,
@@ -753,6 +913,9 @@ def create_train_example(
     _stats_out: Optional[Dict] = None,
     skip_fold_check: bool = True,
     inverse_ring1_nbrs: Optional[Dict[int, np.ndarray]] = None,
+    return_norm_info: bool = False,
+    bad_gaussian_set: Optional[frozenset] = None,
+    geo_center_nbrs: Optional[Dict[int, np.ndarray]] = None,
 ) -> Optional[np.ndarray]:
     """
     Create a single training example for a point.
@@ -775,14 +938,31 @@ def create_train_example(
         skip_fold_check: Outlier filter mode (True=inference, False=training,
             None=disabled).
         inverse_ring1_nbrs: Optional inverse ring-1 map for r1_min_val.
+        return_norm_info: If True, return ``(example, norm_info)`` where
+            ``norm_info`` is a dict with ``'min_input'`` and
+            ``'current_normalization'`` — the actual values used by
+            ``normalize_neighborhood``.  Useful for inference-time
+            denormalization.
+        bad_gaussian_set: Optional frozenset of Gaussian indices with severe
+            triangle-inequality violations (computed by ``compute_bad_mask.py``).
+            When provided: (1) if ``point_idx`` is bad → return None (skip
+            training target); (2) bad neighbors have their geodesic set to inf
+            so they are treated as beyond-wavefront and never used as valid
+            reference points.
 
     Returns:
-        Training example array or None if invalid (e.g., too many neighbors)
+        Training example array or None if invalid (e.g., too many neighbors).
+        When ``return_norm_info=True``, returns ``(example, norm_info)``
+        or ``None``.
     """
     if gaussian_data is None:
         raise ValueError("gaussian_data is required")
     if patch_config is None:
         raise ValueError("patch_config is required")
+
+    # Skip training examples whose target Gaussian has severe geodesic violations.
+    if bad_gaussian_set and point_idx in bad_gaussian_set:
+        return None
 
     # Resolve from dataclasses
     positions = gaussian_data.positions
@@ -792,6 +972,7 @@ def create_train_example(
     opacities = gaussian_data.opacities
     sh_features = gaussian_data.sh_features
     per_point_nn_distances = gaussian_data.per_point_nn_distances
+    sdfs = gaussian_data.sdfs
 
     ring = patch_config.ring
     normalization_factor = patch_config.normalization_factor
@@ -818,7 +999,12 @@ def create_train_example(
     # Get neighbors
     nbrs = ring_nbrs[point_idx]
     r1_nbrs = ring1_nbrs[point_idx]
-    
+
+    # Isolated (degree-0) mesh vertices have no ring-k neighborhood and cannot be
+    # a training target — skip them. generate_training_examples drops None returns.
+    if len(nbrs) == 0:
+        return None
+
     # Get point data
     p_xyz = positions[point_idx]
     p_u = geodesic_distances[point_idx]
@@ -828,11 +1014,46 @@ def create_train_example(
     nbrs_euclidean_distances = LA.norm(nbrs_xyz, axis=1)
     nbrs_u = geodesic_distances[nbrs]
 
+    # Mark neighbors belonging to bad_gaussian_set as inf so they are treated
+    # as beyond-wavefront and never used as valid geodesic references.
+    if bad_gaussian_set:
+        bad_in_nbrs = np.array([n in bad_gaussian_set for n in nbrs], dtype=bool)
+        if bad_in_nbrs.any():
+            nbrs_u = nbrs_u.copy()
+            nbrs_u[bad_in_nbrs] = np.inf
+
     # Get ring-1 neighbor data
     r1_nbrs_xyz = positions[r1_nbrs] - p_xyz
     r1_nbrs_euclidean_distances = LA.norm(r1_nbrs_xyz, axis=1)
     r1_nbrs_u = geodesic_distances[r1_nbrs]
-    
+
+    # ---- Geodesic-from-center (opt-in mesh track) ----
+    # nbrs_geo_center is aligned with `nbrs` (same ring-R BFS membership). It is
+    # threaded through outlier filtering / sorting / culling exactly like the
+    # Euclidean-from-center distances, becomes the `geodesic_center` column, and
+    # (when enabled) replaces Euclidean as the sort/cull key.
+    use_geo_center = bool(getattr(patch_config, "use_geodesic_neighbors", False)) \
+        and geo_center_nbrs is not None
+    nbrs_geo_center = None
+    r1_nbrs_geo_center = None
+    if use_geo_center:
+        if patch_config.add_reverse_ring1_neighbors:
+            raise ValueError(
+                "use_geodesic_neighbors is incompatible with "
+                "add_reverse_ring1_neighbors (injected neighbors have no "
+                "geodesic-from-center value).")
+        if "geodesic_center" not in attributes:
+            raise ValueError(
+                "use_geodesic_neighbors=True requires 'geodesic_center' in attributes.")
+        nbrs_geo_center = np.asarray(geo_center_nbrs[point_idx], dtype=np.float64)
+        if len(nbrs_geo_center) != len(nbrs):
+            raise ValueError(
+                f"geo_center length {len(nbrs_geo_center)} != nbrs {len(nbrs)} "
+                f"at point {point_idx}")
+        _geo_map = {int(n): float(g) for n, g in zip(nbrs, nbrs_geo_center)}
+        r1_nbrs_geo_center = np.array(
+            [_geo_map.get(int(n), np.inf) for n in r1_nbrs], dtype=np.float64)
+
     # ---- Outlier filtering ----
     # Remove neighbors from other surface folds (Euclidean-close but
     # geodesically inconsistent with the center point).
@@ -847,8 +1068,15 @@ def create_train_example(
         # p_u is artificial (e.g. build_input sets it to max(visited)+1).
         # Use the p_u-independent filter based on inter-neighbor consistency.
         inlier_mask = _filter_outliers_without_pu(
-            nbrs_xyz, nbrs_u, r1_nbrs_xyz, r1_nbrs_u,
+            nbrs_xyz, nbrs_u, r1_nbrs_xyz, r1_nbrs_u, p_u,
             max_removal_fraction=outlier_max_removal_fraction,
+            r1_clean_multiplier=patch_config.outlier_without_pu_r1_clean_multiplier,
+            r1_clean_floor=patch_config.outlier_without_pu_r1_clean_floor,
+            geo_euc_hard_cap=patch_config.outlier_without_pu_geo_euc_hard_cap,
+            grad_multiplier=patch_config.outlier_without_pu_grad_multiplier,
+            grad_floor=patch_config.outlier_without_pu_grad_floor,
+            grad_cap=patch_config.outlier_without_pu_grad_cap,
+            fallback_hard_cap=patch_config.outlier_without_pu_fallback_hard_cap,
         )
         num_removed = int((~inlier_mask).sum())
     else:
@@ -878,6 +1106,8 @@ def create_train_example(
         nbrs_xyz = nbrs_xyz[inlier_mask]
         nbrs_euclidean_distances = nbrs_euclidean_distances[inlier_mask]
         nbrs_u = nbrs_u[inlier_mask]
+        if use_geo_center:
+            nbrs_geo_center = nbrs_geo_center[inlier_mask]
     
 
     
@@ -899,7 +1129,7 @@ def create_train_example(
     nbrs_features = []
     r1_nbrs_features = []
     p_features = []
-    
+
     for attr in attributes:
         if attr == "xyz":
             nbrs_features.append(nbrs_xyz)
@@ -911,6 +1141,22 @@ def create_train_example(
             nbrs_features.append(opacities[nbrs])
             r1_nbrs_features.append(opacities[r1_nbrs])
             p_features.append(opacities[point_idx])
+        elif attr == "sdf":
+            if sdfs is None:
+                raise ValueError("sdfs data required for 'sdf' attribute")
+            sdfs_arr = sdfs.reshape(-1, 1) if sdfs.ndim == 1 else sdfs
+            # Replace non-finite SDFs (NaN/Inf — Gaussians outside the implicit
+            # surface or with failed SDF estimation) with mask_constant so no
+            # non-finite values propagate into the input tensor.
+            nbr_sdf = sdfs_arr[nbrs].copy()
+            nbr_sdf[~np.isfinite(nbr_sdf)] = mask_constant
+            nbrs_features.append(nbr_sdf)
+            r1_sdf = sdfs_arr[r1_nbrs].copy()
+            r1_sdf[~np.isfinite(r1_sdf)] = mask_constant
+            r1_nbrs_features.append(r1_sdf)
+            pt_sdf = sdfs_arr[point_idx].reshape(-1).copy()
+            pt_sdf[~np.isfinite(pt_sdf)] = mask_constant
+            p_features.append(pt_sdf)
         elif attr == "scale":
             if scales is None:
                 raise ValueError("scales data required for 'scale' attribute")
@@ -939,6 +1185,14 @@ def create_train_example(
             nbrs_features.append(np.expand_dims(nbrs_euclidean_distances, axis=1))
             r1_nbrs_features.append(np.expand_dims(r1_nbrs_euclidean_distances, axis=1))
             p_features.append(np.array([0.0]))  # Point to itself distance is zero
+        elif attr == "geodesic_center":
+            if not use_geo_center:
+                raise ValueError(
+                    "'geodesic_center' attribute requires use_geodesic_neighbors=True "
+                    "and a geo_center_nbrs map.")
+            nbrs_features.append(np.expand_dims(nbrs_geo_center, axis=1))
+            r1_nbrs_features.append(np.expand_dims(r1_nbrs_geo_center, axis=1))
+            p_features.append(np.array([0.0]))  # geodesic from the center to itself
         elif attr == "_aug_normals":
             if surface_type is None:
                 raise ValueError("surface_type required for '_aug_normals' attribute")
@@ -958,7 +1212,7 @@ def create_train_example(
                 np.array([p_xyz[0]]), np.array([p_xyz[1]]), surface_type)
             p_features.append(p_normal.flatten())
     
-    # Add geodesic distances at the end (always included for neighbors)
+    # Add geodesic distances at the end (always included for neighbors).
     nbrs_features.append(np.expand_dims(nbrs_u, axis=1))
     r1_nbrs_features.append(np.expand_dims(r1_nbrs_u, axis=1))
     
@@ -976,12 +1230,217 @@ def create_train_example(
     valid_neighborhood = neighborhood[valid_mask_arr]
     beyond_neighborhood = neighborhood[~valid_mask_arr]
 
-    # If still more neighbors than max_num_nbrs, keep only the closest
-    # by Euclidean distance.
+    # Inject inverse ring-1 neighbors when add_reverse_ring1_neighbors is True
+    # and all valid ring-k neighbors have geodesic >= inv_r1_min_val (the minimum
+    # geodesic of the inverse ring-1 neighbors, i.e. the true wavefront-arrival
+    # direction). This covers:
+    #  (a) the empty case: no valid ring-k neighbors at all, and
+    #  (b) the "dominated" case: the inverse ring-1 neighbors are all strictly
+    #      closer to the source than the closest valid ring-k neighbor — meaning
+    #      the neighborhood misses the true wavefront geometry.
+    # In both cases, inject those inverse ring-1 neighbors as valid neighborhood.
+    if patch_config.add_reverse_ring1_neighbors and inverse_ring1_nbrs is not None:
+        inv_nbrs_raw = inverse_ring1_nbrs.get(point_idx, np.array([], dtype=np.intp))
+        if len(inv_nbrs_raw) > 0:
+            inv_u_raw = geodesic_distances[inv_nbrs_raw]
+            inv_valid_mask = inv_u_raw <= p_u
+            inv_valid_nbrs = inv_nbrs_raw[inv_valid_mask]
+            if len(inv_valid_nbrs) > 0:
+                inv_r1_min_val = inv_u_raw[inv_valid_mask].min()
+                # Decide whether injection is needed:
+                #  - no valid ring-k neighbors at all, OR
+                #  - all valid ring-k neighbors are no closer than inv_r1_min_val
+                #    (inverse ring-1 is strictly closer to the source).
+                should_inject = (
+                    len(valid_neighborhood) <= 8
+                   # or float(valid_neighborhood[:, -1].min()) > inv_r1_min_val
+                )
+                if should_inject:
+                    # Inject only the N closest inverse ring-1 neighbors,
+                    # where N is the number of ring-1 neighbors of this point.
+                    max_inv_to_add = len(r1_nbrs)
+                    if max_inv_to_add > 0:
+                        inv_xyz_all = positions[inv_valid_nbrs] - p_xyz
+                        inv_euc_all = LA.norm(inv_xyz_all, axis=1)
+                        inv_u_all = inv_u_raw[inv_valid_mask]
+
+                        # Do not inject inverse neighbors that are farther than
+                        # the farthest existing neighbor in this patch.
+                        max_allowed_inv_euc = (
+                            float(nbrs_euclidean_distances.max())
+                            if len(nbrs_euclidean_distances) > 0
+                            else np.inf
+                        )
+                        inv_keep_mask = inv_euc_all <= max_allowed_inv_euc
+
+                        # Outlier filter on inverse-ring-1 (when enabled).
+                        # Uses local-gradient metric: shifted geo / euc-from-center.
+                        # Only the hard cap is applied (no fraction limit) since the
+                        # inv-r1 set is small.  This is conservative: only extreme
+                        # outliers (local_grad > geo_euc_hard_cap, default 50)
+                        # get removed.
+                        if not patch_config.disable_outlier_filtering and np.any(inv_keep_mask):
+                            # min over current valid neighborhood + inv themselves
+                            if len(valid_neighborhood) > 0:
+                                min_ref = float(valid_neighborhood[:, -1].min())
+                            else:
+                                min_ref = float(inv_u_all[inv_keep_mask].min())
+                            shifted = inv_u_all - min_ref
+                            local_grad = shifted / np.maximum(inv_euc_all, 1e-8)
+                            cap = patch_config.outlier_without_pu_geo_euc_hard_cap
+                            inv_outlier_mask = local_grad > cap
+                            inv_keep_mask &= ~inv_outlier_mask
+
+                        if np.any(inv_keep_mask):
+                            inv_valid_nbrs = inv_valid_nbrs[inv_keep_mask]
+                            inv_xyz_all = inv_xyz_all[inv_keep_mask]
+                            inv_euc_all = inv_euc_all[inv_keep_mask]
+                            inv_u_all = inv_u_all[inv_keep_mask]
+
+                            num_inv_to_add = min(max_inv_to_add, len(inv_valid_nbrs))
+                            closest_idx = np.argsort(inv_euc_all, kind='stable')[:num_inv_to_add]
+
+                            inv_valid_nbrs = inv_valid_nbrs[closest_idx]
+                            inv_xyz = inv_xyz_all[closest_idx]
+                            inv_euc = inv_euc_all[closest_idx]
+                            inv_u = inv_u_all[closest_idx]
+                            # Build feature array matching the structure of `neighborhood`
+                            inv_feats: List[np.ndarray] = []
+                            for attr in attributes:
+                                if attr == "xyz":
+                                    inv_feats.append(inv_xyz)
+                                elif attr == "opacity":
+                                    inv_feats.append(opacities[inv_valid_nbrs])
+                                elif attr == "scale":
+                                    inv_feats.append(scales[inv_valid_nbrs])
+                                elif attr == "rotation":
+                                    inv_feats.append(rotations[inv_valid_nbrs])
+                                elif attr == "sh":
+                                    inv_feats.append(sh_features[inv_valid_nbrs])
+                                elif attr == "normals":
+                                    inv_feats.append(normals[inv_valid_nbrs])
+                                elif attr == "euclidean_distances":
+                                    inv_feats.append(np.expand_dims(inv_euc, axis=1))
+                                elif attr == "_aug_normals":
+                                    from GenerateData.GenerateRawPolynomialMesh import evaluate_polynomial_normal
+                                    raw_inv_pos = positions[inv_valid_nbrs]
+                                    inv_aug_normals = evaluate_polynomial_normal(
+                                        raw_inv_pos[:, 0], raw_inv_pos[:, 1], surface_type)
+                                    inv_feats.append(inv_aug_normals)
+                            inv_feats.append(np.expand_dims(inv_u, axis=1))
+                            # Prepend inverse ring-1 neighbors so they appear first
+                            inv_neighborhood = np.concatenate(inv_feats, axis=1)
+                            if len(valid_neighborhood) == 0:
+                                valid_neighborhood = inv_neighborhood
+                            else:
+                                valid_neighborhood = np.concatenate(
+                                    [inv_neighborhood, valid_neighborhood], axis=0)
+
+    # Fallback for source-like points: if no valid neighbors are available,
+    # promote the minimum-geodesic neighbor from beyond_neighborhood so the
+    # example remains usable. Keep near-source behavior unchanged.
+    # Guard: never promote a neighbor whose geodesic is the UNVISITED sentinel
+    # (~1e12). This can happen at inference when no ring-k nbr is actually
+    # visited yet but `p_u == geo_scratch[point_idx]` accidentally equals
+    # `geo_scratch.min()` (1.0 vs 1.0), spuriously flipping is_source_like
+    # and promoting a sentinel-valued neighbor → pred blows up to 1e12.
+    is_source_like = np.isclose(p_u, geodesic_distances.min())
+    if is_source_like and len(valid_neighborhood) == 0 and len(beyond_neighborhood) > 0:
+        min_idx = beyond_neighborhood[:, -1].argmin()
+        if beyond_neighborhood[min_idx, -1] < 1e10:
+            valid_neighborhood = beyond_neighborhood[min_idx:min_idx + 1]
+            beyond_neighborhood = np.delete(beyond_neighborhood, min_idx, axis=0)
+
+    if len(valid_neighborhood) == 0:
+        return None  # true degenerate case: no neighbors at all
+
+    # If still more neighbors than max_num_nbrs, downsample valid neighbors.
+    # Keep the closest by Euclidean distance to the center point — but ALWAYS
+    # preserve the geodesically-minimum-valued valid neighbor (the one that
+    # determines min_input).  Dropping it would shift min_input upward and
+    # bias the prediction downward.  At training the geo-min is usually
+    # Euclidean-close so this branch is a no-op, but at inference (with FM-
+    # cascaded distances) the geo-min can be Euclidean-far ~5% of the time.
+    # Discarded valid neighbors become "beyond" with masked geodesic,
+    # preserving their spatial features for consistent max_dist normalisation.
     if len(valid_neighborhood) > max_num_nbrs:
-        keep_idx = np.argsort(nbrs_euclidean_distances[valid_mask_arr])[:max_num_nbrs]
+        # Sort/cull key: geodesic-from-center when enabled (Q40/Q41/Q43), else
+        # Euclidean. nbrs_geo_center is row-aligned with `neighborhood`, so the
+        # valid-subset key is nbrs_geo_center[valid_mask_arr].
+        if use_geo_center:
+            valid_euc_dists = nbrs_geo_center[valid_mask_arr]
+        else:
+            valid_euc_dists = nbrs_euclidean_distances[valid_mask_arr]
+
+        if getattr(patch_config, 'truncate_ring_priority', False):
+            # Ring-priority removal: drop OUTER-ring (higher BFS hop) neighbors
+            # first, then farthest-Euclidean within a hop. Keep order = sort by
+            # (hop asc, euclidean asc). `nbrs` is the post-outlier-filter neighbor
+            # array, aligned with valid_mask_arr -> global indices of valid nbrs.
+            valid_global = np.asarray(nbrs)[valid_mask_arr]
+            hop_levels = _bfs_hop_levels(point_idx, ring1_nbrs, patch_config.ring)
+            hop = np.array([hop_levels.get(int(g), patch_config.ring + 1)
+                            for g in valid_global], dtype=np.int64)
+            order = np.lexsort((valid_euc_dists, hop))  # primary hop, secondary euc
+            keep_idx = order[:max_num_nbrs].copy()
+        else:
+            # Sort by Euclidean distance (closest first), pick top max_num_nbrs
+            sort_idx = np.argsort(valid_euc_dists)
+            keep_idx = sort_idx[:max_num_nbrs].copy()
+
+        # Force geo-min neighbor into the kept set if not already there.
+        # Replace the most-removable currently-kept entry (last in keep order).
+        geo_min_local = int(np.argmin(valid_neighborhood[:, -1]))
+        if geo_min_local not in keep_idx:
+            keep_idx[-1] = geo_min_local
+
+        discard_mask = np.ones(len(valid_neighborhood), dtype=bool)
+        discard_mask[keep_idx] = False
+        # Discarded valid neighbors become beyond (geodesic masked, spatial kept)
+        discarded = valid_neighborhood[discard_mask].copy()
+        discarded[:, -1] = mask_constant
         valid_neighborhood = valid_neighborhood[keep_idx]
-        beyond_neighborhood = []
+        beyond_neighborhood = np.vstack([beyond_neighborhood, discarded]) \
+            if len(beyond_neighborhood) > 0 else discarded
+
+    # --- FPS downsampling (commented out in favor of closest-neighbor selection above) ---
+    # if len(valid_neighborhood) > max_num_nbrs:
+    #     import importlib.util, sys, torch
+    #     _misc_path = Path(__file__).resolve().parents[2] / "utils" / "misc.py"
+    #     _spec = importlib.util.spec_from_file_location("_utils_misc", str(_misc_path))
+    #     _misc = importlib.util.module_from_spec(_spec)
+    #     _spec.loader.exec_module(_misc)
+    #     fps_gs = _misc.fps_gs
+    #
+    #     valid_pos = nbrs_xyz[valid_mask_arr]  # relative positions, (N_valid, 3)
+    #
+    #     # Identify which valid-local indices correspond to ring-1 neighbours
+    #     # so FPS can protect them (they are the closest by geodesic and
+    #     # should survive dropout augmentation).
+    #     valid_global = nbrs[valid_mask_arr]  # absolute point indices
+    #     r1_set = set(r1_nbrs.tolist())
+    #     protected_local = np.array(
+    #         [i for i, g in enumerate(valid_global) if g in r1_set],
+    #         dtype=np.int64,
+    #     )
+    #
+    #     device = "cuda" if torch.cuda.is_available() else "cpu"
+    #     keep_idx = fps_gs(
+    #         valid_pos.astype(np.float32),
+    #         max_num_nbrs,
+    #         attributes=["xyz"],
+    #         protected_indices=protected_local if len(protected_local) > 0 else None,
+    #         device=device,
+    #     )
+    #
+    #     discard_mask = np.ones(len(valid_neighborhood), dtype=bool)
+    #     discard_mask[keep_idx] = False
+    #     # Discarded valid neighbors become beyond (geodesic masked, spatial kept)
+    #     discarded = valid_neighborhood[discard_mask].copy()
+    #     discarded[:, -1] = mask_constant
+    #     valid_neighborhood = valid_neighborhood[keep_idx]
+    #     beyond_neighborhood = np.vstack([beyond_neighborhood, discarded]) \
+    #         if len(beyond_neighborhood) > 0 else discarded
     
     # Get ring-1 minimum for dropout augmentation.
     # Use inverse ring: for point v, inverse_ring1 is the set of all points P
@@ -1059,6 +1518,12 @@ def create_train_example(
         example = np.append(neighborhood.flatten(), p_features.flatten())
         example = np.append(example, p_u)
     
+    if return_norm_info:
+        norm_info = {
+            'min_input': _min_input,
+            'current_normalization': current_normalization,
+        }
+        return example, norm_info
     return example
 
 
@@ -1076,9 +1541,16 @@ def generate_training_examples(
     num_workers: Optional[int] = None,
     _stats_out: Optional[Dict] = None,
     near_source_oversample: float = 0.0,
+    bad_gaussian_indices: Optional[np.ndarray] = None,
+    geo_center_dict: Optional[Dict] = None,
 ) -> np.ndarray:
     """
     Generate training examples by randomly sampling sources and training points.
+
+    ``geo_center_dict`` (opt-in mesh track): ``{ring -> {point_idx -> geodesic-from-
+    center array aligned with ring_nbrs_dict[ring][point_idx]}}``. When provided and
+    ``patch_config.use_geodesic_neighbors`` is True, neighbors are sorted/culled by
+    geodesic-from-center and the ``geodesic_center`` column is emitted.
 
     Calling convention::
 
@@ -1106,6 +1578,10 @@ def generate_training_examples(
             points closer to the source are more likely to be selected.
             0.0 (default) means uniform sampling (legacy behaviour).
             0.5 means half the points are distance-weighted, half uniform.
+        bad_gaussian_indices: Optional 1-D int array of Gaussian indices with
+            severe triangle-inequality violations (from ``compute_bad_mask.py``).
+            These Gaussians are excluded from training targets and their
+            distances are set to inf when they appear as neighbors.
 
     Returns:
         (M, D) array of training examples
@@ -1119,6 +1595,13 @@ def generate_training_examples(
     ring = patch_config.ring
     attributes = patch_config.attributes
 
+    # Convert bad_gaussian_indices to a frozenset for O(1) lookup in workers.
+    bad_gaussian_set: Optional[frozenset] = (
+        frozenset(int(x) for x in bad_gaussian_indices)
+        if bad_gaussian_indices is not None and len(bad_gaussian_indices) > 0
+        else None
+    )
+
     if verbose:
         print(f"\nGenerating training examples (ring {ring}):")
         print(f"  Iterations: {num_iterations}")
@@ -1127,6 +1610,10 @@ def generate_training_examples(
         print(f"  Attributes: {', '.join(attributes)}")
         if near_source_oversample > 0:
             print(f"  Near-source oversample ratio: {near_source_oversample:.0%}")
+        if patch_config.uniform_wavefront_sampling:
+            print(f"  Sampling mode: uniform wavefront (equal strata by distance)")
+        if bad_gaussian_set:
+            print(f"  Bad-Gaussian mask: {len(bad_gaussian_set)} Gaussians excluded from training targets")
 
     # ------------------------------------------------------------------
     # Decide how many workers to use
@@ -1146,6 +1633,8 @@ def generate_training_examples(
             seed, verbose,
             _stats_out=_stats_out,
             near_source_oversample=near_source_oversample,
+            bad_gaussian_set=bad_gaussian_set,
+            geo_center_dict=geo_center_dict,
         )
 
     # ------------------------------------------------------------------
@@ -1171,6 +1660,10 @@ def generate_training_examples(
         'opacities': gaussian_data.opacities,
         'sh_features': gaussian_data.sh_features,
         'per_point_nn_distances': gaussian_data.per_point_nn_distances,
+        'sdfs': gaussian_data.sdfs,
+        'bad_gaussian_set': bad_gaussian_set,
+        'geo_center_dict': geo_center_dict,
+        'use_geodesic_neighbors': bool(getattr(patch_config, "use_geodesic_neighbors", False)),
     }
 
     # Split iterations into roughly equal chunks
@@ -1201,6 +1694,9 @@ def generate_training_examples(
             patch_config.outlier_hard_cap,
             patch_config.outlier_fallback_multiplier,
             patch_config.outlier_fallback_floor,
+            patch_config.uniform_wavefront_sampling,
+            patch_config.add_reverse_ring1_neighbors,
+            patch_config.truncate_ring_priority,
         ))
 
     all_examples: List[np.ndarray] = []
@@ -1238,12 +1734,15 @@ def _generate_sequential(
     seed, verbose,
     _stats_out: Optional[Dict] = None,
     near_source_oversample: float = 0.0,
+    bad_gaussian_set: Optional[frozenset] = None,
+    geo_center_dict: Optional[Dict] = None,
 ) -> np.ndarray:
     """Sequential fallback for ``generate_training_examples``."""
     np.random.seed(seed)
 
     positions = gaussian_data.positions
     ring = patch_config.ring
+    geo_center_nbrs = geo_center_dict.get(ring) if geo_center_dict else None
 
     num_gaussians = len(positions)
     all_source_indices = geodesic_data['source_gaussian_indices']
@@ -1274,6 +1773,9 @@ def _generate_sequential(
 
         source_gaussian_idxs = all_source_indices[selected_source_idxs]
         available_points = np.setdiff1d(np.arange(num_gaussians), source_gaussian_idxs)
+        if bad_gaussian_set:
+            bad_arr = np.fromiter(bad_gaussian_set, dtype=np.intp)
+            available_points = np.setdiff1d(available_points, bad_arr)
 
         if len(available_points) < num_train_points:
             train_points = available_points
@@ -1281,6 +1783,7 @@ def _generate_sequential(
             train_points = _sample_train_points(
                 np.random.RandomState(seed + i), available_points,
                 num_train_points, min_distances, near_source_oversample,
+                uniform_wavefront=patch_config.uniform_wavefront_sampling,
             )
 
         for point_idx in train_points:
@@ -1291,6 +1794,8 @@ def _generate_sequential(
                 gaussian_data=gaussian_data, patch_config=patch_config,
                 _stats_out=_ex_stats,
                 inverse_ring1_nbrs=inv_ring1,
+                bad_gaussian_set=bad_gaussian_set,
+                geo_center_nbrs=geo_center_nbrs,
             )
             if example is not None:
                 examples.append(example)
@@ -1349,6 +1854,11 @@ def merge_config_with_args(config: Dict, args: argparse.Namespace) -> argparse.N
         'adaptive_k_boost': 'adaptive_k_boost',
         'adaptive_max_mean_cut': 'adaptive_max_mean_cut',
         'adaptive_max_steps': 'adaptive_max_steps',
+        'symmetrize_neighbors': 'symmetrize_neighbors',
+        'mahalanobis_candidate_factor': 'mahalanobis_candidate_factor',
+        'use_recursive_knn': 'use_recursive_knn',
+        'recursive_k': 'recursive_k',
+        'recursive_levels': 'recursive_levels',
         'disable_outlier_filtering': 'disable_outlier_filtering',
         'outlier_median_multiplier': 'outlier_median_multiplier',
         'outlier_threshold_floor': 'outlier_threshold_floor',
@@ -1357,6 +1867,12 @@ def merge_config_with_args(config: Dict, args: argparse.Namespace) -> argparse.N
         'outlier_fallback_floor': 'outlier_fallback_floor',
         'outlier_max_removal_fraction': 'outlier_max_removal_fraction',
         'mask_outliers_only': 'mask_outliers_only',
+        'truncate_ring_priority': 'truncate_ring_priority',
+        'fps_downsample_pct': 'fps_downsample_pct',
+        'fps_attributes': 'fps_attributes',
+        'source_threshold': 'source_threshold',
+        'gaussian_threshold': 'gaussian_threshold',
+        'sdf_ply_filename': 'sdf_ply_filename',
     }
     
     # Apply config values for path arguments if not explicitly set
@@ -1375,25 +1891,59 @@ def merge_config_with_args(config: Dict, args: argparse.Namespace) -> argparse.N
                 setattr(args, arg_name, config[config_key])
             elif arg_name == 'mask_attributes' and current_value == []:
                 setattr(args, arg_name, config[config_key])
-            elif arg_name in ['num_iterations', 'num_sources', 'num_train_points', 'seed', 
+            elif arg_name in ['num_iterations', 'num_sources', 'num_train_points', 'seed',
                               'n_neighbors', 'constant_val', 'mask_constant',
                               'num_output_workers',
                               'adaptive_target_ring', 'adaptive_target_neighbors',
                               'adaptive_k_boost', 'adaptive_max_mean_cut',
-                              'adaptive_max_steps',
+                              'adaptive_max_steps', 'mahalanobis_candidate_factor',
+                              'recursive_k', 'recursive_levels',
                               'outlier_median_multiplier', 'outlier_threshold_floor',
                               'outlier_hard_cap', 'outlier_fallback_multiplier',
                               'outlier_fallback_floor',
-                              'outlier_max_removal_fraction']:
+                              'outlier_max_removal_fraction',
+                              'fps_downsample_pct',
+                              'source_threshold', 'gaussian_threshold',
+                              'sdf_ply_filename']:
+                setattr(args, arg_name, config[config_key])
+            elif arg_name == 'fps_attributes' and current_value == ['xyz']:
                 setattr(args, arg_name, config[config_key])
             elif arg_name in ['mask_outliers_only'] and not current_value:
                 setattr(args, arg_name, config[config_key])
-            elif arg_name in ['use_mahalanobis', 'use_r1_min_val', 'disable_outlier_filtering'] and not current_value:
+            elif arg_name in ['use_mahalanobis', 'use_r1_min_val', 'disable_outlier_filtering',
+                              'symmetrize_neighbors', 'use_recursive_knn',
+                              'truncate_ring_priority'] and not current_value:
                 setattr(args, arg_name, config[config_key])
     
     # Store ring_size_mapping if present
     if 'ring_size_mapping' in config:
         args.ring_size_mapping = config['ring_size_mapping']
+    # Task 3: patch_max_neighbors (opt-in absolute/saved cap for generation).
+    if 'patch_max_neighbors' in config and config['patch_max_neighbors'] is not None:
+        args.patch_max_neighbors = config['patch_max_neighbors']
+    # ...and its siblings, so the MERGED config the generator writes stays self-describing.
+    # Generation itself only needs the saved cap, but the merged config.yaml is read back
+    # downstream (loader / FM inference); without these the model cap silently reverts to
+    # the saved cap (seq-len 200 instead of 83) => train/inference mismatch.
+    if 'model_ring_size_mapping' in config and config['model_ring_size_mapping'] is not None:
+        args.model_ring_size_mapping = config['model_ring_size_mapping']
+    if 'cap_drop_policy' in config and config['cap_drop_policy'] is not None:
+        args.cap_drop_policy = config['cap_drop_policy']
+
+    # Mesh-track keys (input_type: mesh uses mesh-topology rings + mesh_root)
+    if 'input_type' in config and config['input_type'] is not None:
+        args.input_type = config['input_type']
+    if 'mesh_root' in config and config['mesh_root'] is not None:
+        args.mesh_root = config['mesh_root']
+    # Geodesic-neighbor (opt-in mesh track)
+    if config.get('use_geodesic_neighbors'):
+        args.use_geodesic_neighbors = True
+    if 'geodesic_margin' in config and config['geodesic_margin'] is not None:
+        args.geodesic_margin = config['geodesic_margin']
+    if 'geodesic_n_threads' in config and config['geodesic_n_threads'] is not None:
+        args.geodesic_n_threads = config['geodesic_n_threads']
+    if 'geodesic_method' in config and config['geodesic_method'] is not None:
+        args.geodesic_method = config['geodesic_method']
     
     # Store dataset info if present
     if 'dataset' in config:
@@ -1417,4 +1967,92 @@ def compute_scale_stats(scales: np.ndarray) -> Dict[str, float]:
         'min': float(scales.min()),
         'max': float(scales.max()),
         'std': float(scales.std())
+    }
+
+
+_POLYNOMIAL_SURFACES = ('Paraboloid', 'Saddle', 'HyperbolicParaboloid')
+
+
+def apply_surface_thresholds(
+    geodesic_data: Dict,
+    positions: np.ndarray,
+    surface_name: str,
+    source_threshold: Optional[float],
+    gaussian_threshold: Optional[float],
+) -> Dict:
+    """Filter geodesic_data based on Gaussian proximity to the polynomial surface.
+
+    Parameters
+    ----------
+    geodesic_data : dict
+        Must contain 'geodesic_distances' (S x N), 'source_gaussian_indices' (S,),
+        'source_indices' (S,), and 'source_positions' (S x 3 or None).
+    positions : np.ndarray, shape (N, 3)
+        XYZ positions of all Gaussians.
+    surface_name : str
+        One of 'Paraboloid', 'Saddle', 'HyperbolicParaboloid'.
+    source_threshold : float or None
+        Remove sources whose seed Gaussian is farther than this from the surface.
+    gaussian_threshold : float or None
+        Set geodesic_distances columns to inf for Gaussians farther than this.
+
+    Returns
+    -------
+    dict
+        Filtered geodesic_data.  Same object (no copy) when both thresholds are None.
+    """
+    if source_threshold is None and gaussian_threshold is None:
+        return geodesic_data
+
+    if surface_name not in _POLYNOMIAL_SURFACES:
+        raise ValueError(
+            f"Unknown polynomial surface type '{surface_name}'. "
+            f"Expected one of {_POLYNOMIAL_SURFACES}."
+        )
+
+    x = positions[:, 0]
+    y = positions[:, 1]
+    z = positions[:, 2]
+
+    if surface_name == 'Paraboloid':
+        surface_dist = np.abs(z - x**2 - y**2)
+    elif surface_name == 'Saddle':
+        surface_dist = np.abs(z - x**2 + y**2)
+    else:  # HyperbolicParaboloid: z = x^2 - y^2 + x*y
+        surface_dist = np.abs(z - x**2 + y**2 - x * y)
+
+    # Copy fields that may be modified
+    geo = geodesic_data['geodesic_distances'].copy()
+    src_gauss_idx = np.array(geodesic_data['source_gaussian_indices'], copy=True)
+    src_indices = np.array(geodesic_data['source_indices'], copy=True)
+    src_pos = (
+        geodesic_data['source_positions'].copy()
+        if geodesic_data['source_positions'] is not None
+        else None
+    )
+
+    # Set far Gaussian columns to inf
+    if gaussian_threshold is not None:
+        far_mask = surface_dist > gaussian_threshold
+        geo[:, far_mask] = np.inf
+
+    # Remove sources whose seed Gaussian is too far from the surface
+    if source_threshold is not None:
+        keep = surface_dist[src_gauss_idx] <= source_threshold
+        if not np.any(keep):
+            raise ValueError(
+                f"source_threshold={source_threshold} removed ALL sources "
+                f"for surface '{surface_name}'."
+            )
+        geo = geo[keep]
+        src_gauss_idx = src_gauss_idx[keep]
+        src_indices = src_indices[keep]
+        if src_pos is not None:
+            src_pos = src_pos[keep]
+
+    return {
+        'geodesic_distances': geo,
+        'source_gaussian_indices': src_gauss_idx,
+        'source_indices': src_indices,
+        'source_positions': src_pos,
     }

@@ -53,6 +53,7 @@ def _fps_dispatch(
     n: int,
     device: Union[str, torch.device] = "cuda",
     start_idx: Optional[Union[int, List[int]]] = None,
+    seed: Optional[int] = None,
 ) -> np.ndarray:
     """Run FPS, choosing the best available backend.
 
@@ -79,6 +80,18 @@ def _fps_dispatch(
     -------
     indices : ndarray of int64, shape ``(n,)``
     """
+    # ── Seed handling: if seed is given and no explicit start_idx, derive a
+    #    deterministic single starting index from the seed. fpsample's only
+    #    source of randomness is the first picked point, so seeding start_idx
+    #    makes the full FPS sequence reproducible. We also force the fpsample
+    #    backend in this case since pointnet2's CUDA path has its own internal
+    #    initialisation that we cannot seed.
+    if seed is not None and start_idx is None:
+        if packed.shape[0] == 0:
+            start_idx = None
+        else:
+            start_idx = int(np.random.default_rng(seed).integers(0, packed.shape[0]))
+
     # ── CUDA path ─────────────────────────────────────────────────────
     if _HAS_POINTNET2_CUDA and start_idx is None:
         data_t = torch.from_numpy(packed).float().unsqueeze(0).to(device)
@@ -186,6 +199,7 @@ def fps_gs(
     normals: Optional[np.ndarray] = None,
     protected_indices: Optional[np.ndarray] = None,
     device: Union[str, torch.device] = "cuda",
+    seed: Optional[int] = None,
 ) -> np.ndarray:
     """Furthest-point-sample *n* Gaussians using the given *attributes*.
 
@@ -248,7 +262,7 @@ def fps_gs(
     # ── fpsample path (supports start_idx natively) ───────────────────
     if _fpsample is not None and not _HAS_POINTNET2_CUDA:
         start = protected.tolist() if protected is not None else None
-        return np.sort(_fps_dispatch(packed, n, device, start_idx=start))
+        return np.sort(_fps_dispatch(packed, n, device, start_idx=start, seed=seed))
 
     # ── CUDA path (no native start_idx → manual protect-then-FPS) ─────
     if protected is not None:
@@ -262,11 +276,11 @@ def fps_gs(
             return np.sort(np.concatenate([protected, remaining]))
 
         packed_rem = packed[remaining]
-        fps_local = _fps_dispatch(packed_rem, n_fps, device)
+        fps_local = _fps_dispatch(packed_rem, n_fps, device, seed=seed)
         fps_original = remaining[fps_local]
         return np.sort(np.concatenate([protected, fps_original]))
 
-    return _fps_dispatch(packed, n, device)
+    return _fps_dispatch(packed, n, device, seed=seed)
 
 
 def fps_downsample_gaussians(

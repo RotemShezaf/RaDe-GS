@@ -1,0 +1,48 @@
+Mode C Inflection Analysis (from raw alpha cache)
+================================================================================
+
+Run configuration
+- raw_npz: analysis_output/raw_alpha_profiles_s500_p1000_all_cameras/raw_alpha.npz
+- tau: 0.5
+- mask_mode: tau_minus_alpha_ge
+- threshold: 0.1
+- smoothing: gaussian
+- smooth_window: 7
+- smooth_polyorder: 3
+- smooth_sigma: 1.5
+- mask_on: raw
+- n_gaussians: 500
+
+Coverage
+- with >=1 inflection: 421/500
+- with >=2 inflections: 420/500
+
+Inflection count stats
+- count:  500
+- mean:   10.724000
+- median: 6.000000
+- p90:    27.000000
+- max:    94.000000
+
+Distance between max-deriv and min-deriv inflections
+- count:  421
+- mean:   0.007504
+- median: 0.006520
+- p90:    0.014807
+- max:    0.041476
+
+Absolute error to GT signed projection distance |t_candidate - t_gt|
+- max_deriv:
+  count=421 mean=0.005871 median=0.004694 p90=0.009991 max=0.035095
+- min_deriv:
+  count=421 mean=0.005218 median=0.004038 p90=0.009281 max=0.040634
+- max_abs_deriv:
+  count=421 mean=0.004961 median=0.004072 p90=0.009112 max=0.035095
+- mean_max_min:
+  count=421 mean=0.003528 median=0.002335 p90=0.007910 max=0.029064
+
+Which candidate is closest to GT (winner rates)
+- max_deriv: 104/421 (24.70%)
+- min_deriv: 143/421 (33.97%)
+- max_abs_deriv: 0/421 (0.00%)
+- mean_max_min: 174/421 (41.33%)

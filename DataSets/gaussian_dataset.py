@@ -58,6 +58,7 @@ class GaussianPatchDataset(Dataset):
         ring: int = 2,
         use_r1_min: bool = False,
         transform: Optional[callable] = None,
+        mask_constant: Optional[float] = None,
         lazy_loading: bool = False,
         inference_only: bool = False,
         normalize_all_neighbors: Optional[bool] = None,
@@ -73,6 +74,9 @@ class GaussianPatchDataset(Dataset):
             ring: Ring number to load (required).
             use_r1_min: If True, data includes r1_min_val for dropout augmentation.
             transform: Optional transform to apply to the features.
+            mask_constant: Value used to mark masked/padded entries. If None (default),
+                reads from config key 'mask_constant', then from generation_metadata.json
+                features.mask_constant, then falls back to -10.0.
             lazy_loading: If True, use memory-mapped loading (data read from disk
                 on demand per sample). Useful for very large datasets that don't
                 fit in RAM. If False (default), load the entire dataset into a
@@ -85,6 +89,10 @@ class GaussianPatchDataset(Dataset):
             normalize_all_neighbors: If True, compute max_dist for XYZ normalization
                 over ALL neighbors (including padded/duplicated), not just valid ones.
                 If None, reads from config key 'normalize_all_neighbors' (default False).
+            normalize_from_center: If True, compute max_dist as the maximal radius
+                from the centroid of all real neighbors.  If False, compute max_dist
+                from the predicted point (origin after centering).  If None, reads
+                from config key 'normalize_from_center' (default True).
         """
         self.transform = transform
         # Split transforms into pre-normalization (dropout) and post-normalization.
@@ -92,6 +100,7 @@ class GaussianPatchDataset(Dataset):
         # mask_constant, so they must run BEFORE normalization so that
         # max_dist is computed only from the surviving valid neighbours.
         self._pre_norm_transform, self._post_norm_transform = self._split_transforms(transform)
+        self._mask_constant_arg = mask_constant  # None means "resolve from config/metadata"
         self.lazy_loading = lazy_loading
         
         # Handle both config_path (legacy) and config (new) parameters
@@ -120,8 +129,14 @@ class GaussianPatchDataset(Dataset):
         else:
             self.normalize_all_neighbors = self.config.get('normalize_all_neighbors', False)
 
-        # Resolve mask_constant from config (always)
-        self.mask_constant = float(self.config.get('mask_constant', -10.0))
+        # Resolve normalize_from_center: config > True
+        self.normalize_from_center = self.config.get('normalize_from_center', True)
+
+        # Input domain: 'point_cloud' (Gaussian centers + KNN) or 'mesh'
+        # (mesh vertices + mesh-topology rings). Patch .npy format is identical;
+        # this is consumed at inference time (GaussianInputBuilder) to decide
+        # how ring neighborhoods are built.
+        self.input_type = self.config.get('input_type', 'point_cloud')
 
         # Get data directory from config
         if 'output_dir' not in self.config:
@@ -159,10 +174,52 @@ class GaussianPatchDataset(Dataset):
         # Get neighborhood info
         use_mahalanobis = self.config.get('use_mahalanobis', False)
         neighborhood_method = 'mahalanobis' if use_mahalanobis else 'euclidean'
-        if 'ring_size_mapping' in self.config and neighborhood_method in self.config['ring_size_mapping']:
-            self.max_neighbors = self.config['ring_size_mapping'][neighborhood_method][ring]
-        else:
+
+        def _resolve_cap(mapping_key):
+            m = self.config.get(mapping_key)
+            if m and neighborhood_method in m and ring in m[neighborhood_method]:
+                return int(m[neighborhood_method][ring])
+            return None
+
+        # SAVED (disk) cap = how many neighbours each on-disk patch row holds.
+        #   patch_max_neighbors (opt-in, Task 3) overrides ring_size_mapping.
+        saved_cap = _resolve_cap('patch_max_neighbors')
+        if saved_cap is None:
+            saved_cap = _resolve_cap('ring_size_mapping')
+        if saved_cap is None:
             raise ValueError(f"ring_size_mapping for {neighborhood_method} not found in config")
+        # MODEL cap = how many neighbours the transformer consumes (opt-in
+        # model_ring_size_mapping; absent ⇒ model == saved, byte-identical).
+        model_cap = _resolve_cap('model_ring_size_mapping')
+        if model_cap is None:
+            model_cap = saved_cap
+        if model_cap > saved_cap:
+            raise ValueError(
+                f"model_ring_size_mapping ({model_cap}) must be <= the saved cap "
+                f"({saved_cap}) for ring {ring}/{neighborhood_method}")
+        # self.max_neighbors keeps its meaning EVERYWHERE = what the model sees.
+        # self.saved_max_neighbors is the on-disk width (index/reshape layout only).
+        self.saved_max_neighbors = saved_cap
+        self.max_neighbors = model_cap
+        # geo-cap (saved -> model) is active only when the two differ.
+        self._geo_cap_active = model_cap < saved_cap
+        self.cap_drop_policy = str(self.config.get('cap_drop_policy', 'farthest'))
+        if self.cap_drop_policy not in ('farthest', 'random'):
+            raise ValueError(f"cap_drop_policy must be 'farthest' or 'random', got '{self.cap_drop_policy}'")
+
+        # Column offsets (in the EXTRACTED neighbour entry) of the distance-from-center
+        # keys used by the geo-cap: geodesic_center if present (geo track), else xyz
+        # (euclidean-from-center). Correct dims (xyz=3), independent of the buggy
+        # _denormalize_results offset helper.
+        def _attr_off(name):
+            off = 0
+            for a in self.attributes:
+                if a == name:
+                    return off
+                off += 4 if a == "rotation" else (3 if a in ("xyz", "normals", "scale", "sh", "_aug_normals") else 1)
+            return None
+        self._xyz_off = _attr_off("xyz")
+        self._geo_center_off = _attr_off("geodesic_center")
         
         # Load metadata if available
         self.metadata = None
@@ -170,6 +227,16 @@ class GaussianPatchDataset(Dataset):
         if metadata_path.exists():
             with open(metadata_path, 'r') as f:
                 self.metadata = json.load(f)
+
+        # Resolve mask_constant: explicit arg > config > metadata > default
+        if self._mask_constant_arg is not None:
+            self.mask_constant = self._mask_constant_arg
+        elif 'mask_constant' in self.config:
+            self.mask_constant = float(self.config['mask_constant'])
+        elif self.metadata is not None and 'features' in self.metadata and 'mask_constant' in self.metadata['features']:
+            self.mask_constant = float(self.metadata['features']['mask_constant'])
+        else:
+            self.mask_constant = -10.0
         
         # Load data for the specified ring (skipped in inference_only mode)
         self.inference_only = inference_only
@@ -243,12 +310,19 @@ class GaussianPatchDataset(Dataset):
         if self.lazy_loading:
             # Memory-mapped load – data stays on disk until accessed
             examples = np.load(target_file, mmap_mode='r')
-            load_mode = 'memory-mapped'
+            load_mode = f'memory-mapped (dtype={examples.dtype})'
         else:
-            # Eager load – read entire file into RAM as a torch.Tensor
+            # Eager load – read entire file into RAM as a torch.Tensor.
+            # Files are commonly stored as float64 which doubles RAM usage
+            # for no benefit (model trains in float32).  Cast in-place to
+            # float32 BEFORE wrapping in torch so we never hold both copies
+            # simultaneously; this halves resident set size and avoids the
+            # RSS spike that otherwise pushes the process into swap.
             examples_np = np.load(target_file)
-            examples = torch.from_numpy(examples_np).float()
-            load_mode = 'eager'
+            if examples_np.dtype != np.float32:
+                examples_np = examples_np.astype(np.float32, copy=False)
+            examples = torch.from_numpy(examples_np)
+            load_mode = f'eager (dtype={examples.dtype})'
         
         ring_info = {
             'shape': tuple(examples.shape),
@@ -315,15 +389,17 @@ class GaussianPatchDataset(Dataset):
         # Add geodesic distance index (last in entry)
         indices_to_keep.append(config_entry_size - 1)
         
-        # Store indices for neighbors (replicated for each neighbor)
+        # Store indices for neighbors (replicated for each neighbor).
+        # NOTE: on-disk layout uses the SAVED width (patch_max_neighbors), which may
+        # exceed the model cap; the geo-cap in __getitem__ reduces to self.max_neighbors.
         self.neighbor_indices = []
-        for neighbor_idx in range(self.max_neighbors):
+        for neighbor_idx in range(self.saved_max_neighbors):
             start_idx = neighbor_idx * config_entry_size
             for rel_idx in indices_to_keep:
                 self.neighbor_indices.append(start_idx + rel_idx)
-        
+
         # Calculate indices for point features (no geodesic distance)
-        point_start_idx = self.max_neighbors * config_entry_size
+        point_start_idx = self.saved_max_neighbors * config_entry_size
         point_entry_size = config_entry_size - 1
         
         point_indices_to_keep = []
@@ -373,13 +449,13 @@ class GaussianPatchDataset(Dataset):
                     aug_off += 3
                 else:
                     aug_off += 1
-            # Neighbor indices (one block of 3 per neighbor)
-            for ni in range(self.max_neighbors):
+            # Neighbor indices (one block of 3 per neighbor) — on-disk (saved) width
+            for ni in range(self.saved_max_neighbors):
                 base = ni * config_entry_size
                 self._aug_normals_neighbor_indices.extend([
                     base + aug_off, base + aug_off + 1, base + aug_off + 2])
             # Point feature indices (entry without geodesic)
-            pt_base = self.max_neighbors * config_entry_size
+            pt_base = self.saved_max_neighbors * config_entry_size
             self._aug_normals_point_indices = [
                 pt_base + aug_off, pt_base + aug_off + 1, pt_base + aug_off + 2]
         
@@ -412,18 +488,18 @@ class GaussianPatchDataset(Dataset):
             else:
                 attr_size = 1
             
-            # Calculate positions in neighbor features
+            # Calculate positions in neighbor features (on-disk / saved width)
             neighbor_positions = []
-            for neighbor_idx in range(self.max_neighbors):
+            for neighbor_idx in range(self.saved_max_neighbors):
                 neighbor_base = neighbor_idx * entry_size_per_neighbor
                 neighbor_positions.extend(range(
                     neighbor_base + current_offset,
                     neighbor_base + current_offset + attr_size
                 ))
-            
+
             # Calculate positions in point features (no geodesic distance)
             point_entry_size = entry_size_per_neighbor - 1  # No geodesic in point features
-            point_base = self.max_neighbors * entry_size_per_neighbor
+            point_base = self.saved_max_neighbors * entry_size_per_neighbor
             point_positions = list(range(
                 point_base + current_offset,
                 point_base + current_offset + attr_size
@@ -456,7 +532,35 @@ class GaussianPatchDataset(Dataset):
     def __len__(self) -> int:
         """Return the number of examples in the dataset."""
         return len(self.examples)
-    
+
+    def _model_cap_indices(self, neighborhood, point_features, deterministic=False):
+        """Row indices (LongTensor, length self.max_neighbors) to KEEP when reducing a
+        (saved_max, entry) neighbourhood to the model cap (Task 3,
+        plan_pipeline_bias_fixes_2026-07-14).
+
+        Keeps the closest ``self.max_neighbors`` neighbours by distance-from-center
+        (``geodesic_center`` column if present, else euclidean-from-center) among the
+        VALID (label != mask_constant) survivors; invalid/padding rows sort last and
+        only fill leftover slots. Keeping the *closest* means the geo-min anchor and
+        ring-1 neighbours are retained automatically. ``cap_drop_policy='random'`` keeps
+        a random valid subset instead (training augmentation); ``deterministic=True``
+        forces the closest set (inference)."""
+        saved_n = neighborhood.shape[0]
+        valid = neighborhood[:, -1] != self.mask_constant
+        if self._geo_center_off is not None:
+            key = neighborhood[:, self._geo_center_off].clone().float()
+        elif self._xyz_off is not None:
+            c = point_features[self._xyz_off:self._xyz_off + 3]
+            key = torch.linalg.norm(
+                neighborhood[:, self._xyz_off:self._xyz_off + 3] - c, dim=1).float()
+        else:
+            key = torch.arange(saved_n, dtype=torch.float32)  # no distance -> keep order
+        if (not deterministic) and self.cap_drop_policy == 'random':
+            key = torch.rand(saved_n)
+        key = key.masked_fill(~valid, float('inf'))          # invalid/padding sort last
+        order = torch.argsort(key)
+        return order[:self.max_neighbors]
+
     def __getitem__(self, idx) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """
         Get a single training example.
@@ -488,9 +592,10 @@ class GaussianPatchDataset(Dataset):
         # Extract point features using precomputed indices
         point_features = example[self.point_indices]
         
-        # Reshape neighborhood to (max_neighbors, entry_size)
+        # Reshape neighborhood to (saved_max_neighbors, entry_size) — the on-disk width.
+        # The geo-cap below reduces it to self.max_neighbors (model cap) when they differ.
         entry_size = self.features_entry_size
-        neighborhood = neighbor_features.view(self.max_neighbors, entry_size)
+        neighborhood = neighbor_features.view(self.saved_max_neighbors, entry_size)
 
         # Extract target (p_u) and r1_min_val before normalization
         if self.has_r1_min_in_data:
@@ -507,7 +612,7 @@ class GaussianPatchDataset(Dataset):
         # Extract _aug_normals (separate from model features) if available
         aug_normals = None
         if self._has_aug_normals:
-            aug_normals = example[self._aug_normals_neighbor_indices].view(self.max_neighbors, 3).clone()
+            aug_normals = example[self._aug_normals_neighbor_indices].view(self.saved_max_neighbors, 3).clone()
 
         # --- Stage 1: dropout transforms BEFORE normalization ---
         # Dropout sets geodesic to mask_constant for dropped neighbours,
@@ -518,6 +623,16 @@ class GaussianPatchDataset(Dataset):
                 surface_type=self.surface_type,
                 aug_normals=aug_normals,
             )
+
+        # --- Task 3: geo-cap (saved -> model), AFTER dropout, BEFORE normalization ---
+        # Keep the closest self.max_neighbors neighbours by distance-from-center
+        # among the post-dropout survivors (drop the farthest, or random). The
+        # geodesic_center column normalization below then runs on the capped set.
+        if self._geo_cap_active:
+            keep = self._model_cap_indices(neighborhood, point_features)
+            neighborhood = neighborhood[keep]
+            if aug_normals is not None:
+                aug_normals = aug_normals[keep]
 
         # --- Stage 2: normalize (opacity/sh/scale + xyz centering + max_dist scaling) ---
         neighborhood, point_features, target, r1_min_val, _norm_params = self._normalize_patches(
@@ -803,14 +918,24 @@ class GaussianPatchDataset(Dataset):
                 point_xyz = pf[xyz_offset:xyz_offset + 3].clone()
                 nbhd[real_mask, xyz_offset:xyz_offset + 3] -= point_xyz
                 pf[xyz_offset:xyz_offset + 3] = 0.0
-
                 # 2) Scale by max Euclidean distance to any VALID neighbour
-                dists = torch.norm(nbhd[geo_valid_for_dist, xyz_offset:xyz_offset + 3], dim=1)
-                max_dist = dists.max().clamp(min=1e-8)
+                if self.normalize_from_center:
+                    center_point = torch.mean(nbhd[real_mask, xyz_offset:xyz_offset + 3], dim=0)
+                    dists = torch.norm(nbhd[geo_valid_for_dist, xyz_offset:xyz_offset + 3] - center_point, dim=1)
+                    max_dist = dists.max().clamp(min=1e-8)
+                    max_dist = torch.max(max_dist, torch.norm(center_point))
+                else:
+                    dists = torch.norm(nbhd[geo_valid_for_dist, xyz_offset:xyz_offset + 3], dim=1)
+                    max_dist = dists.max().clamp(min=1e-8)
                 max_dist_per_sample[b] = max_dist
 
                 nbhd[real_mask, xyz_offset:xyz_offset + 3] /= max_dist
                 nbhd[geo_valid, geodesic_idx] /= max_dist
+                # geodesic_center is a distance column: scale by max_dist like xyz
+                # and the source geodesic so it stays on a comparable scale.
+                if "geodesic_center" in attr_offsets:
+                    gc_off = attr_offsets["geodesic_center"][0]
+                    nbhd[real_mask, gc_off] /= max_dist
 
                 neighborhood[b] = nbhd
                 point_features[b] = pf
@@ -885,7 +1010,7 @@ class GaussianPatchDataset(Dataset):
         for attr in self.attributes:
             if attr == "xyz":
                 break
-            xyz_offset += {"rotation": 4, "normals": 3, "scale": 3, "sh": 3, "_aug_normals": 3}.get(attr, 1)
+            xyz_offset += {"xyz": 3, "rotation": 4, "normals": 3, "scale": 3, "sh": 3, "_aug_normals": 3}.get(attr, 1)
         geodesic_idx = self.features_entry_size - 1
 
         neighborhood = neighborhood.clone()
@@ -896,6 +1021,13 @@ class GaussianPatchDataset(Dataset):
 
         neighborhood[real_mask, xyz_offset:xyz_offset + 3] *= max_dist
         neighborhood[geo_valid, geodesic_idx] *= max_dist
+        if "geodesic_center" in self.attributes:
+            gc_off = 0
+            for attr in self.attributes:
+                if attr == "geodesic_center":
+                    break
+                gc_off += {"xyz": 3, "rotation": 4, "normals": 3, "scale": 3, "sh": 3, "_aug_normals": 3}.get(attr, 1)
+            neighborhood[real_mask, gc_off] *= max_dist
         target = target * max_dist
 
         return neighborhood, point_features, target
@@ -939,8 +1071,8 @@ class GaussianPatchDataset(Dataset):
         neighbor_features = example[self.neighbor_indices]
         # Extract point features using precomputed indices
         point_features = example[self.point_indices]
-        # Reshape neighborhood to (max_neighbors, entry_size)
-        neighborhood = neighbor_features.view(self.max_neighbors, self.features_entry_size)
+        # Reshape neighborhood to (saved_max_neighbors, entry_size) — on-disk width.
+        neighborhood = neighbor_features.view(self.saved_max_neighbors, self.features_entry_size)
 
         # Extract target and r1_min_val
         if self.has_r1_min_in_data:
@@ -958,6 +1090,12 @@ class GaussianPatchDataset(Dataset):
                 neighborhood, point_features, r1_min_val
             )
 
+        # Task 3: geo-cap saved -> model. Inference is DETERMINISTIC (closest model_max
+        # by geo, no dropout) so live neighbourhoods match the training window's definition.
+        if self._geo_cap_active:
+            keep = self._model_cap_indices(neighborhood, point_features, deterministic=True)
+            neighborhood = neighborhood[keep]
+
         # Stage 2: normalization (attribute-specific + xyz centering + max_dist)
         neighborhood, point_features, target, r1_min_val, _norm_params = self._normalize_patches(
             neighborhood, point_features, target, r1_min_val
@@ -966,7 +1104,8 @@ class GaussianPatchDataset(Dataset):
         # Stage 3: remaining transforms after normalization
         if self._post_norm_transform is not None:
             neighborhood, point_features = self._post_norm_transform(
-                neighborhood, point_features, r1_min_val
+                neighborhood, point_features, r1_min_val,
+                normalize_all_neighbors=self.normalize_all_neighbors,
             )
 
         # Compute valid mask (geodesic != mask_constant)
@@ -976,76 +1115,6 @@ class GaussianPatchDataset(Dataset):
         if return_norm_params:
             return neighborhood, point_features, target, valid_mask, _norm_params
         return neighborhood, point_features, target, valid_mask
-
-
-        """
-        Centre xyz coordinates by the point's position and scale xyz +
-        geodesic distances so the patch roughly fits in a unit sphere.
-
-        This makes the regression target (geodesic distance) commensurate
-        with the spatial features, dramatically helping learning.
-
-        Only active when ``"xyz"`` is among the requested attributes.
-
-        Normalization uses ALL neighbours that carry real spatial data
-        (including those whose geodesic distance has been masked because
-        they lie beyond p_u).  This ensures that ``max_dist`` reflects the
-        true spatial extent of the ring-k neighbourhood regardless of how
-        many neighbours have known geodesic distances — matching the
-        situation during Fast Marching inference where only a few neighbours
-        may be visited but all neighbours' positions are available.
-
-        Args:
-            neighborhood:   (max_neighbors, entry_size)
-            point_features: (point_feature_dim,)
-            target:         scalar tensor
-            r1_min_val:     scalar tensor or None
-
-        Returns:
-            (neighborhood, point_features, target, r1_min_val) – all normalised.
-        """
-        if "xyz" not in self.attributes:
-            return neighborhood, point_features, target, r1_min_val
-
-        # ── locate xyz columns inside the entry ──────────────────────
-        xyz_offset = 0
-        for attr in self.attributes:
-            if attr == "xyz":
-                break
-            xyz_offset += {"rotation": 4, "normals": 3, "scale": 3, "sh": 3, "_aug_normals": 3}.get(attr, 1)
-
-        geodesic_idx = self.features_entry_size - 1  # last col = geodesic dist
-
-        # "real" neighbours have actual spatial data (xyz != mask_constant).
-        # This includes both valid (known geodesic) and beyond-p_u (masked
-        # geodesic but real xyz) entries.  Fully-padded rows have
-        # xyz == mask_constant.
-        real_mask = neighborhood[:, xyz_offset] != self.mask_constant
-        # Subset of real neighbours that also have a valid geodesic distance.
-        geo_valid = neighborhood[:, geodesic_idx] != self.mask_constant
-
-        if not real_mask.any():
-            return neighborhood, point_features, target, r1_min_val
-
-        # 1) Centre xyz by the point's position
-        point_xyz = point_features[xyz_offset:xyz_offset + 3].clone()
-        neighborhood[real_mask, xyz_offset:xyz_offset + 3] -= point_xyz
-        point_features[xyz_offset:xyz_offset + 3] = 0.0
-
-        # 2) Scale by the max Euclidean distance to any REAL neighbour
-        #    (includes beyond-p_u entries so the scale is stable)
-        dists = torch.norm(neighborhood[real_mask, xyz_offset:xyz_offset + 3], dim=1)
-        max_dist = dists.max().clamp(min=1e-8)
-
-        # Normalize xyz for ALL real neighbours
-        neighborhood[real_mask, xyz_offset:xyz_offset + 3] /= max_dist
-        # Normalize geodesic only for entries with valid (non-masked) geodesic
-        neighborhood[geo_valid, geodesic_idx] /= max_dist
-        target = target / max_dist
-        if r1_min_val is not None:
-            r1_min_val = r1_min_val / max_dist
-
-        return neighborhood, point_features, target, r1_min_val
 
     def get_ring(self) -> int:
         """
@@ -1196,6 +1265,7 @@ class CombinedGaussianPatchDataset(Dataset):
         ring: int = 2,
         use_r1_min: bool = False,
         transform: Optional[callable] = None,
+        mask_constant: Optional[float] = None,
         weights: Optional[List[float]] = None,
         lazy_loading: bool = False,
     ):
@@ -1210,6 +1280,8 @@ class CombinedGaussianPatchDataset(Dataset):
             ring: Ring number to load
             use_r1_min: If True, data includes r1_min_val
             transform: Optional transform to apply to features
+            mask_constant: Value used for masked/padded entries. If None (default),
+                each sub-dataset resolves the value from its own config/metadata.
             weights: Optional sampling weights (used with WeightedRandomSampler, only for config list mode)
             lazy_loading: If True, use memory-mapped loading in each sub-dataset.
         """
@@ -1244,6 +1316,7 @@ class CombinedGaussianPatchDataset(Dataset):
                         ring=ring,
                         use_r1_min=use_r1_min,
                         transform=transform,
+                        mask_constant=mask_constant,
                         lazy_loading=lazy_loading,
                     )
                     self.datasets.append(dataset)
@@ -1258,6 +1331,7 @@ class CombinedGaussianPatchDataset(Dataset):
                     ring=ring,
                     use_r1_min=use_r1_min,
                     transform=transform,
+                    mask_constant=mask_constant,
                     lazy_loading=lazy_loading,
                 )
                 self.datasets.append(dataset)
@@ -1282,6 +1356,7 @@ class CombinedGaussianPatchDataset(Dataset):
                     ring=ring,
                     use_r1_min=use_r1_min,
                     transform=transform,
+                    mask_constant=mask_constant,
                     lazy_loading=lazy_loading,
                 )
                 self.datasets.append(dataset)
@@ -1300,7 +1375,8 @@ class CombinedGaussianPatchDataset(Dataset):
         self.attributes = self.datasets[0].attributes
         self.ring = ring
         self.use_r1_min = use_r1_min
-        self.max_neighbors = self.datasets[0].max_neighbors
+        self.max_neighbors = self.datasets[0].max_neighbors            # model cap
+        self.saved_max_neighbors = self.datasets[0].saved_max_neighbors  # disk width (Task 3)
         self.feature_dim = self.datasets[0].feature_dim
         self.features_entry_size = self.datasets[0].features_entry_size
         

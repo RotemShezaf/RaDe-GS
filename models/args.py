@@ -48,7 +48,12 @@ DEFAULTS = {
     # "index"          – sinusoidal on sorted-neighbour order (default)
     # "spatial"        – sinusoidal on relative 3-D XYZ position (requires xyz in attributes)
     # "relative_bias"  – learned per-head attn bias from pairwise 3-D positions (every layer)
+    # "geodesic_center" – sort + sinusoidal PE on the per-neighbour geodesic-from-center
+    #                     column (mesh track; requires 'geodesic_center' in attributes)
     "pos_encoding_type": "index",
+    # Neighbour sort order inside the model: None (auto), "euclidean", "geodesic", "none".
+    # auto = "geodesic" when pos_encoding_type == "geodesic_center", else "euclidean".
+    "sort_by": None,
     # Encoder implementation.
     # "conv"     – Conv1d PointNet-style with global context injection (default)
     # "linear"   – MLP (Linear + LayerNorm + GELU), original implementation
@@ -102,6 +107,7 @@ DEFAULTS = {
 
     # Resume
     "resume": False,
+    "resume_learning_rate": None,  # if set, overrides checkpoint LR when resuming
 }
 
 
@@ -170,8 +176,13 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--pos_encoding_type", type=str, default=None,
-        choices=["index", "spatial", "relative_bias"],
-        help="Positional encoding: 'index' (sorted-order sinusoidal, default), 'spatial' (relative-XYZ sinusoidal), or 'relative_bias' (learned per-head bias at every layer)"
+        choices=["index", "spatial", "relative_bias", "none", "geodesic_center"],
+        help="Positional encoding: 'index' (sorted-order sinusoidal, default), 'spatial' (relative-XYZ sinusoidal), 'relative_bias' (learned per-head bias at every layer), 'none' (permutation-invariant set), or 'geodesic_center' (sort + sinusoidal PE on the per-neighbour geodesic-from-center column; mesh track, requires 'geodesic_center' in attributes)"
+    )
+    parser.add_argument(
+        "--sort_by", type=str, default=None,
+        choices=["euclidean", "geodesic", "none"],
+        help="Neighbour sort order in the model: 'euclidean' (default), 'geodesic' (by the geodesic_center column), or 'none' (trust patch order). Auto = 'geodesic' when pos_encoding_type='geodesic_center'."
     )
     parser.add_argument(
         "--encoder_type", type=str, default=None,
@@ -253,6 +264,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--resume", action="store_true", default=None,
         help="Resume training from best_model.pth found in --save_dir"
+    )
+    parser.add_argument(
+        "--resume_learning_rate", type=float, default=None,
+        help="Override the checkpoint LR when resuming (Phase 2 restart). "
+             "If not set, the scheduler rebuilds from the LR saved in the checkpoint."
     )
 
     return parser

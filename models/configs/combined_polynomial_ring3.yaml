@@ -25,7 +25,7 @@ dataset:
       max_valid_ratio: 1.00
       p: 0.5
       p_dropout: 1
-      max_dropout_ratio: 0.99
+      max_dropout_ratio: 99.9
   max_examples: null
   subset_seed: 42
 
@@ -53,15 +53,15 @@ model:
 
 # ── Training ───────────────────────────────────────────────────────────
 training:
-  num_epochs: 150
-  batch_size: 264
+  num_epochs: 200
+  batch_size: 512 
   learning_rate: 6.0e-4
   warmup_epochs: 15
   min_learning_rate: 1.0e-6
-  weight_decay: 5e-6
-  loss_type: mse
+  weight_decay: 8e-6
+  loss_type: blended_mse
   #huber_delta : 0.5 
-  #blended_mse_lambda: 0.5 # weight for linear-space MSE (1-lambda = log-space MSE)
+  blended_mse_lambda: 0.95 # weight for linear-space MSE (1-lambda = log-space MSE)
   seed: 42
 
 # ── Early stopping ─────────────────────────────────────────────────────

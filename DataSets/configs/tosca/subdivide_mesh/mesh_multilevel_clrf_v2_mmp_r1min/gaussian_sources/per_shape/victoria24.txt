@@ -1,0 +1,10 @@
+# tosca_mm_clrf_v2_84_mmp per-shape selector — victoria24 (9 levels)
+victoria24/level_1_v217600
+victoria24/level_2_v108800
+victoria24/level_3_v54400
+victoria24/level_4_v27200
+victoria24/level_5_v13600
+victoria24/level_6_v6800
+victoria24/level_7_v3400
+victoria24/level_ex2_v870400
+victoria24/level_ex3_v435200

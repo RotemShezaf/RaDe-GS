@@ -1,0 +1,23 @@
+# TOSCA mesh-multilevel-clrf selector — animal 'wolf' (3 shapes), levels 1-7.
+# dataset: TrainData/TOSCA/mesh_multilevel_subset_cascade_ladder_rf  (david3 absent; horse9/12/13/16 dropped). <shape>/level_N; res dir resolved by glob.
+wolf0/level_1
+wolf0/level_2
+wolf0/level_3
+wolf0/level_4
+wolf0/level_5
+wolf0/level_6
+wolf0/level_7
+wolf1/level_1
+wolf1/level_2
+wolf1/level_3
+wolf1/level_4
+wolf1/level_5
+wolf1/level_6
+wolf1/level_7
+wolf2/level_1
+wolf2/level_2
+wolf2/level_3
+wolf2/level_4
+wolf2/level_5
+wolf2/level_6
+wolf2/level_7

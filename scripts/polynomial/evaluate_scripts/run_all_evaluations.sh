@@ -7,9 +7,8 @@
 #  1. evaluate_geodesic.sh     – Geodesic distance propagation
 #  2. evaluate_model_vs_gt.sh  – Model accuracy vs ground truth
 #  3. analyze_nn_stats.sh      – Nearest-neighbor statistics
-#  4. run_eval_fps.sh          – FPS-downsampled evaluation
-#  5. run_eval_propagation.sh  – Debug FM propagation (first N visited)
-#  6. sweep_knn.sh             – kNN k-value sweep
+#  4. run_eval_propagation.sh  – Debug FM propagation (first N visited)
+#  5. sweep_knn.sh             – kNN k-value sweep
 #
 # USAGE:
 #   bash scripts/polynomial/evaluate_scripts/run_all_evaluations.sh [options]
@@ -91,7 +90,6 @@ echo "  Scripts to run:"
 echo "    1. evaluate_geodesic.sh"
 echo "    2. evaluate_model_vs_gt.sh"
 echo "    3. analyze_nn_stats.sh"
-echo "    4. run_eval_fps.sh"
 echo "    5. run_eval_propagation.sh"
 echo "    6. sweep_knn.sh"
 echo ""
@@ -116,29 +114,25 @@ if [[ -n "$TRAIN_CONFIG" ]]; then COMMON_ARGS="$COMMON_ARGS --train_config $TRAI
 if [[ -n "$DATASET_CONFIG" ]]; then COMMON_ARGS="$COMMON_ARGS --dataset_config $DATASET_CONFIG"; fi
 
 # 1. Evaluate geodesic
-echo "[1/6] Launching evaluate_geodesic.sh..."
+echo "[1/5] Launching evaluate_geodesic.sh..."
 bash "$SCRIPT_DIR/evaluate_geodesic.sh" --gpus $GPUS $COMMON_ARGS $DRY_FLAG
 if [ "$SEQUENTIAL" = true ]; then sleep 5; fi
 
 # 2. Evaluate model vs GT
-echo "[2/6] Launching evaluate_model_vs_gt.sh..."
+echo "[2/5] Launching evaluate_model_vs_gt.sh..."
 bash "$SCRIPT_DIR/evaluate_model_vs_gt.sh" --gpus $GPUS $COMMON_ARGS $DRY_FLAG
 if [ "$SEQUENTIAL" = true ]; then sleep 5; fi
 
 # 3. Analyze NN stats
-echo "[3/6] Launching analyze_nn_stats.sh..."
+echo "[3/5] Launching analyze_nn_stats.sh..."
 STATS_ARGS="--node $NODE --time $TIME --config $CONFIG"
 if [[ -n "$GAUSSIAN_DIR" ]]; then STATS_ARGS="$STATS_ARGS --gaussian_dir $GAUSSIAN_DIR"; fi
 bash "$SCRIPT_DIR/analyze_nn_stats.sh" $STATS_ARGS $DRY_FLAG
 if [ "$SEQUENTIAL" = true ]; then sleep 5; fi
 
-# 4. Run eval FPS
-echo "[4/6] Launching run_eval_fps.sh..."
-bash "$SCRIPT_DIR/run_eval_fps.sh" --gpus $GPUS $COMMON_ARGS $DRY_FLAG
-if [ "$SEQUENTIAL" = true ]; then sleep 5; fi
 
 # 5. Run eval propagation (does not accept --config)
-echo "[5/6] Launching run_eval_propagation.sh..."
+echo "[4/5] Launching run_eval_propagation.sh..."
 PROP_ARGS="--node $NODE --time $TIME --gpus $GPUS"
 if [[ -n "$MODEL_PATH" ]]; then PROP_ARGS="$PROP_ARGS --model_path $MODEL_PATH"; fi
 if [[ -n "$TRAIN_CONFIG" ]]; then PROP_ARGS="$PROP_ARGS --train_config $TRAIN_CONFIG"; fi
@@ -147,7 +141,7 @@ bash "$SCRIPT_DIR/run_eval_propagation.sh" $PROP_ARGS $DRY_FLAG
 if [ "$SEQUENTIAL" = true ]; then sleep 5; fi
 
 # 6. Sweep kNN (does not accept --config)
-echo "[6/6] Launching sweep_knn.sh..."
+echo "[5/5] Launching sweep_knn.sh..."
 bash "$SCRIPT_DIR/sweep_knn.sh" --node $NODE --time $TIME $DRY_FLAG
 if [ "$SEQUENTIAL" = true ]; then sleep 5; fi
 

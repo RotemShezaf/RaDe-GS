@@ -1,0 +1,42 @@
+# Cleanup manifest — geodesic data for COMMENTED sweeps
+# generated: 2026-06-25 14:05:22  (DRY-RUN — nothing deleted)
+# sources: /home/rotem.shezaf/RaDe-GS/DataSets/configs/tosca/subdivide/gaussian_sources/tosca_all_ncc_3d.txt
+# commented sweeps parsed: 12  ·  with deletable geodesic: 12  ·  protected-skipped: 0  ·  missing-on-disk: 0
+# TOTAL to free: 27.8G across 24 dirs
+
+[1.4G] /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/centaur1/high_res_subdivide_butterfly_3/light_0/sweep_u14
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/centaur1/high_res_subdivide_butterfly_3/light_0/sweep_u14/geodesic_distance    # 1.3G
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/centaur1/high_res_subdivide_butterfly_3/light_0/sweep_u14/geodesic_distance_mmp_debug    # 115.4M
+[1.8G] /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/david0/high_res_subdivide_butterfly_3/light_0/sweep_u16
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/david0/high_res_subdivide_butterfly_3/light_0/sweep_u16/geodesic_distance    # 1.7G
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/david0/high_res_subdivide_butterfly_3/light_0/sweep_u16/geodesic_distance_mmp_debug    # 69.7M
+[3.4G] /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/gorilla5/high_res_subdivide_butterfly_3/light_0/sweep_u14
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/gorilla5/high_res_subdivide_butterfly_3/light_0/sweep_u14/geodesic_distance    # 3.3G
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/gorilla5/high_res_subdivide_butterfly_3/light_0/sweep_u14/geodesic_distance_mmp_debug    # 91.5M
+[4.8G] /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/gorilla5/high_res_subdivide_butterfly_3/light_0/sweep_u8
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/gorilla5/high_res_subdivide_butterfly_3/light_0/sweep_u8/geodesic_distance    # 3.0G
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/gorilla5/high_res_subdivide_butterfly_3/light_0/sweep_u8/geodesic_distance_mmp_debug    # 1.8G
+[2.1G] /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/gorilla8/high_res_subdivide_butterfly_3/light_0/sweep_u27
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/gorilla8/high_res_subdivide_butterfly_3/light_0/sweep_u27/geodesic_distance    # 2.0G
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/gorilla8/high_res_subdivide_butterfly_3/light_0/sweep_u27/geodesic_distance_mmp_debug    # 118.7M
+[1.6G] /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/horse10/high_res_subdivide_butterfly_3/light_0/sweep_u15
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/horse10/high_res_subdivide_butterfly_3/light_0/sweep_u15/geodesic_distance    # 1.6G
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/horse10/high_res_subdivide_butterfly_3/light_0/sweep_u15/geodesic_distance_mmp_debug    # 57.2M
+[2.6G] /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael0/high_res_subdivide_butterfly_3/light_0/sweep_u15
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael0/high_res_subdivide_butterfly_3/light_0/sweep_u15/geodesic_distance    # 2.5G
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael0/high_res_subdivide_butterfly_3/light_0/sweep_u15/geodesic_distance_mmp_debug    # 71.1M
+[1.6G] /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael0/high_res_subdivide_butterfly_3/light_0/sweep_u17
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael0/high_res_subdivide_butterfly_3/light_0/sweep_u17/geodesic_distance    # 1.5G
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael0/high_res_subdivide_butterfly_3/light_0/sweep_u17/geodesic_distance_mmp_debug    # 105.3M
+[2.9G] /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael16/high_res_subdivide_butterfly_3/light_0/sweep_u16
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael16/high_res_subdivide_butterfly_3/light_0/sweep_u16/geodesic_distance    # 2.8G
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael16/high_res_subdivide_butterfly_3/light_0/sweep_u16/geodesic_distance_mmp_debug    # 61.3M
+[1.5G] /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael16/high_res_subdivide_butterfly_3/light_0/sweep_u17
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael16/high_res_subdivide_butterfly_3/light_0/sweep_u17/geodesic_distance    # 1.4G
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael16/high_res_subdivide_butterfly_3/light_0/sweep_u17/geodesic_distance_mmp_debug    # 89.2M
+[2.6G] /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria2/high_res_subdivide_butterfly_3/light_0/sweep_u17
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria2/high_res_subdivide_butterfly_3/light_0/sweep_u17/geodesic_distance    # 2.5G
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria2/high_res_subdivide_butterfly_3/light_0/sweep_u17/geodesic_distance_mmp_debug    # 122.4M
+[1.4G] /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria2/high_res_subdivide_butterfly_3/light_0/sweep_u15_okd
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria2/high_res_subdivide_butterfly_3/light_0/sweep_u15_okd/geodesic_distance    # 1.3G
+    rm -rf  /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria2/high_res_subdivide_butterfly_3/light_0/sweep_u15_okd/geodesic_distance_mmp_debug    # 84.1M

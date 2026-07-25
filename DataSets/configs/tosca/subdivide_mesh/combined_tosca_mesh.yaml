@@ -1,0 +1,68 @@
+# Example dataset config — TOSCA multi-level MESH track.
+#
+# input_type: mesh  => the "points" are MESH VERTICES and neighborhoods come
+# from MESH TOPOLOGY (ring-1 = 1-ring neighbors, ring-k = k-hop BFS). No KNN,
+# no Mahalanobis, no Gaussian attributes — xyz only by default (cotangent
+# normals are stored per level and can be added to `attributes`).
+#
+# Prerequisites (per shape):
+#   1. bash scripts/tosca/subdivide_mesh/create_mesh_levels_all.sh
+#   2. bash scripts/tosca/subdivide_mesh/compute_mesh_geodesic_all.sh
+# Generate patches:
+#   python DataSets/create_tosca_training_patches.py \
+#       --config DataSets/configs/tosca/subdivide_mesh/combined_tosca_mesh.yaml
+# Load:
+#   from DataSets.gaussian_dataset import GaussianPatchDataset
+#   ds = GaussianPatchDataset(
+#       config='DataSets/configs/tosca/subdivide_mesh/combined_tosca_mesh.yaml',
+#       ring=3, attributes=['xyz'])
+
+dataset_class: GaussianPatchDataset
+
+# Mesh track switches
+input_type: mesh
+mesh_root: "TrainData/TOSCA/mesh_multilevel"
+
+# Dataset selector: which <shape>/level_<N> entries feed training patches.
+# Edit this .txt to choose shapes/levels (all 17 shapes x levels 1-6 by default).
+gaussian_output: "DataSets/configs/tosca/subdivide_mesh/gaussian_sources/tosca_all_mesh.txt"
+geodesic_data: null
+output_dir: "TrainData/datasets/gaussian_patches/tosca_mesh_multilevel"
+iteration: null
+
+# Data generation parameters
+num_iterations: 1000
+num_sources: 5          # of the 32 GT sources per level, sampled per iteration
+num_train_points: 50    # target vertices per source per iteration
+seed: 42
+
+use_mahalanobis: false          # mesh vertices have no scale/rotation
+disable_outlier_filtering: true
+normalize_per_patch: false
+normalize_from_center: false
+normalize_all_neighbors: false
+
+rings: [2, 3]
+
+# Max neighbors per ring (topology rings; cap downsamples high-valence vertices)
+ring_size_mapping:
+  euclidean:
+    2: 64
+    3: 256
+    4: 512
+
+# xyz only. Cotangent-Laplacian normals are stored per level — add "normals"
+# (and/or "euclidean_distances") here to feed them to the model.
+attributes:
+  - xyz
+
+nn_mean: 1
+use_r1_min_val: true
+mask_constant: -10.0
+
+dataset:
+  name: "TOSCA multi-level mesh (vertices, xyz-only)"
+  type: "TOSCA-mesh"
+  description: "Mesh-vertex geodesic dataset over nested decimated levels 1-6."
+
+

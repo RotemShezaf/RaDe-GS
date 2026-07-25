@@ -101,10 +101,17 @@ class FastMarchingPropagator:
         
         # Visited mask for O(1) neighbor filtering
         self.visited_mask = np.zeros(self.num_points, dtype=bool)
-        
-        # Diagnostic counters for model vs floor usage
+
+        # Blocked mask: points that are permanently excluded from FM (never
+        # enter the wavefront, stay inf throughout).  Set via blocked_indices
+        # argument to propagate_batch().  Matches the training convention where
+        # bad_gaussian neighbors have their geodesic set to inf.
+        self._blocked_mask = np.zeros(self.num_points, dtype=bool)
+
+        # Diagnostic counters for model vs floor/ceiling usage
         self._stats_model_wins = 0
         self._stats_floor_wins = 0
+        self._stats_ceiling_wins = 0
         self._stats_euclidean_fallback = 0
     
     def _compute_ring_neighbors(self, ring: int) -> Dict[int, np.ndarray]:
@@ -152,10 +159,25 @@ class FastMarchingPropagator:
         self.wavefront.reset()
         self.distances = np.full(self.num_points, np.inf, dtype=np.float32)
         self.visited_mask = np.zeros(self.num_points, dtype=bool)
+        self._blocked_mask = np.zeros(self.num_points, dtype=bool)
         self._stats_model_wins = 0
         self._stats_floor_wins = 0
+        self._stats_ceiling_wins = 0
         self._stats_euclidean_fallback = 0
-    
+        self._source_positions = None
+        self._source_indices = None
+        self._refine_ring1_applied = False
+        # FM monotonic invariant: any wavefront point's distance is
+        # >= max over all visited points (standard FM popping order).
+        # Tracked incrementally for use as a floor on model predictions.
+        self._max_visited_dist = 0.0
+
+    def _euclidean_floor(self, point_idx: int) -> float:
+        """Min Euclidean distance from point to any source (multi-source safe)."""
+        pos = self.input_builder.positions[point_idx]
+        diffs = self._source_positions - pos  # (num_sources, 3)
+        return float(np.sqrt((diffs ** 2).sum(axis=1)).min())
+
     def initialize_sources(self, source_indices: Union[List[int], np.ndarray]):
         """
         Initialize source points with distance 0.
@@ -179,13 +201,12 @@ class FastMarchingPropagator:
             self.distances[src_idx] = 0.0
             self.visited_mask[src_idx] = True
         
-        # Add ring-1 neighbors of sources to wavefront.
+        # Add ring-1 neighbors of sources to wavefront (skip blocked points).
         for src_idx in source_indices:
             neighbors = self.ring1_neighbors.get(src_idx, np.array([], dtype=np.int64))
             if len(neighbors) > 0:
-                # Filter out already visited neighbors using mask
-                unvisited = neighbors[~self.visited_mask[neighbors]]
-                for nbr_idx in unvisited:
+                eligible = neighbors[~self.visited_mask[neighbors] & ~self._blocked_mask[neighbors]]
+                for nbr_idx in eligible:
                     self.wavefront.add_or_update(int(nbr_idx), float('inf'))
     
     # ------------------------------------------------------------------
@@ -273,12 +294,16 @@ class FastMarchingPropagator:
             if len(neighbors) == 0 or not np.any(self.visited_mask[neighbors]):
                 continue
 
+            # Same p_u fix as _run_batch_update: use current wavefront estimate.
+            wf_est = self.wavefront.get_distance(point_idx)
+            est_arg = wf_est if (wf_est is not None and np.isfinite(wf_est)) else None
             result = self.input_builder.build_input(
                 point_idx=point_idx,
                 all_neighbor_indices=neighbors,
                 neighbor_distances=self.distances,
                 ring1_neighbor_indices=self.ring1_neighbors.get(point_idx, None),
                 visited_mask=self.visited_mask,
+                estimated_distance=est_arg,
             )
 
             if result is None:
@@ -307,7 +332,14 @@ class FastMarchingPropagator:
             raw_pred = predictions[i, 0].item()
             model_dist = self.input_builder.denormalize_result(raw_pred, batch_build_infos[i])
 
-            self._stats_model_wins += 1
+            euc_floor = self._euclidean_floor(point_idx)
+            if self._max_visited_dist > euc_floor:
+                euc_floor = self._max_visited_dist
+            if model_dist < euc_floor:
+                model_dist = euc_floor
+                self._stats_floor_wins += 1
+            else:
+                self._stats_model_wins += 1
             self.wavefront.add_or_update(point_idx, model_dist, allow_increase=True)
 
     def _update_neighbors_of_newly_visited(
@@ -404,8 +436,12 @@ class FastMarchingPropagator:
         self.reset()
         self.initialize_sources(source_indices)
         
-        # Store source position for Euclidean floor computation
-        self._source_pos = self.input_builder.positions[source_indices[0]]
+        # Store all source positions for Euclidean floor computation
+        # (multi-source: floor = min Euclidean distance to any source)
+        self._source_indices = np.array(source_indices, dtype=np.int64)
+        self._source_positions = self.input_builder.positions[
+            self._source_indices
+        ]  # (num_sources, 3)
         
         visited_count = len(source_indices)
         iteration = 0
@@ -428,14 +464,13 @@ class FastMarchingPropagator:
         refined_accepted: List[int] = []
 
         positions = self.input_builder.positions
-        source_pos = positions[source_indices[0]]
         euclidean_order = sorted(
             initial_wavefront,
-            key=lambda p: float(np.linalg.norm(positions[p] - source_pos))
+            key=lambda p: self._euclidean_floor(p)
         )
 
         for point_idx in euclidean_order:
-            distance = float(np.linalg.norm(positions[point_idx] - source_pos))
+            distance = self._euclidean_floor(point_idx)
             self.wavefront.set_visited(point_idx, distance)
             refined_accepted.append(point_idx)
 
@@ -530,6 +565,12 @@ class FastMarchingPropagator:
         max_iterations: Optional[int] = None,
         max_visited: Optional[int] = None,
         refine_passes: int = 0,
+        refine_interval: int = 0,
+        gt_distances: Optional[np.ndarray] = None,
+        refine_ring1: bool = False,
+        seed_mode: str = "all_visited",
+        single_pop: bool = False,
+        blocked_indices: Optional[Union[List[int], np.ndarray]] = None,
     ) -> np.ndarray:
         """
         Run Fast Marching with batched model predictions for efficiency.
@@ -550,24 +591,62 @@ class FastMarchingPropagator:
         floor).  This counters error accumulation because later passes see
         improved neighbour distances.
         
+        If *refine_interval* > 0, a refinement pass is run every
+        *refine_interval* visited points *during* propagation (not just
+        at the end).  This prevents error accumulation from growing as
+        the wavefront expands.
+        
         Args:
             source_indices: Indices of source points
             batch_size: Max points per model forward pass
             max_iterations: Maximum iterations (safety limit, default: None = no limit)
             max_visited: Stop after this many points are visited (default: None = all)
             refine_passes: Number of post-FM refinement passes (default: 0 = disabled)
-            
+            refine_interval: Run a refinement pass every N visited points during
+                propagation (default: 0 = disabled, only post-FM refinement)
+            gt_distances: (diagnostic) If provided, pop wavefront points in GT
+                distance order instead of predicted order.  The model still
+                predicts distances — only the acceptance ordering is overridden.
+            refine_ring1: If True, after Euclidean seeding of ring-1 source
+                neighbors, run one model-prediction pass on those same points
+                (using the source as sole visited context) to replace the
+                Euclidean estimate with a learned prediction.  When enabled,
+                ring-1 source neighbors are included in all subsequent
+                refinement passes.
+
         Returns:
             Array of geodesic distances for all points
         """
         self.reset()
+
+        # Register blocked points before initializing sources so that
+        # initialize_sources() already respects the blocked mask.
+        if blocked_indices is not None and len(blocked_indices) > 0:
+            self._blocked_mask[np.asarray(blocked_indices, dtype=np.intp)] = True
+
         self.initialize_sources(source_indices)
-        
-        # Store source position for Euclidean floor computation in _run_batch_update
-        self._source_pos = self.input_builder.positions[source_indices[0]]
-        
+
+        # Store all source positions for Euclidean floor computation
+        # (multi-source: floor = min Euclidean distance to any source)
+        self._source_indices = np.array(source_indices, dtype=np.int64)
+        self._source_positions = self.input_builder.positions[
+            self._source_indices
+        ]  # (num_sources, 3)
+
         visited_count = len(source_indices)
         iteration = 0
+        last_refine_at = visited_count  # track when we last did a periodic refine
+        source_set = set(int(s) for s in source_indices)
+
+        # Pre-compute ring-1 neighborhood of ALL sources.  The Euclidean
+        # floor (geodesic >= Euclidean-to-source) is reliable only for
+        # points immediately adjacent to a source where position
+        # displacement from surface projection is negligible.
+        self._source_ring_nbrs: Set[int] = set()
+        for src in source_indices:
+            r1 = self.ring1_neighbors.get(int(src), np.array([], dtype=np.int64))
+            for nbr in r1:
+                self._source_ring_nbrs.add(int(nbr))
         
         if self.verbose:
             pbar = tqdm(total=self.num_points, desc="Propagating (batched)")
@@ -578,9 +657,107 @@ class FastMarchingPropagator:
         # via _run_batch_update, same as every other wavefront point.
         # The source (dist=0) provides the visited context the model needs.
 
-        initial_wavefront = list(self.wavefront.get_wavefront_points())
-        if initial_wavefront:
-            self._run_batch_update(initial_wavefront, batch_size)
+        # Euclidean seeding: set ring-1 source neighbors to their
+        # Euclidean distance to the nearest source and place them on
+        # the wavefront.  Near the source the surface is approximately
+        # flat so Euclidean ≈ geodesic, and the model has never seen
+        # the 1-visited-neighbor regime these points would otherwise
+        # start in.
+        r1_source_nbrs: Set[int] = set()
+        for src in source_indices:
+            src_r1 = self.ring1_neighbors.get(int(src), np.array([], dtype=np.int64))
+            for nbr in src_r1:
+                if int(nbr) not in source_set and not self._blocked_mask[int(nbr)]:
+                    r1_source_nbrs.add(int(nbr))
+
+        # Seed ring-1 source neighbors.
+        #
+        # seed_mode controls how they enter the FM state:
+        #   "all_visited" (legacy): mark ALL ring-1 src nbrs as VISITED with
+        #       Euclidean distance immediately, so ring-2 sees full context.
+        #       Risk: Euclidean order may not match GT order at ring-1, and
+        #       further ring-1 nbrs are forced into the visited set out of
+        #       order, breaking FM monotonic invariant.
+        #   "1nn":  only the closest (1-NN of source by Euclidean) ring-1
+        #       neighbor is pre-visited with its Euclidean distance.  The
+        #       remaining ring-1 src nbrs go on the wavefront with their
+        #       Euclidean estimate and are popped one-by-one in the main
+        #       loop, like any other wavefront point.
+        #   "none": no ring-1 src nbr is pre-visited; all enter the wavefront
+        #       with Euclidean as the initial estimate (the main loop will
+        #       still re-predict them via the model on each affected step).
+        r1_sorted_by_euc = sorted(r1_source_nbrs, key=lambda p: self._euclidean_floor(p))
+        if seed_mode == "all_visited":
+            seed_visited = r1_sorted_by_euc
+            seed_wavefront_euc: List[int] = []
+        elif seed_mode == "1nn":
+            seed_visited = r1_sorted_by_euc[:1]
+            seed_wavefront_euc = r1_sorted_by_euc[1:]
+        elif seed_mode == "none":
+            seed_visited = []
+            seed_wavefront_euc = r1_sorted_by_euc
+        else:
+            raise ValueError(f"Unknown seed_mode={seed_mode!r}")
+
+        for nbr_idx in seed_visited:
+            euc_dist = self._euclidean_floor(nbr_idx)
+            self.distances[nbr_idx] = euc_dist
+            self.wavefront.set_visited(nbr_idx, euc_dist)
+            self.visited_mask[nbr_idx] = True
+            if euc_dist > self._max_visited_dist:
+                self._max_visited_dist = float(euc_dist)
+            visited_count += 1
+            if self.verbose:
+                pbar.update(1)
+
+        for nbr_idx in seed_wavefront_euc:
+            euc_dist = self._euclidean_floor(nbr_idx)
+            self.wavefront.add_or_update(int(nbr_idx), euc_dist)
+
+        # Expand wavefront from all ring-1 src nbrs (visited or wavefront-euc).
+        # Their ring-1 neighbors (ring-2 source nbrs) enter the wavefront if
+        # they are not already visited.
+        for nbr_idx in r1_source_nbrs:
+            r1_nbrs = self.ring1_neighbors.get(nbr_idx, np.array([], dtype=np.int64))
+            if len(r1_nbrs) > 0:
+                eligible = r1_nbrs[~self.visited_mask[r1_nbrs] & ~self._blocked_mask[r1_nbrs]]
+                for n_idx in eligible:
+                    if self.wavefront.get_state(int(n_idx)) == PointState.UNVISITED:
+                        self.wavefront.add_or_update(int(n_idx), float('inf'))
+
+        # Run initial batch prediction on the expanded wavefront (ring-2+ points)
+        # so they have proper distance estimates before the main loop.
+        current_wf = list(self.wavefront.get_wavefront_points())
+        if current_wf:
+            self._run_batch_update(current_wf, batch_size)
+
+        if self.verbose:
+            tqdm.write(
+                f"  Seeding (mode={seed_mode}): "
+                f"{len(seed_visited)} ring-1 src nbrs pre-visited, "
+                f"{len(seed_wavefront_euc)} placed on wavefront with Euclidean"
+            )
+
+        # Ring-1 refinement: replace Euclidean estimates with model predictions.
+        # The source (dist=0) acts as the sole visited context.  When enabled,
+        # ring-1 source neighbors are treated as normal visited points in all
+        # subsequent refinement passes (they are NOT excluded via _source_ring_nbrs).
+        self._refine_ring1_applied = refine_ring1
+        if refine_ring1 and r1_source_nbrs:
+            self._run_batch_update(list(r1_source_nbrs), batch_size)
+            # Commit the model predictions to distances; apply Euclidean floor.
+            for nbr_idx in r1_source_nbrs:
+                wf_dist = self.wavefront.get_distance(nbr_idx)
+                if wf_dist is not None and np.isfinite(wf_dist):
+                    euc_floor = self._euclidean_floor(nbr_idx)
+                    self.distances[nbr_idx] = max(wf_dist, euc_floor)
+            # Re-update wavefront (ring-2+ points) with corrected ring-1 distances.
+            current_wf2 = list(self.wavefront.get_wavefront_points())
+            if current_wf2:
+                self._run_batch_update(current_wf2, batch_size)
+            if self.verbose:
+                tqdm.write(f"  Ring-1 refinement: updated {len(r1_source_nbrs)} "
+                           f"ring-1 source neighbors with model predictions")
 
         # Main loop
         while visited_count < self.num_points and not self.wavefront.is_empty():
@@ -589,27 +766,36 @@ class FastMarchingPropagator:
             if max_visited is not None and visited_count >= max_visited:
                 break
             
-            # Pop ALL tied-minimum wavefront points simultaneously
-            # (matches deep_eikonal get_multiple_next_indexes).
-            accepted = self.wavefront.pop_all_min()
+            if gt_distances is not None:
+                # Diagnostic mode: pop the wavefront point with the smallest
+                # GT distance instead of the smallest predicted distance.
+                wf_points = list(self.wavefront.get_wavefront_points())
+                wf_points.sort(key=lambda p: gt_distances[p])
+                best_pt = wf_points[0]
+                # Remove from wavefront and get its predicted distance
+                pred_dist = self.wavefront.get_distance(best_pt)
+                self.wavefront.set_visited(best_pt, pred_dist)
+                accepted = [(best_pt, pred_dist)]
+            elif single_pop:
+                # Strict single-min pop: pop one point per iteration so
+                # subsequent wavefront re-estimates can see this point
+                # before the next pop.  Slightly slower but matches the
+                # textbook FMM Algorithm 1 exactly.
+                single = self.wavefront.pop_min()
+                accepted = [single] if single is not None else []
+            else:
+                # Pop ALL tied-minimum wavefront points simultaneously
+                # (matches deep_eikonal get_multiple_next_indexes).
+                accepted = self.wavefront.pop_all_min()
             if not accepted:
                 break
             
             # Mark all accepted points as visited.
-            # Apply Euclidean floor: geodesic >= Euclidean to source.
-            # This prevents under-estimated distances from polluting
-            # min_input in downstream normalization (the dominant error
-            # source — min_input drift accounts for 89-99% of error).
-            positions = self.input_builder.positions
             for point_idx, distance in accepted:
-                euc_floor = float(np.linalg.norm(
-                    positions[point_idx] - self._source_pos
-                ))
-                if distance < euc_floor:
-                    distance = euc_floor
-                    self._stats_floor_wins += 1
                 self.distances[point_idx] = distance
                 self.visited_mask[point_idx] = True
+                if distance > self._max_visited_dist:
+                    self._max_visited_dist = float(distance)
                 visited_count += 1
             
             # For each newly accepted point: expand wavefront by ring-1,
@@ -623,8 +809,8 @@ class FastMarchingPropagator:
                 # wavefront point has a nearby visited neighbour for context.
                 r1_neighbors = self.ring1_neighbors.get(point_idx, np.array([], dtype=np.int64))
                 if len(r1_neighbors) > 0:
-                    unvisited = r1_neighbors[~self.visited_mask[r1_neighbors]]
-                    for nbr_idx in unvisited:
+                    eligible = r1_neighbors[~self.visited_mask[r1_neighbors] & ~self._blocked_mask[r1_neighbors]]
+                    for nbr_idx in eligible:
                         if self.wavefront.get_state(int(nbr_idx)) == PointState.UNVISITED:
                             self.wavefront.add_or_update(int(nbr_idx), float('inf'))
                             all_newly_added.append(int(nbr_idx))
@@ -639,7 +825,17 @@ class FastMarchingPropagator:
             
             # Run batched update for affected wavefront points
             self._run_batch_update(list(points_to_update), batch_size)
-            
+
+            # ── Periodic refinement during propagation ─────────────────
+            if (refine_interval > 0
+                    and visited_count - last_refine_at >= refine_interval):
+                self._run_refinement_pass(source_set, batch_size, label="periodic")
+                last_refine_at = visited_count
+                # Re-evaluate current wavefront with corrected distances
+                current_wf = list(self.wavefront.get_wavefront_points())
+                if current_wf:
+                    self._run_batch_update(current_wf, batch_size)
+
             iteration += 1
             if self.verbose:
                 pbar.update(len(accepted))
@@ -649,82 +845,123 @@ class FastMarchingPropagator:
 
         # ── Iterative refinement passes ────────────────────────────────
         if refine_passes > 0:
-            source_set = set(int(s) for s in source_indices)
-            visited_non_source = [
-                i for i in range(self.num_points)
-                if self.visited_mask[i] and i not in source_set
-            ]
             if self.verbose:
-                print(f"\nIterative refinement: {refine_passes} pass(es) "
+                visited_non_source = [
+                    i for i in range(self.num_points)
+                    if self.visited_mask[i] and i not in source_set
+                ]
+                print(f"\nPost-FM refinement: {refine_passes} pass(es) "
                       f"over {len(visited_non_source)} visited points")
-
-            positions = self.input_builder.positions
             for pass_idx in range(refine_passes):
-                old_distances = self.distances.copy()
-                updated = 0
-
-                for chunk_start in range(0, len(visited_non_source), batch_size):
-                    chunk = visited_non_source[chunk_start: chunk_start + batch_size]
-
-                    batch_points: List[int] = []
-                    batch_neighborhoods: List[torch.Tensor] = []
-                    batch_point_features: List[torch.Tensor] = []
-                    batch_valid_masks: List[torch.Tensor] = []
-                    batch_build_infos: List[Dict] = []
-
-                    for pid in chunk:
-                        all_nbrs = self.ring_neighbors.get(pid, np.array([], dtype=np.int64))
-                        if len(all_nbrs) == 0 or not np.any(self.visited_mask[all_nbrs]):
-                            continue
-                        result = self.input_builder.build_input(
-                            point_idx=pid,
-                            all_neighbor_indices=all_nbrs,
-                            neighbor_distances=self.distances,
-                            ring1_neighbor_indices=self.ring1_neighbors.get(pid, None),
-                            visited_mask=self.visited_mask,
-                        )
-                        if result is None:
-                            continue
-                        neighborhood, point_features, valid_mask, build_info = result
-                        batch_points.append(pid)
-                        batch_neighborhoods.append(neighborhood)
-                        batch_point_features.append(point_features)
-                        batch_valid_masks.append(valid_mask)
-                        batch_build_infos.append(build_info)
-
-                    if not batch_points:
-                        continue
-
-                    neighborhoods_batch = torch.stack(batch_neighborhoods)
-                    point_features_batch = torch.stack(batch_point_features)
-                    valid_masks_batch = torch.stack(batch_valid_masks)
-
-                    predictions = self.model_handler.predict(
-                        neighborhoods_batch, point_features_batch, valid_masks_batch
-                    )
-
-                    for i, pid in enumerate(batch_points):
-                        new_dist = self.input_builder.denormalize_result(
-                            predictions[i, 0].item(),
-                            batch_build_infos[i],
-                        )
-                        # Apply Euclidean floor
-                        euc_floor = float(np.linalg.norm(
-                            positions[pid] - self._source_pos
-                        ))
-                        new_dist = max(new_dist, euc_floor)
-                        self.distances[pid] = new_dist
-                        updated += 1
-
-                delta = np.abs(self.distances - old_distances)
-                finite_delta = delta[np.isfinite(delta)]
-                if self.verbose:
-                    print(f"  Pass {pass_idx + 1}/{refine_passes}: "
-                          f"updated {updated} points, "
-                          f"mean |delta|={finite_delta.mean():.6f}, "
-                          f"max |delta|={finite_delta.max():.6f}")
+                self._run_refinement_pass(
+                    source_set, batch_size,
+                    label=f"post-FM {pass_idx + 1}/{refine_passes}",
+                )
 
         return self.distances
+
+    def _run_refinement_pass(
+        self,
+        source_set: Set[int],
+        batch_size: int,
+        label: str = "refine",
+    ) -> None:
+        """Re-predict all visited non-source points using current distances.
+
+        Uses the full ``self.visited_mask`` so all visited neighbours
+        contribute spatial features, but passes ``estimated_distance``
+        so that ``build_input`` splits valid/beyond correctly: only
+        neighbours with ``distance <= point_distance`` keep their
+        geodesic feature, matching the training regime.
+        """
+        # Exclude ring-1 source neighbors from refinement unless refine_ring1 was
+        # applied — in that case they already have model predictions and benefit
+        # from further refinement like any other visited point.
+        _exclude_r1 = (
+            set() if getattr(self, '_refine_ring1_applied', False)
+            else self._source_ring_nbrs
+        )
+        visited_non_source = [
+            i for i in range(self.num_points)
+            if self.visited_mask[i] and i not in source_set
+            and i not in _exclude_r1
+        ]
+        # Sort ascending by current distance so near-source re-predictions
+        # (which benefit from floor-clamped accurate context) are written first
+        # and propagate improved estimates to farther points in the same pass.
+        visited_non_source.sort(key=lambda i: self.distances[i])
+        old_distances = self.distances.copy()
+        updated = 0
+
+        for chunk_start in range(0, len(visited_non_source), batch_size):
+            chunk = visited_non_source[chunk_start: chunk_start + batch_size]
+
+            batch_points: List[int] = []
+            batch_neighborhoods: List[torch.Tensor] = []
+            batch_point_features: List[torch.Tensor] = []
+            batch_valid_masks: List[torch.Tensor] = []
+            batch_build_infos: List[Dict] = []
+
+            for pid in chunk:
+                all_nbrs = self.ring_neighbors.get(pid, np.array([], dtype=np.int64))
+                if len(all_nbrs) == 0 or not np.any(self.visited_mask[all_nbrs]):
+                    continue
+                # Use the point's own finalized distance as p_u threshold:
+                # only neighbours with distance <= self.distances[pid] are
+                # treated as 'valid', exactly matching the training regime
+                # where p_u = gt_dist[target].
+                result = self.input_builder.build_input(
+                    point_idx=pid,
+                    all_neighbor_indices=all_nbrs,
+                    neighbor_distances=self.distances,
+                    ring1_neighbor_indices=self.ring1_neighbors.get(pid, None),
+                    visited_mask=self.visited_mask,
+                    estimated_distance=float(self.distances[pid]),
+                )
+                if result is None:
+                    continue
+                neighborhood, point_features, valid_mask, build_info = result
+                batch_points.append(pid)
+                batch_neighborhoods.append(neighborhood)
+                batch_point_features.append(point_features)
+                batch_valid_masks.append(valid_mask)
+                batch_build_infos.append(build_info)
+
+            if not batch_points:
+                continue
+
+            neighborhoods_batch = torch.stack(batch_neighborhoods)
+            point_features_batch = torch.stack(batch_point_features)
+            valid_masks_batch = torch.stack(batch_valid_masks)
+
+            predictions = self.model_handler.predict(
+                neighborhoods_batch, point_features_batch, valid_masks_batch
+            )
+
+            for i, pid in enumerate(batch_points):
+                new_dist = self.input_builder.denormalize_result(
+                    predictions[i, 0].item(),
+                    batch_build_infos[i],
+                )
+                euc_floor = self._euclidean_floor(pid)
+                # Use the point's own stored distance as a floor (since by
+                # FM correctness pid was already popped with at-least this
+                # distance) — but skip if refinement is intended to push
+                # the value downward; here we keep monotonic upward.
+                # NOTE: do not use _max_visited_dist here because refinement
+                # may reorder near-source points whose true dist < global max.
+                if new_dist < euc_floor:
+                    new_dist = euc_floor
+                self.distances[pid] = new_dist
+                updated += 1
+
+        finite_mask = np.isfinite(self.distances) & np.isfinite(old_distances)
+        finite_delta = np.abs(self.distances[finite_mask] - old_distances[finite_mask])
+        if self.verbose and len(finite_delta) > 0:
+            tqdm.write(f"  Refinement [{label}]: "
+                       f"updated {updated}/{len(visited_non_source)} points, "
+                       f"mean |delta|={finite_delta.mean():.6f}, "
+                       f"max |delta|={finite_delta.max():.6f}")
 
     def _run_batch_update(
         self,
@@ -755,12 +992,21 @@ class FastMarchingPropagator:
                 if len(all_nbrs) == 0 or not np.any(self.visited_mask[all_nbrs]):
                     continue
 
+                # Use the current wavefront estimate as p_u so that visited
+                # neighbours with FM distance > pid's current estimate are
+                # treated as BEYOND (matching the training regime where
+                # neighbours with GT > target's GT are beyond).  On the very
+                # first prediction the wavefront distance is inf, which falls
+                # back to ``max(visited) + 1`` inside ``build_input``.
+                wf_est = self.wavefront.get_distance(pid)
+                est_arg = wf_est if (wf_est is not None and np.isfinite(wf_est)) else None
                 result = self.input_builder.build_input(
                     point_idx=pid,
                     all_neighbor_indices=all_nbrs,
                     neighbor_distances=self.distances,
                     ring1_neighbor_indices=self.ring1_neighbors.get(pid, None),
                     visited_mask=self.visited_mask,
+                    estimated_distance=est_arg,
                 )
 
                 if result is None:
@@ -790,7 +1036,15 @@ class FastMarchingPropagator:
                     batch_build_infos[i],
                 )
 
-                self._stats_model_wins += 1
+                euc_floor = self._euclidean_floor(pid)
+                # Global-visited-max floor: standard FM monotonic invariant.
+                if self._max_visited_dist > euc_floor:
+                    euc_floor = self._max_visited_dist
+                if model_dist < euc_floor:
+                    model_dist = euc_floor
+                    self._stats_floor_wins += 1
+                else:
+                    self._stats_model_wins += 1
                 self.wavefront.add_or_update(pid, model_dist, allow_increase=True)
     
     def get_distances(self) -> np.ndarray:
@@ -865,6 +1119,11 @@ def create_propagator(
     rotations = gaussian_data.get('rotations')
     opacities = gaussian_data.get('opacities')
     sh_features = gaussian_data.get('sh_features')
+    sdfs = gaussian_data.get('sdfs')
+    normals = gaussian_data.get('normals')
+    # Mesh track: when input_type == 'mesh', `faces` drives mesh-topology rings.
+    faces = gaussian_data.get('faces')
+    input_type = gaussian_data.get('input_type')
 
     if positions is None:
         raise ValueError("gaussian_data must contain 'positions'")
@@ -907,8 +1166,12 @@ def create_propagator(
         rotations=rotations,
         opacities=opacities,
         sh_features=sh_features,
+        sdfs=sdfs,
+        normals=normals,
         device=device,
         transforms_config=transforms_cfg,
+        faces=faces,
+        input_type=input_type,
     )
 
     if verbose:

@@ -1,0 +1,7 @@
+# Gaussian output paths for TOSCA centaur - ncc_3d_texture, butterfly ω=0.4-subdivide
+# 3 shape(s): centaur0, centaur1, centaur5  |  5 output(s)
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/centaur0/high_res_subdivide_butterfly_3/light_0/sweep_u8
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/centaur0/high_res_subdivide_butterfly_3/light_0/sweep_u17
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/centaur1/high_res_subdivide_butterfly_3/light_0/sweep_u14
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/centaur5/high_res_subdivide_butterfly_3/light_0/sweep_u19
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/centaur5/high_res_subdivide_butterfly_3/light_0/sweep_u14

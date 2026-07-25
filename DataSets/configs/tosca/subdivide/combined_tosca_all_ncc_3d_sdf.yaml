@@ -1,0 +1,114 @@
+# Combined TOSCA dataset (butterfly-subdivide, ncc_3d_texture) — xyz+sdf features
+#
+# 8 animals, 16 sweep-paths total (gorilla excluded — no valid geodesic data).
+# Each animal's patches are generated separately via their per-animal SDF config,
+# then this combined config loads them together for training.
+#
+# Usage (dataset loading in training):
+#   from DataSets.gaussian_dataset import CombinedGaussianPatchDataset
+#   dataset = CombinedGaussianPatchDataset(
+#       config='DataSets/configs/tosca/subdivide/combined_tosca_all_ncc_3d_sdf.yaml',
+#       attributes=['xyz', 'sdf'], ring=3
+#   )
+#
+# Usage (patch generation — run per animal):
+#   python DataSets/create_tosca_training_patches.py \
+#       --config DataSets/configs/tosca/subdivide/tosca_cat_ncc_3d_sdf.yaml
+#   python DataSets/create_tosca_training_patches.py \
+#       --config DataSets/configs/tosca/subdivide/tosca_centaur_ncc_3d_sdf.yaml
+#   ... (or use scripts/tosca/subdivide/patches/generate_patches_parallel_sdf.sh)
+
+dataset_class: CombinedGaussianPatchDataset
+
+output_dir: "TrainData/datasets/gaussian_patches/tosca_combined_all_ncc_3d_subdivide_sdf"
+
+data_sources:
+  - name: "tosca_cat"
+    gaussian_output: null
+    geodesic_data: null
+    output_dir: "TrainData/datasets/gaussian_patches/tosca_cat_ncc_3d_subdivide_sdf"
+    weight: 1.0
+    iteration: null
+
+  - name: "tosca_centaur"
+    gaussian_output: null
+    geodesic_data: null
+    output_dir: "TrainData/datasets/gaussian_patches/tosca_centaur_ncc_3d_subdivide_sdf"
+    weight: 1.0
+    iteration: null
+
+  - name: "tosca_david"
+    gaussian_output: null
+    geodesic_data: null
+    output_dir: "TrainData/datasets/gaussian_patches/tosca_david_ncc_3d_subdivide_sdf"
+    weight: 1.0
+    iteration: null
+
+  - name: "tosca_dog"
+    gaussian_output: null
+    geodesic_data: null
+    output_dir: "TrainData/datasets/gaussian_patches/tosca_dog_ncc_3d_subdivide_sdf"
+    weight: 1.0
+    iteration: null
+
+  - name: "tosca_horse"
+    gaussian_output: null
+    geodesic_data: null
+    output_dir: "TrainData/datasets/gaussian_patches/tosca_horse_ncc_3d_subdivide_sdf"
+    weight: 1.0
+    iteration: null
+
+  - name: "tosca_michael"
+    gaussian_output: null
+    geodesic_data: null
+    output_dir: "TrainData/datasets/gaussian_patches/tosca_michael_ncc_3d_subdivide_sdf"
+    weight: 1.0
+    iteration: null
+
+  - name: "tosca_victoria"
+    gaussian_output: null
+    geodesic_data: null
+    output_dir: "TrainData/datasets/gaussian_patches/tosca_victoria_ncc_3d_subdivide_sdf"
+    weight: 1.0
+    iteration: null
+
+  - name: "tosca_wolf"
+    gaussian_output: null
+    geodesic_data: null
+    output_dir: "TrainData/datasets/gaussian_patches/tosca_wolf_ncc_3d_subdivide_sdf"
+    weight: 1.0
+    iteration: null
+
+# Data generation parameters (shared across all sources)
+num_iterations: 1000
+num_sources: 4
+num_train_points: 150
+seed: 42
+
+use_mahalanobis: false
+n_neighbors: 10
+adaptive_target_ring: 3
+adaptive_target_neighbors: 128
+adaptive_k_boost: 4
+adaptive_max_mean_cut: 0.00
+adaptive_max_steps: 10
+disable_outlier_filtering: true
+normalize_per_patch: false
+
+rings: [2, 3]
+
+ring_size_mapping:
+  euclidean:
+    2: 64
+    3: 192
+    4: 512
+
+attributes:
+  - xyz
+  - sdf
+
+sdf_ply_filename: centers_sdf_mode_a_k2_rec.ply
+
+nn_mean: 1
+use_r1_min_val: true
+mask_constant: -10.0

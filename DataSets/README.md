@@ -107,6 +107,27 @@ python DataSets/create_tosca_training_patches.py \
 |---|---|---|---|
 | `--fps_target` | `int` | `0` (disabled) | Target number of Gaussians after FPS. `0` = no downsampling. |
 | `--fps_attributes` | `str…` | `xyz` | Space-separated attribute names used for the FPS distance metric. Valid: `xyz`, `scale`, `rotation`, `opacity`, `sh`, `normals`. |
+| `--source_threshold` | `float` | `None` | Exclude training sources whose seed Gaussian's Euclidean distance from the polynomial surface exceeds this value. Computed analytically via `project_gaussians_to_surface()`. Polynomial surfaces only. |
+| `--gaussian_threshold` | `float` | `None` | Set geodesic distance to `inf` for Gaussians whose Euclidean distance from the polynomial surface exceeds this value. These Gaussians are unreachable as training targets. Polynomial surfaces only. |
+
+**Surface distance thresholds** (`--source_threshold`, `--gaussian_threshold`):
+Both thresholds use the Euclidean distance from each Gaussian center to its
+closest point on the analytical polynomial surface:
+
+```
+dist(i) = ‖pos[i] − project_gaussians_to_surface(pos[i], surface_type)‖
+```
+
+This filters out "floater" Gaussians that are far from the surface and thus
+have unreliable geodesic distances.  Both can be set in the YAML config too:
+
+```yaml
+source_threshold: 0.08   # exclude sources with seed Gaussian far from surface
+gaussian_threshold: 0.08 # set inf geodesic distance for far Gaussians
+```
+
+Only the three polynomial surfaces are supported (`Paraboloid`, `Saddle`,
+`HyperbolicParaboloid`).  A `ValueError` is raised for other surface types.
 
 **Source protection**: GT geodesic source Gaussians are always protected — they
 are never dropped by FPS, regardless of the target count. FPS selects the
@@ -144,7 +165,52 @@ python DataSets/create_gaussian_training_patches.py \
 
 ---
 
-#### Using a Gaussian Outputs File (.txt)
+#### Uniform Wavefront Sampling (Optional)
+
+`--uniform_wavefront_sampling` ensures every geodesic-distance stratum is
+equally represented in each training iteration, regardless of how many
+Gaussians happen to lie at each distance from the source.
+
+The implementation divides the available points — sorted by geodesic distance —
+into `num_train_points` equal-count buckets and samples one point from each
+bucket.  This removes the density bias that causes far-wavefront points to
+dominate when the Gaussian cloud is non-uniform.
+
+```bash
+python DataSets/create_gaussian_training_patches.py \
+    --config DataSets/configs/saddle.yaml \
+    --uniform_wavefront_sampling
+```
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `--uniform_wavefront_sampling` | flag | `False` | Sample one point from each distance-stratum bucket. Mutually exclusive with `--near_source_oversample`. |
+
+---
+
+#### Reverse Ring-1 Neighbor Injection (Optional)
+
+By default, training examples where the center point has **no valid ring-k
+neighbors** (all ring-k neighbor geodesics > p_u) are discarded.  This
+disproportionately drops near-source training points because close-to-source
+Gaussians often sit inside the wavefront rather than having any ring-k
+neighbors with smaller geodesics.
+
+With `--add_reverse_ring1_neighbors`, the script recovers such examples by
+injecting **inverse ring-1 neighbors** (points that list the center point in
+*their* ring-1 neighborhood) whose geodesic ≤ p_u.  These are the same
+"reverse ring neighbors" used during Fast Marching propagation and are
+reliable proxies for the local wavefront geometry.
+
+```bash
+python DataSets/create_gaussian_training_patches.py \
+    --config DataSets/configs/saddle.yaml \
+    --add_reverse_ring1_neighbors
+```
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `--add_reverse_ring1_neighbors` | flag | `False` | When a point has no valid ring-k neighbors, inject valid inverse ring-1 neighbors instead of discarding the example. |
 
 To generate a single dataset from multiple Gaussian outputs, create a `.txt` file
 listing all the Gaussian output paths (one per line):
@@ -330,6 +396,23 @@ bash scripts/generate_tosca_training_patches.sh --combined_config
 The shell script auto-generates the per-shape YAML configs and `.txt` source
 lists under `DataSets/configs/tosca/`, then invokes
 `create_tosca_training_patches.py` for each shape + texture combination.
+
+---
+
+## Sphere Mesh Track Patches
+
+Mesh-vertex patches from the sphere track (noisy unit spheres, analytic
+great-circle geodesic GT; `input_type: mesh`):
+
+```bash
+python DataSets/create_tosca_training_patches.py \
+    --config DataSets/configs/sphere/mesh_multilevel/combined_sphere_mm_80.yaml
+```
+
+The selector `DataSets/configs/sphere/mesh_multilevel/gaussian_sources/spheres_all.txt`
+is written by `scripts/sphere_mesh/make_selectors.py` after dataset generation.
+Neighbor caps in the configs are the exact dataset-wide ring-size maxima
+(r2=38, r3=71, r4=108) measured by the validation ring-size scan.
 
 ---
 

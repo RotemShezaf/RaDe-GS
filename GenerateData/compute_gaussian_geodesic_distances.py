@@ -440,7 +440,6 @@ def main() -> None:
         gaussian_centers=gaussian_positions,
         mesh_vertices=mesh_vertices,
         mesh_faces=mesh_faces,
-        closest_vertex_indices=gaussian_to_mesh_indices,
     )
 
     # Recover source_gaussian_indices for the final source set using the lookup

@@ -91,11 +91,15 @@ class GaussianInputBuilder:
         opacities: Optional[np.ndarray] = None,
         sh_features: Optional[np.ndarray] = None,
         normals: Optional[np.ndarray] = None,
+        sdfs: Optional[np.ndarray] = None,
         per_point_nn_distances: Optional[np.ndarray] = None,
         inference_transforms=None,
         device: Optional[str] = None,
         # --- Inference transforms from config (alternative to callable) ---
         transforms_config: Optional[List] = None,
+        # --- Mesh-track inputs (input_type == "mesh") ---
+        faces: Optional[np.ndarray] = None,
+        input_type: Optional[str] = None,
     ):
         """
         Initialize the input builder.
@@ -193,11 +197,19 @@ class GaussianInputBuilder:
         )
         self.sh_features = sh_features
         self.normals = normals
+        self.sdfs = sdfs
         self.normalization_factor = float(normalization_factor)
         self.per_point_nn_distances = (
             np.asarray(per_point_nn_distances, dtype=np.float32)
             if per_point_nn_distances is not None else None
         )
+
+        # ── Input domain: 'point_cloud' (KNN) or 'mesh' (topology rings) ──
+        self.input_type: str = (
+            input_type
+            or getattr(self.dataset, 'input_type', None)
+            or self.dataset.config.get('input_type', 'point_cloud'))
+        self.faces = np.asarray(faces, dtype=np.int64) if faces is not None else None
 
         # ── Resolve kNN / adaptive params from config ──
         _cfg = self.dataset.config
@@ -208,11 +220,25 @@ class GaussianInputBuilder:
         adaptive_k_boost = _cfg.get('adaptive_k_boost', 20)
         adaptive_max_mean_cut = _cfg.get('adaptive_max_mean_cut', 2.0)
         adaptive_max_steps = _cfg.get('adaptive_max_steps', 5)
+        # Recursive KNN (paper KNN_{i,k}, Eq 15) — opt-in; precedence over adaptive.
+        use_recursive_knn = _cfg.get('use_recursive_knn', False)
+        recursive_k = _cfg.get('recursive_k', 6)
+        symmetrize_neighbors = _cfg.get('symmetrize_neighbors', False)
+        candidate_factor = _cfg.get('mahalanobis_candidate_factor', 8)
 
-        # ── Compute ring neighbours if n_neighbors was provided ───────
+        # ── Compute ring neighbours ───────────────────────────────────
         self.ring1_neighbors: Optional[Dict[int, np.ndarray]] = None
         self.ring_neighbors: Optional[Dict[int, np.ndarray]] = None
-        if n_neighbors is not None:
+        # geodesic-from-center per-neighbor map (opt-in mesh track); None unless
+        # use_geodesic_neighbors is set in the dataset config.
+        self.geo_center: Optional[Dict[int, np.ndarray]] = None
+        if self.input_type == 'mesh':
+            if self.faces is None:
+                raise ValueError(
+                    "input_type='mesh' requires `faces` to build mesh-topology "
+                    "rings (ring-1 = 1-ring neighbors).")
+            self._compute_mesh_neighborhoods()
+        elif n_neighbors is not None or use_recursive_knn:
             self._compute_neighborhoods(
                 n_neighbors=n_neighbors,
                 use_mahalanobis=use_mahalanobis,
@@ -221,6 +247,10 @@ class GaussianInputBuilder:
                 adaptive_k_boost=adaptive_k_boost,
                 adaptive_max_mean_cut=adaptive_max_mean_cut,
                 adaptive_max_steps=adaptive_max_steps,
+                use_recursive_knn=use_recursive_knn,
+                recursive_k=recursive_k,
+                symmetrize=symmetrize_neighbors,
+                candidate_factor=candidate_factor,
             )
 
         # Pre-build dataclass bundles for create_train_example calls
@@ -239,8 +269,18 @@ class GaussianInputBuilder:
             opacities=opacities_2d,
             normals=self.normals,
             sh_features=self.sh_features,
+            sdfs=self.sdfs,
             per_point_nn_distances=self.per_point_nn_distances,
         )
+        # eval_outlier_filtering: when True, override training's disable_outlier_filtering
+        # so that outlier neighbors (high geodesic/Euclidean ratio) are masked during
+        # FM propagation even if filtering was disabled at training time.
+        _eval_outlier_filtering = self.dataset.config.get('eval_outlier_filtering', False)
+        _disable_outlier = (
+            False if _eval_outlier_filtering
+            else self.dataset.config.get('disable_outlier_filtering', False)
+        )
+
         self._patch_config = PatchConfig(
             ring=self.ring,
             normalization_factor=self.normalization_factor,
@@ -250,10 +290,38 @@ class GaussianInputBuilder:
             use_r1_min_val=self.dataset.use_r1_min,
             mask_attributes=self.dataset.config.get('mask_attributes', []),
             mask_constant=self.mask_constant,
-            ring_size_mapping=self.dataset.config.get('ring_size_mapping', None),
-            normalize_per_patch=self.per_point_nn_distances is not None,
-            disable_outlier_filtering=self.dataset.config.get('disable_outlier_filtering', False),
+            # Task 3: build the patch at the SAVED width (patch_max_neighbors, opt-in),
+            # so get_item_from_raw's reshape matches and its deterministic geo-cap then
+            # reduces to the model cap — mirroring training.
+            ring_size_mapping=(self.dataset.config.get('patch_max_neighbors')
+                               or self.dataset.config.get('ring_size_mapping', None)),
+            normalize_per_patch=self.dataset.config.get('normalize_per_patch', False),
+            disable_outlier_filtering=_disable_outlier,
+            add_reverse_ring1_neighbors=self.dataset.config.get('add_reverse_ring1_neighbors', False),
+            use_geodesic_neighbors=self.dataset.config.get('use_geodesic_neighbors', False),
+            # Propagate outlier filter parameters from dataset config so the
+            # eval-time filter respects user-configured caps (esp.
+            # outlier_max_removal_fraction).  Without these, defaults kick in
+            # and the filter runs unbounded.
+            outlier_max_removal_fraction=self.dataset.config.get('outlier_max_removal_fraction', None),
+            outlier_without_pu_r1_clean_multiplier=self.dataset.config.get('outlier_without_pu_r1_clean_multiplier', 4.0),
+            outlier_without_pu_r1_clean_floor=self.dataset.config.get('outlier_without_pu_r1_clean_floor', 3.0),
+            outlier_without_pu_geo_euc_hard_cap=self.dataset.config.get('outlier_without_pu_geo_euc_hard_cap', 50.0),
+            outlier_without_pu_grad_multiplier=self.dataset.config.get('outlier_without_pu_grad_multiplier', 5.0),
+            outlier_without_pu_grad_floor=self.dataset.config.get('outlier_without_pu_grad_floor', 10.0),
+            outlier_without_pu_grad_cap=self.dataset.config.get('outlier_without_pu_grad_cap', 20.0),
+            outlier_without_pu_fallback_hard_cap=self.dataset.config.get('outlier_without_pu_fallback_hard_cap', 20.0),
         )
+
+        # Inverse ring-1 map (built lazily on first use of build_input).
+        # Used for training-consistent reverse-ring-1 injection at inference
+        # when the dataset config sets ``add_reverse_ring1_neighbors: true``.
+        self.inverse_ring1_neighbors: Optional[Dict[int, np.ndarray]] = None
+        if self.ring1_neighbors is not None and self._patch_config.add_reverse_ring1_neighbors:
+            from DataSets.utils.training_patches_helpers import build_inverse_ring1
+            self.inverse_ring1_neighbors = build_inverse_ring1(
+                self.ring1_neighbors, self.num_points
+            )
 
         self.inference_transforms = inference_transforms
         self.device = (
@@ -275,6 +343,10 @@ class GaussianInputBuilder:
         adaptive_k_boost: int,
         adaptive_max_mean_cut: float,
         adaptive_max_steps: int,
+        use_recursive_knn: bool = False,
+        recursive_k: int = 6,
+        symmetrize: bool = False,
+        candidate_factor: int = 8,
     ) -> None:
         """Compute ring-1 and ring-k neighbours and update internal state.
 
@@ -337,8 +409,23 @@ class GaussianInputBuilder:
         if use_mahalanobis is None:
             use_mahalanobis = self.dataset.config.get('use_mahalanobis', False)
 
-        # --- Ring-1 (adaptive or fixed) ---
-        if adaptive_target_ring is not None and adaptive_target_neighbors is not None:
+        # --- Ring-1 (recursive KNN, adaptive, or fixed) ---
+        if use_recursive_knn:
+            # Paper-exact KNN_{i,k}: ring-1 = KNN with the small fixed recursive_k
+            # (Euclidean OR two-stage symmetric Mahalanobis). The ring-k expansion
+            # below (get_neighborhood_by_ring with self.ring from the checkpoint
+            # YAML) then yields KNN_{self.ring, recursive_k} — matching the
+            # recursive-KNN patch-generation neighborhood exactly.
+            ring1_nbrs, mean_nn_dist, per_point_nn_dist = ring1_neighbors_gaussians(
+                vertices=self.positions,
+                n_neighbors=recursive_k,
+                use_mahalanobis=use_mahalanobis,
+                gaussian_scales=self.scales if use_mahalanobis else None,
+                gaussian_rotations=self.rotations if use_mahalanobis else None,
+                symmetrize=symmetrize,
+                candidate_factor=candidate_factor,
+            )
+        elif adaptive_target_ring is not None and adaptive_target_neighbors is not None:
             ring1_nbrs, mean_nn_dist, per_point_nn_dist = adaptive_ring1_neighbors(
                 vertices=self.positions,
                 target_ring=adaptive_target_ring,
@@ -370,20 +457,93 @@ class GaussianInputBuilder:
             ring_nbrs[i] = get_neighborhood_by_ring(i, self.ring, ring1_nbrs)
         self.ring_neighbors = ring_nbrs
 
-    def _get_current_normalization(self, neighbor_indices: np.ndarray) -> float:
-        """Return the per-patch normalization factor matching training.
+    def _compute_mesh_neighborhoods(self) -> None:
+        """Build ring neighborhoods from MESH TOPOLOGY (input_type='mesh').
 
-        When ``per_point_nn_distances`` was provided, returns
-        ``per_point_nn_distances[neighbor_indices].mean()``, matching the
-        ``normalize_per_patch=True`` path in training data generation.
-        Falls back to ``self.normalization_factor`` otherwise.
+        ring-1 = 1-ring (edge-adjacent) vertices; ring-k = k-hop BFS. The
+        Stage-1 normalization scale (``normalization_factor`` /
+        ``per_point_nn_distances``) is the per-vertex mean incident-edge length,
+        matching the mesh patch-generation path.
         """
-        if (
-            self.per_point_nn_distances is not None
-            and len(neighbor_indices) > 0
-        ):
-            return float(self.per_point_nn_distances[neighbor_indices].mean())
-        return self.normalization_factor
+        # Same utils-namespace un-shadowing guard as _compute_neighborhoods:
+        # DataSets/ and geodesic_propagation/ each ship a regular ``utils``
+        # package (with __init__.py) that shadows the project-root ``utils``
+        # namespace package, breaking ``from utils.general_utils import …``
+        # inside data_generation_utils. Temporarily remove offending paths and
+        # evict any stale ``utils`` entries from the module cache.
+        import sys as _sys
+        import os as _os
+
+        _project_root = _os.path.dirname(
+            _os.path.dirname(_os.path.abspath(__file__))
+        )
+        _paths_removed = []
+        for _p in list(_sys.path):
+            if _os.path.normpath(_p) == _os.path.normpath(_project_root):
+                continue  # keep project root
+            _candidate = _os.path.join(_p, 'utils', '__init__.py')
+            if _os.path.isfile(_candidate):
+                _sys.path.remove(_p)
+                _paths_removed.append(_p)
+
+        for _k in list(_sys.modules):
+            if _k == 'utils' or _k.startswith('utils.'):
+                _m = _sys.modules[_k]
+                _mpath = list(getattr(_m, '__path__', []))
+                _mfile = getattr(_m, '__file__', '') or ''
+                _all_locs = _mpath + ([_mfile] if _mfile else [])
+                if any(
+                    not _os.path.normpath(loc).startswith(
+                        _os.path.normpath(_project_root) + _os.sep
+                    )
+                    or _os.path.normpath(loc).startswith(
+                        _os.path.normpath(_project_root) + _os.sep + 'DataSets'
+                    )
+                    or _os.path.normpath(loc).startswith(
+                        _os.path.normpath(_project_root) + _os.sep + 'geodesic_propagation'
+                    )
+                    for loc in _all_locs
+                    if loc
+                ):
+                    del _sys.modules[_k]
+        try:
+            from GenerateData.utils.data_generation_utils import (
+                mesh_topology_ring1,
+                get_neighborhood_by_ring,
+                mean_edge_length_per_vertex,
+            )
+        finally:
+            for _p in _paths_removed:
+                if _p not in _sys.path:
+                    _sys.path.append(_p)
+
+        ring1 = mesh_topology_ring1(self.faces, self.num_points)
+        self.ring1_neighbors = ring1
+
+        # Opt-in geodesic neighbors: ring-R membership is the SAME BFS set, but
+        # each neighbor carries its geodesic-from-center distance (local_geodesic
+        # FMM). This must mirror the patch-generation path for train↔inference
+        # consistency (sort/cull by geodesic + geodesic_center column).
+        use_geo = bool(self.dataset.config.get('use_geodesic_neighbors', False))
+        if use_geo:
+            from GenerateData.utils.data_generation_utils import (
+                compute_mesh_geodesic_neighbors,
+            )
+            margin = int(self.dataset.config.get('geodesic_margin', 2))
+            gmethod = str(self.dataset.config.get('geodesic_method', 'fmm'))
+            rn, gc = compute_mesh_geodesic_neighbors(
+                self.positions, self.faces, self.num_points,
+                ring=self.ring, margin=margin, n_threads=-1, method=gmethod)
+            self.ring_neighbors = rn
+            self.geo_center = gc
+        else:
+            self.ring_neighbors = {
+                i: get_neighborhood_by_ring(i, self.ring, ring1)
+                for i in range(self.num_points)
+            }
+        ppd = mean_edge_length_per_vertex(self.positions, self.faces)
+        self.per_point_nn_distances = np.asarray(ppd, dtype=np.float32)
+        self.normalization_factor = float(ppd.mean())
 
     # ------------------------------------------------------------------
     # Public API
@@ -397,6 +557,7 @@ class GaussianInputBuilder:
         ring1_neighbor_indices: Optional[np.ndarray] = None,
         visited_mask: Optional[np.ndarray] = None,
         visited_set: Optional[Set[int]] = None,
+        estimated_distance: Optional[float] = None,
     ) -> Optional[Tuple[torch.Tensor, torch.Tensor, torch.Tensor, Dict]]:
         """
         Build model input for a single Fast Marching step.
@@ -435,6 +596,13 @@ class GaussianInputBuilder:
                 finalized points.
             visited_set: Set of visited point indices (alternative to
                 ``visited_mask``; slower for large point clouds).
+            estimated_distance: Current estimated geodesic distance for
+                ``point_idx``.  When provided, used as the ``p_u``
+                threshold for the valid/beyond neighbour split — only
+                visited neighbours with ``distance <= estimated_distance``
+                are treated as "valid", matching the training regime.
+                When ``None``, falls back to ``max(visited_dists) + 1``
+                (all visited neighbours are valid).
 
         Returns:
             ``(neighborhood, point_features, valid_mask, build_info)`` or
@@ -444,6 +612,8 @@ class GaussianInputBuilder:
             ``build_info`` is a :class:`dict` with keys:
 
             * ``'min_input'`` – minimum visited geodesic before normalization
+              (the actual value used inside ``normalize_neighborhood``, which
+              may differ from ``min(visited_dists)`` after downsampling)
             * ``'current_normalization'`` – per-patch normalization factor
             * ``'max_dist'`` – ``max_dist`` from ``_normalize_patches``
             * ``'neighborhood'`` – same tensor as the first return value
@@ -469,15 +639,45 @@ class GaussianInputBuilder:
             visited_nbr_indices = all_neighbor_indices
             visited_dists = neighbor_distances[all_neighbor_indices]
 
-        # ------ Compute denorm parameters BEFORE any normalization ----------
-        if len(visited_dists) > 0:
-            min_input = float(np.min(visited_dists))
-            p_u_threshold = float(np.max(visited_dists)) + 1.0
-        else:
-            min_input = 0.0
-            p_u_threshold = 1.0
+        # ------ Resolve inverse-ring-1 visited (BEFORE p_u computation) ----
+        # When ``add_reverse_ring1_neighbors`` is enabled, the patch will
+        # include inverse-ring-1 visited neighbours in addition to ring-k.
+        # These dists must be folded into p_u_threshold so the fallback
+        # (max(visited)+1) reflects ALL visited neighbours, not just ring-k.
+        inv_visited_dists = np.array([], dtype=np.float64)
+        inv_nbrs_all: np.ndarray = np.array([], dtype=np.intp)
+        if (
+            self._patch_config.add_reverse_ring1_neighbors
+            and self.inverse_ring1_neighbors is not None
+        ):
+            inv_nbrs_all = self.inverse_ring1_neighbors.get(
+                int(point_idx), np.array([], dtype=np.intp)
+            )
+            if visited_mask is not None and len(inv_nbrs_all) > 0:
+                inv_nbrs_all = inv_nbrs_all[visited_mask[inv_nbrs_all]]
+            elif visited_set is not None and len(inv_nbrs_all) > 0:
+                inv_nbrs_all = np.array(
+                    [i for i in inv_nbrs_all if int(i) in visited_set],
+                    dtype=np.intp,
+                )
+            if len(inv_nbrs_all) > 0:
+                inv_visited_dists = neighbor_distances[inv_nbrs_all].astype(np.float64)
 
-        current_normalization = self._get_current_normalization(all_neighbor_indices)
+        # Combined visited dists for p_u computation (ring-k + inv-ring-1).
+        all_visited_dists = visited_dists
+        if len(inv_visited_dists) > 0:
+            all_visited_dists = np.concatenate([visited_dists, inv_visited_dists])
+
+        # ------ Compute p_u_threshold for valid/beyond split ----------------
+        # During training, p_u = gt_dist[target] so only neighbors closer
+        # than the target are "valid".  Replicate this at inference by using
+        # the caller-supplied estimated distance when available.
+        if estimated_distance is not None and np.isfinite(estimated_distance):
+            p_u_threshold = float(estimated_distance)
+        elif len(all_visited_dists) > 0:
+            p_u_threshold = float(np.max(all_visited_dists)) + 1.0
+        else:
+            p_u_threshold = 1.0
 
         # ------ Build scratch geodesic array --------------------------------
         geo_scratch = np.full(self.num_points, UNVISITED_SENTINEL, dtype=np.float64)
@@ -497,19 +697,48 @@ class GaussianInputBuilder:
         # ------ Read config options from dataset ----------------------------
         # (now stored in self._patch_config during __init__)
 
+        # ------ Inject inv-ring-1 visited distances into geo_scratch -------
+        # The resolution step happened above; here we just write the values.
+        inverse_ring1_nbrs_dict: Optional[Dict[int, np.ndarray]] = None
+        if (
+            self._patch_config.add_reverse_ring1_neighbors
+            and self.inverse_ring1_neighbors is not None
+        ):
+            inverse_ring1_nbrs_dict = {point_idx: inv_nbrs_all}
+            if len(inv_nbrs_all) > 0:
+                geo_scratch[inv_nbrs_all] = inv_visited_dists
+
+        # ------ Geodesic-from-center map (opt-in mesh track) ----------------
+        # Re-align self.geo_center[point_idx] (which matches
+        # self.ring_neighbors[point_idx]) to the caller-supplied
+        # all_neighbor_indices order so create_train_example sees a consistent map.
+        geo_center_nbrs = None
+        if self.geo_center is not None and point_idx in self.geo_center:
+            gmap = {int(n): float(g) for n, g in
+                    zip(self.ring_neighbors[point_idx], self.geo_center[point_idx])}
+            aligned = np.array([gmap.get(int(n), np.inf) for n in all_neighbor_indices],
+                               dtype=np.float64)
+            geo_center_nbrs = {point_idx: aligned}
+
         # ------ Stage 1: create raw example with offline normalization ------
-        raw_example = create_train_example(
+        result = create_train_example(
             point_idx=point_idx,
             geodesic_distances=geo_scratch,
             ring_nbrs=ring_nbrs_dict,
             ring1_nbrs=ring1_nbrs_dict,
             gaussian_data=self._gaussian_data,
             patch_config=self._patch_config,
-            skip_fold_check=True,
+            inverse_ring1_nbrs=inverse_ring1_nbrs_dict,
+            return_norm_info=True,
+            geo_center_nbrs=geo_center_nbrs,
         )
 
-        if raw_example is None:
+        if result is None:
             return None
+
+        raw_example, norm_info = result
+        min_input = norm_info['min_input']
+        current_normalization = norm_info['current_normalization']
 
         # ------ Stage 2: dataset normalisation pipeline ---------------------
         neighborhood, point_features, _target, valid_mask, norm_params = \

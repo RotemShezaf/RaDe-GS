@@ -82,10 +82,12 @@ IMAGE_MESH_RESOLUTION="high_res"
 LIGHT_IDS="0" #,1,2,3,4"  # Empty means default_light, otherwise comma-separated like "0,1,2,3,4"
 USE_DECOUPLED_APPEARANCE=false  # When true, passes --use_decoupled_appearance and ignores LIGHT_IDS
 NUM_VIEWS=600
-IMAGE_WIDTH=768
-IMAGE_HEIGHT=768
+IMAGE_WIDTH=1024
+IMAGE_HEIGHT=1024
 CAMERA_RADIUS=250
 AUTO_CAMERA_RADIUS=false
+ADJUST=false
+ADJUST_MARGIN=""
 DATA_ROOT="TrainData/TOSCA/processed"
 OUTPUT_ROOT="TrainData/TOSCA/SyntheticColmapData"
 CIRCLE_ELEVATIONS="90,25,115"  # For camera_distribution n_circles
@@ -98,13 +100,17 @@ if [ ! -x "$PYTHON3" ]; then
 fi
 
 # Auto-detect number of CPUs, use (nproc - 1) as default
-MAX_PARALLEL=2 #$(($(nproc) - 1))
+MAX_PARALLEL=3 #$(($(nproc) - 1))
 if [ $MAX_PARALLEL -lt 1 ]; then
     MAX_PARALLEL=1
 fi
 
 DRY_RUN=false
 SEQUENTIAL=false
+TARGET_VERTEX_COUNT=0  # 0 = no √3 subdivision; >0 enables subdivision and downsamples back to original colmap-res vertex count.
+NUM_SUBDIVIDE_STEPS=0  # When >0, run exactly N √3 steps per shape (no downsampling, output dir suffix _subdivide_<N>)
+USE_BUTTERFLY=false  # When true, pass --butterfly to the dataset script (MBASS subdivision)
+BUTTERFLY_OMEGA=""   # Tension parameter ω (only used with --butterfly). ω=0 → classical interpolatory butterfly.
 
 # ============================================================================
 # Parse arguments
@@ -167,6 +173,14 @@ while [[ $# -gt 0 ]]; do
             AUTO_CAMERA_RADIUS=true
             shift
             ;;
+        --adjust)
+            ADJUST=true
+            shift
+            ;;
+        --adjust_margin)
+            ADJUST_MARGIN="$2"
+            shift 2
+            ;;
         --data_root)
             DATA_ROOT="$2"
             shift 2
@@ -177,6 +191,22 @@ while [[ $# -gt 0 ]]; do
             ;;
         --max_parallel)
             MAX_PARALLEL="$2"
+            shift 2
+            ;;
+        --target_vertex_count)
+            TARGET_VERTEX_COUNT="$2"
+            shift 2
+            ;;
+        --num_subdivide_steps)
+            NUM_SUBDIVIDE_STEPS="$2"
+            shift 2
+            ;;
+        --butterfly)
+            USE_BUTTERFLY=true
+            shift
+            ;;
+        --butterfly_omega)
+            BUTTERFLY_OMEGA="$2"
             shift 2
             ;;
         --dry_run)
@@ -278,6 +308,47 @@ fi
 IFS=',' read -ra SHAPE_ARRAY <<< "$SHAPES"
 IFS=',' read -ra TEXTURE_ARRAY <<< "$TEXTURES"
 IFS=',' read -ra COLMAP_RES_ARRAY <<< "$COLMAP_RESOLUTIONS"
+
+# ============================================================================
+# Filter: when 'high_res' is requested (either as colmap or image-mesh
+# resolution), drop any shapes that do not actually have a high-res mesh
+# file under DATA_ROOT/<shape>/. Without this guard the renderer would
+# fail on shapes that only ship with a low_res mesh (the majority of TOSCA).
+# ============================================================================
+NEED_HIGH_RES=false
+if [[ "$IMAGE_MESH_RESOLUTION" == "high_res" ]]; then
+    NEED_HIGH_RES=true
+fi
+for r in "${COLMAP_RES_ARRAY[@]}"; do
+    if [[ "$r" == "high_res" ]]; then
+        NEED_HIGH_RES=true
+        break
+    fi
+done
+
+if [ "$NEED_HIGH_RES" = true ]; then
+    FILTERED_SHAPES=()
+    DROPPED_SHAPES=()
+    for shape in "${SHAPE_ARRAY[@]}"; do
+        # Match any mesh_high_res_*.ply (arc-length suffix varies per shape)
+        if compgen -G "$DATA_ROOT/$shape/mesh_high_res_*.ply" > /dev/null 2>&1; then
+            FILTERED_SHAPES+=("$shape")
+        else
+            DROPPED_SHAPES+=("$shape")
+        fi
+    done
+    if [ ${#DROPPED_SHAPES[@]} -gt 0 ]; then
+        echo "Filtering out ${#DROPPED_SHAPES[@]} shapes with no high_res mesh under $DATA_ROOT:"
+        echo "  ${DROPPED_SHAPES[*]}"
+    fi
+    if [ ${#FILTERED_SHAPES[@]} -eq 0 ]; then
+        echo "Error: After high_res filtering no shapes remain. Check that $DATA_ROOT/<shape>/mesh_high_res_*.ply exists for at least one requested shape."
+        exit 1
+    fi
+    SHAPE_ARRAY=("${FILTERED_SHAPES[@]}")
+    SHAPES=$(IFS=','; echo "${SHAPE_ARRAY[*]}")
+    echo "Shapes after high_res filter: $SHAPES"
+fi
 
 # Handle light configuration:
 #   --use_decoupled_appearance => single pass with sentinel "__decoupled__"
@@ -405,11 +476,34 @@ for texture in "${TEXTURE_ARRAY[@]}"; do
                     CMD="$CMD --camera_radius $CAMERA_RADIUS"
                 fi
 
+                # Per-image radius adjustment
+                if [ "$ADJUST" = true ]; then
+                    CMD="$CMD --adjust"
+                    if [ -n "$ADJUST_MARGIN" ]; then
+                        CMD="$CMD --adjust_margin $ADJUST_MARGIN"
+                    fi
+                fi
+
                 # Add lighting flag
                 if [ "$USE_DECOUPLED_APPEARANCE" = true ]; then
                     CMD="$CMD --use_decoupled_appearance"
                 elif [ -n "$light_iter" ]; then
                     CMD="$CMD --light_id $light_iter"
+                fi
+
+                # Add √3 subdivision target (output dir gets a "_subdivide_<N>" suffix when active)
+                if [ "$NUM_SUBDIVIDE_STEPS" -gt 0 ] 2>/dev/null; then
+                    CMD="$CMD --num_subdivide_steps $NUM_SUBDIVIDE_STEPS"
+                elif [ "$TARGET_VERTEX_COUNT" -gt 0 ] 2>/dev/null; then
+                    CMD="$CMD --target_vertex_count $TARGET_VERTEX_COUNT"
+                fi
+
+                # Add butterfly subdivision scheme + tension parameter
+                if [ "$USE_BUTTERFLY" = true ]; then
+                    CMD="$CMD --butterfly"
+                    if [ -n "$BUTTERFLY_OMEGA" ]; then
+                        CMD="$CMD --butterfly_omega $BUTTERFLY_OMEGA"
+                    fi
                 fi
 
                 # Add two-circles camera distribution by default

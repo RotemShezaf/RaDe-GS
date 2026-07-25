@@ -1,0 +1,98 @@
+# Main combined config: tosca_mm_clrf_82 (cascade_ladder_rf, 82 shapes, levels 1-7).
+# CombinedGaussianPatchDataset over 10 per-animal sources; weight=1/num_shapes so
+# the 10 animals contribute EQUALLY under a WeightedRandomSampler.
+# input_type=mesh -> mesh-topology rings, xyz-only. pos_encoding lives in the MODEL config.
+dataset_class: CombinedGaussianPatchDataset
+input_type: mesh
+mesh_root: TrainData/TOSCA/mesh_multilevel_subset_cascade_ladder_rf
+output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_82
+data_sources:
+- name: tosca_clrf_cat
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf/gaussian_sources/cat.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_82/cat
+  weight: 0.1
+  iteration: null
+- name: tosca_clrf_centaur
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf/gaussian_sources/centaur.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_82/centaur
+  weight: 0.166667
+  iteration: null
+- name: tosca_clrf_david
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf/gaussian_sources/david.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_82/david
+  weight: 0.142857
+  iteration: null
+- name: tosca_clrf_dog
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf/gaussian_sources/dog.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_82/dog
+  weight: 0.111111
+  iteration: null
+- name: tosca_clrf_gorilla
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf/gaussian_sources/gorilla.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_82/gorilla
+  weight: 0.25
+  iteration: null
+- name: tosca_clrf_horse
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf/gaussian_sources/horse.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_82/horse
+  weight: 0.111111
+  iteration: null
+- name: tosca_clrf_michael
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf/gaussian_sources/michael.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_82/michael
+  weight: 0.05
+  iteration: null
+- name: tosca_clrf_shark
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf/gaussian_sources/shark.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_82/shark
+  weight: 1.0
+  iteration: null
+- name: tosca_clrf_victoria
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf/gaussian_sources/victoria.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_82/victoria
+  weight: 0.076923
+  iteration: null
+- name: tosca_clrf_wolf
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf/gaussian_sources/wolf.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_82/wolf
+  weight: 0.333333
+  iteration: null
+num_iterations: 500
+num_sources: 4
+num_train_points: 20
+seed: 42
+use_mahalanobis: false
+disable_outlier_filtering: true
+normalize_per_patch: false
+normalize_from_center: false
+normalize_all_neighbors: false
+use_r1_min_val: false
+rings:
+- 2
+- 3
+- 4
+ring_size_mapping:
+  euclidean:
+    2: 44
+    3: 100
+    4: 156
+attributes:
+- xyz
+nn_mean: 1
+mask_constant: -10.0
+dataset:
+  name: tosca_mm_clrf_82 (mesh vertices, xyz)
+  type: TOSCA-mesh
+  n_categories: 10
+  n_shapes: 82
+  note: weight=1/num_shapes per animal => equal per-animal sampling under WeightedRandomSampler

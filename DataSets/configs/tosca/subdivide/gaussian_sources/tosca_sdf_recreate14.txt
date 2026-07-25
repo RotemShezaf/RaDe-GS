@@ -1,0 +1,14 @@
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/cat0/high_res_subdivide_butterfly_3/light_0/sweep_u16
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/cat0/high_res_subdivide_butterfly_3/light_0/sweep_u17
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/cat2/high_res_subdivide_butterfly_3/light_0/sweep_u20
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/centaur0/high_res_subdivide_butterfly_3/light_0/sweep_u17
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/centaur0/high_res_subdivide_butterfly_3/light_0/sweep_u8
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/centaur5/high_res_subdivide_butterfly_3/light_0/sweep_u14
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/centaur5/high_res_subdivide_butterfly_3/light_0/sweep_u19
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/david0/high_res_subdivide_butterfly_3/light_0/sweep_u17
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/dog0/high_res_subdivide_butterfly_3/light_0/sweep_u17
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/horse0/high_res_subdivide_butterfly_3/light_0/sweep_u8
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/horse10/high_res_subdivide_butterfly_3/light_0/sweep_u14
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael2/high_res_subdivide_butterfly_3/light_0/sweep_u14
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria0/high_res_subdivide_butterfly_3/light_0/sweep_u15
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/wolf0/high_res_subdivide_butterfly_4/light_0/sweep_u8

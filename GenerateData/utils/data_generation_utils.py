@@ -3,6 +3,25 @@ Utility functions for computing neighborhood rings on point clouds and meshes.
 
 Supports both regular Euclidean distance and Mahalanobis distance for Gaussians.
 
+Two-Stage Symmetric Mahalanobis
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Mahalanobis neighbor selection (:func:`_compute_knn_mahalanobis`) uses a
+**two-stage** rule instead of the old O(N²) full distance matrix:
+
+1. **Euclidean candidate selection** — a single Euclidean kNN selects a large
+   candidate pool (``candidate_factor * n_neighbors`` neighbors per point).
+2. **Symmetric-Mahalanobis re-ranking** — within each point's candidates the
+   *symmetric* Mahalanobis distance is computed and the best ``n_neighbors``
+   kept::
+
+       d_sym(A, B) = ½ · ( d_M(μ_B | μ_A, Σ_A) + d_M(μ_A | μ_B, Σ_B) )
+
+The Stage-1 normalization stat returned for spatial scaling is the **Euclidean**
+nearest-neighbor distance (dimensionally consistent with XYZ). The
+query→surface mapper :func:`map_points_to_surface` uses the same
+candidate→re-rank idea, but with a single-sided (non-symmetric) Mahalanobis
+distance since only one side carries a covariance.
+
 Adaptive KNN
 ~~~~~~~~~~~~
 The :func:`adaptive_ring1_neighbors` function performs a **per-point binary
@@ -18,8 +37,32 @@ The search terminates when **any** of three criteria is met:
 * The mean cut across all points is ≤ ``adaptive_max_mean_cut``.
 * The number of binary-search steps reaches ``adaptive_max_steps``.
 * The per-point *mid* values have converged (no change from previous step).
+
+Recursive KNN (KNNᵢ,ₖ)
+~~~~~~~~~~~~~~~~~~~~~~~
+An opt-in neighborhood option (``use_recursive_knn=True`` on
+:func:`get_all_points_nbrs_all_rings` / :func:`get_all_points_nbrs_single_ring`)
+reproducing the local-support definition from Huberman, Bracha & Kimmel,
+*"Deep Accurate Solver for the Geodesic Problem"* (arXiv:2602.22275v1, §5.3
+Eq 15)::
+
+    KNN_{1,k}(p)   = KNN_k(p)
+    KNN_{i+1,k}(p) = KNN_{i,k}(p) ∪ ( ∪_{p_j ∈ KNN_{i,k}(p)} KNN_{1,k}(p_j) )
+
+The idea is to use a **fixed small k** (the paper uses k=6, e.g. KNN₃,₆ for the
+3-ring solver support) and grow the neighborhood by **recursion depth i**. A
+small-k recursion follows the intrinsic surface ring far better than a single
+large KNN₁,ₖ, which grabs Euclidean shortcuts across the surface.
+
+Implementation is **thin reuse**: ring-1 is computed with ``recursive_k`` instead
+of ``n_neighbors`` (Euclidean OR the two-stage symmetric Mahalanobis rule above),
+and the *existing* :func:`get_neighborhood_by_ring` recursion produces ring-i —
+which equals KNNᵢ,ₖ exactly (its accumulated union over ring-1 sets is Eq 15).
+``use_recursive_knn`` takes precedence over the adaptive binary search; it is
+strictly opt-in (default off ⇒ unchanged behavior).
 """
 
+import os
 import numpy as np
 from sklearn.neighbors import NearestNeighbors
 from scipy.spatial.distance import cdist
@@ -85,83 +128,93 @@ def _compute_knn_euclidean(
         num_points = len(query_points)
         k_total = n_neighbors
     
-    # Try knn_cuda first
+    # Try knn_cuda first.
+    # knn_cuda allocates a ref_nb × query_nb float+int buffer on the GPU.
+    # For large N (>~46K) this exceeds VRAM → cudaMalloc returns NULL →
+    # kernel touches NULL → "illegal memory access".  Fix: batch over queries
+    # so each call only allocates BATCH × N entries.
+    # Use sentinel None; each block sets indices_np/dist_np on success.
+    indices_np = None
+    dist_np = None
+    nn_dist_col = 0
+
+    # --- knn_cuda (batched to avoid illegal memory access on large shapes) ---
+    # Each call allocates BATCH × N × 8 bytes (float dist + int idx) on the GPU.
+    # For N≈150K this needs BATCH×N×8 < free VRAM (~12GB), so BATCH≲10000.
+    # Empirically, BATCH=20000 with N=148K silently corrupts the CUDA context
+    # (returns garbage indices and breaks subsequent .to(cuda) calls), so we
+    # cap conservatively. Override with KNN_CUDA_BATCH env var if needed.
+    KNN_CUDA_BATCH = int(os.environ.get('KNN_CUDA_BATCH', '2048'))
     if KNN_CUDA_AVAILABLE and device.type == 'cuda':
-        ref = vertices.unsqueeze(0).contiguous()  # [1 x N x 3]
-        query = query_points.unsqueeze(0).contiguous()  # [1 x M x 3]
-        
-        knn = KNN(k=k_total, transpose_mode=True)
-        dist, indices = knn(ref, query)  # [1 x M x k]
-        
-        # Remove batch dimension
-        indices_tensor = indices.squeeze(0)  # [M x k]
-        dist_tensor = dist.squeeze(0)  # [M x k]
-        
-        if is_self_query and exclude_self:
-            indices_np = indices_tensor[:, 1:].cpu().numpy()
-            dist_np = dist_tensor[:, 1:].cpu().numpy()
-            nn_dist_col = 0  # After slicing, column 0 is nearest non-self neighbor
-        else:
-            indices_np = indices_tensor.cpu().numpy()
-            dist_np = dist_tensor.cpu().numpy()
-            nn_dist_col = 0
-            
-    # Try simple-knn
-    elif SIMPLE_KNN_AVAILABLE and device.type == 'cuda' and is_self_query:
+        # Pre-copy to CPU/numpy before any CUDA op: if knn_cuda corrupts the
+        # CUDA context, .cpu() will also throw, making recovery impossible.
+        _verts_np_bak = vertices.cpu().numpy()
+        _query_np_bak = query_points.cpu().numpy()
+        try:
+            ref = vertices.unsqueeze(0).contiguous()  # [1 x N x 3]
+            knn_fn = KNN(k=k_total, transpose_mode=True)
+            dist_parts, idx_parts = [], []
+            for start in range(0, num_points, KNN_CUDA_BATCH):
+                end = min(start + KNN_CUDA_BATCH, num_points)
+                q_batch = query_points[start:end].unsqueeze(0).contiguous()
+                d_b, i_b = knn_fn(ref, q_batch)
+                dist_parts.append(d_b)
+                idx_parts.append(i_b)
+            dist = torch.cat(dist_parts, dim=1).squeeze(0)
+            indices = torch.cat(idx_parts, dim=1).squeeze(0)
+            if is_self_query and exclude_self:
+                indices_np = indices[:, 1:].cpu().numpy()
+                dist_np = dist[:, 1:].cpu().numpy()
+            else:
+                indices_np = indices.cpu().numpy()
+                dist_np = dist.cpu().numpy()
+            _verts_np_bak = None  # free on success path
+            _query_np_bak = None
+        except RuntimeError:
+            # knn_cuda can corrupt the CUDA context; use the pre-saved numpy
+            # arrays and run sklearn on CPU instead.
+            indices_np = None
+            vertices = torch.from_numpy(_verts_np_bak)
+            query_points = torch.from_numpy(_query_np_bak)
+            _verts_np_bak = None
+            _query_np_bak = None
+            device = torch.device('cpu')
+
+    # --- simple-knn fallback ---
+    if indices_np is None and SIMPLE_KNN_AVAILABLE and device.type == 'cuda' and is_self_query:
         try:
             knn_simple = SimpleKNN(k_total)
             knn_simple.build(vertices.contiguous())
             indices_tensor = knn_simple.query(vertices.contiguous())
-            
             if exclude_self:
                 indices_np = indices_tensor[:, 1:].cpu().numpy()
-                nn_dist_col = 0  # After slicing, column 0 is nearest non-self
             else:
                 indices_np = indices_tensor.cpu().numpy()
-                nn_dist_col = 0
-            
-            # Compute distances
             dist_list = []
             for i in range(num_points):
                 dists = torch.norm(vertices[i] - vertices[indices_np[i]], dim=1)
                 dist_list.append(dists.cpu().numpy())
             dist_np = np.stack(dist_list)
         except Exception:
-            # Fall through to torch.cdist
-            dist_matrix = torch.cdist(query_points, vertices, p=2.0)
-            dist_tensor, indices_tensor = torch.topk(dist_matrix, k=k_total, largest=False, dim=1)
-            
-            if is_self_query and exclude_self:
-                indices_np = indices_tensor[:, 1:].cpu().numpy()
-                dist_np = dist_tensor[:, 1:].cpu().numpy()
-                nn_dist_col = 0
-            else:
-                indices_np = indices_tensor.cpu().numpy()
-                dist_np = dist_tensor.cpu().numpy()
-                nn_dist_col = 0
-    
-    # Fallback to torch.cdist for CUDA
-    elif device.type == 'cuda':
+            indices_np = None  # fall through to torch.cdist
+
+    # --- torch.cdist fallback (CUDA, no knn_cuda / simple-knn) ---
+    if indices_np is None and device.type == 'cuda':
         dist_matrix = torch.cdist(query_points, vertices, p=2.0)
         dist_tensor, indices_tensor = torch.topk(dist_matrix, k=k_total, largest=False, dim=1)
-        
         if is_self_query and exclude_self:
             indices_np = indices_tensor[:, 1:].cpu().numpy()
             dist_np = dist_tensor[:, 1:].cpu().numpy()
-            nn_dist_col = 0
         else:
             indices_np = indices_tensor.cpu().numpy()
             dist_np = dist_tensor.cpu().numpy()
-            nn_dist_col = 0
-    
-    # CPU fallback with sklearn
-    else:
+
+    # --- CPU fallback with sklearn ---
+    if indices_np is None:
         vertices_np = vertices.cpu().numpy()
         query_np = query_points.cpu().numpy()
-        
         nbrs = NearestNeighbors(n_neighbors=k_total, algorithm='ball_tree').fit(vertices_np)
         dist_np, indices_np = nbrs.kneighbors(query_np)
-        
         if is_self_query and exclude_self:
             indices_np = indices_np[:, 1:]
             dist_np = dist_np[:, 1:]
@@ -189,13 +242,35 @@ def _compute_knn_mahalanobis(
     n_neighbors: int,
     return_dict: bool = False,
     return_stats: bool = False,
-    batch_size: Optional[int] = 1024
+    batch_size: Optional[int] = 1024,
+    candidate_factor: int = 8,
 ) -> Union[Tuple[np.ndarray, np.ndarray],
            Tuple[np.ndarray, np.ndarray, Dict[int, np.ndarray]],
            Tuple[np.ndarray, np.ndarray, Dict[int, np.ndarray], float, np.ndarray]]:
     """
-    Compute K-nearest neighbors using Mahalanobis distance based on Gaussian covariance.
-    
+    Compute K-nearest neighbors using a **two-stage symmetric Mahalanobis** rule.
+
+    Stage 1 — Euclidean candidate selection
+        A single Euclidean kNN query selects a large candidate pool of
+        ``C = candidate_factor * n_neighbors`` neighbors per point (reusing
+        :func:`_compute_knn_euclidean`'s multi-backend path). This avoids the
+        old O(N²) full Mahalanobis distance matrix.
+
+    Stage 2 — Symmetric-Mahalanobis re-ranking
+        Among each point's candidates only, the **symmetric** Mahalanobis
+        distance between Gaussians A and B is computed and the best
+        ``n_neighbors`` are kept::
+
+            d_sym(A, B) = ½ · ( d_M(μ_B | μ_A, Σ_A) + d_M(μ_A | μ_B, Σ_B) )
+
+        where ``d_M(μ_B | μ_A, Σ_A) = sqrt( (μ_B−μ_A)ᵀ Σ_A⁻¹ (μ_B−μ_A) )``.
+        The quadratic form is invariant to the sign of the difference vector, so
+        a single ``diff = μ_B − μ_A`` serves both terms.
+
+    If covariance inversion fails (singular Σ) the function falls back to the
+    Euclidean candidate ordering (Stage 1 result), matching the previous
+    Euclidean-fallback behavior.
+
     Args:
         vertices: (N, 3) tensor of Gaussian center positions
         scales: (N, 3) tensor of Gaussian scales
@@ -203,108 +278,90 @@ def _compute_knn_mahalanobis(
         n_neighbors: Number of neighbors to find
         return_dict: If True, also returns neighbor_dict
         return_stats: If True, also returns mean_nn_dist and per_point_nn_dist (implies return_dict)
-        batch_size: If provided, process distance matrix in batches to reduce memory usage.
-                   If None, processes all at once (faster but more memory).
-    
+        batch_size: If provided, process the re-rank in row batches to reduce
+                   memory usage. If None, processes all at once.
+        candidate_factor: Euclidean candidate-pool multiplier; the pool size is
+                   ``candidate_factor * n_neighbors`` (clamped to N-1).
+
     Returns:
-        Base: (indices, distances) where indices is (N, k) and distances is (N, k)
+        Base: (indices, distances) where indices is (N, k) and distances is
+        (N, k) of **symmetric-Mahalanobis** distances (sorted ascending).
         If return_dict: adds neighbor_dict mapping point index to neighbor indices
-        If return_stats: adds mean_nn_dist (float) and per_point_nn_dist (N,) array
+        If return_stats: adds mean_nn_dist (float) and per_point_nn_dist (N,)
+        array. NOTE: the stat is the **Euclidean** nearest-neighbor distance
+        (dimensionally correct for Stage-1 spatial normalization), not the
+        Mahalanobis one.
     """
     num_points = len(vertices)
     device = vertices.device
-    
-    # Build covariance matrices for each Gaussian
+
+    # ── Stage 1: Euclidean candidate selection ──────────────────────────
+    n_cand = max(n_neighbors, min(candidate_factor * n_neighbors, num_points - 1))
+    cand_idx_np, cand_eucl_np = _compute_knn_euclidean(
+        vertices, n_neighbors=n_cand, query_points=None, exclude_self=True
+    )
+    cand_idx = torch.as_tensor(cand_idx_np, dtype=torch.long, device=device)  # (N, C)
+
+    # Euclidean nearest-neighbor distance — the Stage-1 normalization scale.
+    per_point_nn_dist = cand_eucl_np[:, 0].astype(np.float64)  # (N,)
+
+    # Build covariance matrices for each Gaussian and invert.
     L = build_scaling_rotation(scales, rotations)
     actual_covariance = L @ L.transpose(1, 2)  # (N, 3, 3)
-    
-    # Compute inverse covariances in batch
     try:
         cov_inv_batch = torch.linalg.inv(actual_covariance)  # (N, 3, 3)
         use_mahalanobis = True
-    except:
+    except Exception:
         use_mahalanobis = False
-    
-    # Determine k for topk (need k+1 to exclude self)
-    k_topk = min(n_neighbors + 1, num_points)
-    
+
     if use_mahalanobis:
+        # ── Stage 2: symmetric-Mahalanobis re-ranking over candidates ───
         if batch_size is None or batch_size >= num_points:
-            # Fully vectorized: compute all distances at once
-            # diff[i, j] = vertices[j] - vertices[i], shape (N, N, 3)
-            diff = vertices.unsqueeze(0) - vertices.unsqueeze(1)
-            
-            # Compute temp[i, j, :] = diff[i, j, :] @ cov_inv_batch[i, :, :]
-            temp = torch.einsum('ijk,ikl->ijl', diff, cov_inv_batch)  # (N, N, 3)
-            
-            # Compute squared Mahalanobis distance and take sqrt
-            distances = torch.sqrt(torch.clamp(torch.sum(temp * diff, dim=2), min=0))  # (N, N)
-            
-            # Find k+1 nearest for each point
-            sorted_distances, nearest_indices = torch.topk(distances, k_topk, largest=False, dim=1)
-        else:
-            # Batched computation to reduce memory
-            # We'll compute topk per batch and merge results
-            all_distances = []
-            all_indices = []
-            
-            for start_idx in range(0, num_points, batch_size):
-                end_idx = min(start_idx + batch_size, num_points)
-                batch_vertices = vertices[start_idx:end_idx]  # (B, 3)
-                batch_cov_inv = cov_inv_batch[start_idx:end_idx]  # (B, 3, 3)
-                
-                # diff[b, j] = vertices[j] - batch_vertices[b], shape (B, N, 3)
-                diff = vertices.unsqueeze(0) - batch_vertices.unsqueeze(1)
-                
-                # temp[b, j, :] = diff[b, j, :] @ batch_cov_inv[b, :, :]
-                temp = torch.einsum('bjk,bkl->bjl', diff, batch_cov_inv)  # (B, N, 3)
-                
-                # Compute Mahalanobis distances for this batch
-                batch_distances = torch.sqrt(torch.clamp(torch.sum(temp * diff, dim=2), min=0))  # (B, N)
-                
-                # Get topk for this batch
-                batch_sorted_dist, batch_nearest_idx = torch.topk(batch_distances, k_topk, largest=False, dim=1)
-                
-                all_distances.append(batch_sorted_dist)
-                all_indices.append(batch_nearest_idx)
-            
-            sorted_distances = torch.cat(all_distances, dim=0)  # (N, k+1)
-            nearest_indices = torch.cat(all_indices, dim=0)  # (N, k+1)
+            batch_size = num_points
+
+        d_sym_parts = []
+        for start_idx in range(0, num_points, batch_size):
+            end_idx = min(start_idx + batch_size, num_points)
+            b_idx = cand_idx[start_idx:end_idx]                   # (B, C)
+            # diff[b, c] = μ_cand − μ_self
+            diff = vertices[b_idx] - vertices[start_idx:end_idx].unsqueeze(1)  # (B, C, 3)
+            cov_self = cov_inv_batch[start_idx:end_idx]           # (B, 3, 3)
+            cov_cand = cov_inv_batch[b_idx]                       # (B, C, 3, 3)
+
+            # q_self = diffᵀ Σ_self⁻¹ diff
+            tmp_self = torch.einsum('bck,bkl->bcl', diff, cov_self)   # (B, C, 3)
+            q_self = torch.sum(tmp_self * diff, dim=2)               # (B, C)
+            # q_cand = diffᵀ Σ_cand⁻¹ diff   (sign of diff irrelevant)
+            tmp_cand = torch.einsum('bck,bckl->bcl', diff, cov_cand)  # (B, C, 3)
+            q_cand = torch.sum(tmp_cand * diff, dim=2)              # (B, C)
+
+            d_sym = 0.5 * (torch.sqrt(torch.clamp(q_self, min=0)) +
+                           torch.sqrt(torch.clamp(q_cand, min=0)))  # (B, C)
+            d_sym_parts.append(d_sym)
+
+        d_sym_all = torch.cat(d_sym_parts, dim=0)  # (N, C)
+
+        k_sel = min(n_neighbors, d_sym_all.shape[1])
+        top_val, top_col = torch.topk(d_sym_all, k_sel, largest=False, dim=1)  # (N, k)
+        row = torch.arange(num_points, device=device).unsqueeze(1)
+        sel_idx = cand_idx[row, top_col]  # (N, k) global neighbor indices
+
+        indices_np = sel_idx.cpu().numpy()
+        dist_np = top_val.cpu().numpy()
     else:
-        # Euclidean distance fallback (also supports batching)
-        if batch_size is None or batch_size >= num_points:
-            distances = torch.cdist(vertices, vertices, p=2.0)  # (N, N)
-            sorted_distances, nearest_indices = torch.topk(distances, k_topk, largest=False, dim=1)
-        else:
-            all_distances = []
-            all_indices = []
-            
-            for start_idx in range(0, num_points, batch_size):
-                end_idx = min(start_idx + batch_size, num_points)
-                batch_vertices = vertices[start_idx:end_idx]
-                
-                batch_distances = torch.cdist(batch_vertices, vertices, p=2.0)  # (B, N)
-                batch_sorted_dist, batch_nearest_idx = torch.topk(batch_distances, k_topk, largest=False, dim=1)
-                
-                all_distances.append(batch_sorted_dist)
-                all_indices.append(batch_nearest_idx)
-            
-            sorted_distances = torch.cat(all_distances, dim=0)
-            nearest_indices = torch.cat(all_indices, dim=0)
-    
-    # Exclude self (always first in sorted order since distance to self is 0)
-    indices_np = nearest_indices[:, 1:].cpu().numpy()  # (N, k)
-    dist_np = sorted_distances[:, 1:].cpu().numpy()  # (N, k)
-    per_point_nn_dist = sorted_distances[:, 1].cpu().numpy()  # (N,) nearest non-self
-    
+        # Euclidean fallback: candidates are already sorted by Euclidean dist.
+        k_sel = min(n_neighbors, cand_idx_np.shape[1])
+        indices_np = cand_idx_np[:, :k_sel]
+        dist_np = cand_eucl_np[:, :k_sel]
+
     if not return_dict and not return_stats:
         return indices_np, dist_np
-    
+
     neighbor_dict = {i: indices_np[i] for i in range(num_points)}
-    
+
     if not return_stats:
         return indices_np, dist_np, neighbor_dict
-    
+
     mean_nn_dist = float(per_point_nn_dist.mean())
     return indices_np, dist_np, neighbor_dict, mean_nn_dist, per_point_nn_dist
 
@@ -325,22 +382,57 @@ def mahalanobis_distance(points, center, cov_inv):
     return distances
 
 
+def _symmetrize_ring1(ring1_nbrs: Dict[int, np.ndarray]) -> Dict[int, np.ndarray]:
+    """Add reverse edges so the ring-1 graph is undirected.
+
+    For every directed edge u→v, guarantees v→u also exists.  All original
+    edges are preserved and no self-loops or duplicate entries are introduced.
+
+    Args:
+        ring1_nbrs: Dict mapping each point index to its ring-1 neighbour array.
+
+    Returns:
+        New dict with the same keys; neighbor arrays may be longer where
+        reverse edges were missing.
+    """
+    # Build per-point sets for O(1) membership tests
+    nbr_sets: Dict[int, set] = {i: set(nbrs.tolist()) for i, nbrs in ring1_nbrs.items()}
+    # Collect reverse edges
+    for u, nbrs in ring1_nbrs.items():
+        for v in nbrs.tolist():
+            nbr_sets[v].discard(v)   # ensure no self-loop
+            nbr_sets[v].add(u)
+    # Remove self-loops introduced by the loop above (safety)
+    for i in nbr_sets:
+        nbr_sets[i].discard(i)
+    return {i: np.array(sorted(s), dtype=np.int32) for i, s in nbr_sets.items()}
+
+
 def ring1_neighbors_gaussians(
     vertices: Union[np.ndarray, torch.Tensor],
     n_neighbors: int = 16,
     use_mahalanobis: bool = True,
     gaussian_scales: Optional[Union[np.ndarray, torch.Tensor]] = None,
-    gaussian_rotations: Optional[Union[np.ndarray, torch.Tensor]] = None
+    gaussian_rotations: Optional[Union[np.ndarray, torch.Tensor]] = None,
+    symmetrize: bool = False,
+    candidate_factor: int = 8,
 ) -> Tuple[Dict[int, np.ndarray], float, np.ndarray]:
     """
     Find ring-1 (immediate) neighbors for each point in a point cloud.
-    
+
     Args:
         vertices: (N, 3) array of vertex positions
         n_neighbors: Number of neighbors to find for each point
-        use_mahalanobis: If True, use Mahalanobis distance based on Gaussian covariance
+        use_mahalanobis: If True, use the two-stage symmetric Mahalanobis rule
+            (Euclidean candidate selection + symmetric-Mahalanobis re-rank)
         gaussian_scales: (N, 3) array of Gaussian scales (required if use_mahalanobis=True)
         gaussian_rotations: (N, 4) array of Gaussian rotations as quaternions (required if use_mahalanobis=True)
+        symmetrize: If True, add reverse edges so the graph is undirected: for every
+            edge u→v a reverse edge v→u is guaranteed.  Stats (mean_nn_dist,
+            per_point_nn_dist) are computed before symmetrization.
+        candidate_factor: Euclidean candidate-pool multiplier for the Mahalanobis
+            re-rank (pool size = candidate_factor * n_neighbors). Ignored when
+            use_mahalanobis=False.
     
     Returns:
         Tuple of (neighbor_dict, mean_nearest_distance, per_point_nearest_distances) where:
@@ -368,15 +460,18 @@ def ring1_neighbors_gaussians(
         
         # Compute Mahalanobis distance-based neighbors
         _, _, ring1_nbrs, mean_nn_dist, per_point_nn_dist = _compute_knn_mahalanobis(
-            vertices, gaussian_scales.to(device), gaussian_rotations.to(device), 
-            n_neighbors, return_stats=True
+            vertices, gaussian_scales.to(device), gaussian_rotations.to(device),
+            n_neighbors, return_stats=True, candidate_factor=candidate_factor
         )
     else:
         # Use unified KNN function with multiple backend support
         _, _, ring1_nbrs, mean_nn_dist, per_point_nn_dist = _compute_knn_euclidean(
             vertices, n_neighbors, query_points=None, exclude_self=True, return_stats=True
         )
-    
+
+    if symmetrize:
+        ring1_nbrs = _symmetrize_ring1(ring1_nbrs)
+
     return ring1_nbrs, mean_nn_dist, per_point_nn_dist
 
 
@@ -452,8 +547,11 @@ def get_neighborhood_by_ring(
             fourth_nbrs = fourth_nbrs.union(set(ring1_nbrs[nbr]))
         fourth_nbrs.discard(point)
         nbrs = nbrs.union(fourth_nbrs)
-    
-    return np.array(list(nbrs))
+
+    # dtype=int64 so an EMPTY neighborhood (isolated/degree-0 vertex) stays an
+    # integer index array. `np.array(list(set()))` would default to float64 and
+    # break `positions[nbrs]` downstream ("arrays used as indices must be integer").
+    return np.array(list(nbrs), dtype=np.int64)
 
 
 def ring_counts_sparse(
@@ -579,6 +677,8 @@ def adaptive_ring1_neighbors(
     use_mahalanobis: bool = False,
     gaussian_scales: Optional[Union[np.ndarray, torch.Tensor]] = None,
     gaussian_rotations: Optional[Union[np.ndarray, torch.Tensor]] = None,
+    symmetrize: bool = False,
+    candidate_factor: int = 8,
 ) -> Tuple[Dict[int, np.ndarray], float, np.ndarray]:
     """
     Build per-point adaptive ring-1 neighbors via binary search so that each
@@ -611,6 +711,8 @@ def adaptive_ring1_neighbors(
         use_mahalanobis: Whether to use Mahalanobis distance for kNN.
         gaussian_scales: (N, 3) — required if ``use_mahalanobis``.
         gaussian_rotations: (N, 4) — required if ``use_mahalanobis``.
+        symmetrize: If True, add reverse edges to the final ring-1 graph so
+            that it is undirected.  Applied after the binary search converges.
 
     Returns:
         Same triple as :func:`ring1_neighbors_gaussians`:
@@ -622,6 +724,8 @@ def adaptive_ring1_neighbors(
             use_mahalanobis=use_mahalanobis,
             gaussian_scales=gaussian_scales,
             gaussian_rotations=gaussian_rotations,
+            symmetrize=symmetrize,
+            candidate_factor=candidate_factor,
         )
 
     N = len(vertices) if isinstance(vertices, np.ndarray) else vertices.shape[0]
@@ -632,6 +736,7 @@ def adaptive_ring1_neighbors(
         use_mahalanobis=use_mahalanobis,
         gaussian_scales=gaussian_scales,
         gaussian_rotations=gaussian_rotations,
+        candidate_factor=candidate_factor,
     )
 
     # Convert dict → 2-D array for vectorised truncation
@@ -666,6 +771,9 @@ def adaptive_ring1_neighbors(
     # Build final ring-1 dict from converged mid values
     ring1_final = {i: boost_array[i, :mid[i]] for i in range(N)}
 
+    if symmetrize:
+        ring1_final = _symmetrize_ring1(ring1_final)
+
     return ring1_final, mean_nn_dist, per_point_nn_dist
 
 
@@ -680,10 +788,15 @@ def get_all_points_nbrs_all_rings(
     adaptive_k_boost: int = 20,
     adaptive_max_mean_cut: float = 2.0,
     adaptive_max_steps: int = 5,
+    symmetrize: bool = False,
+    candidate_factor: int = 8,
+    use_recursive_knn: bool = False,
+    recursive_k: int = 6,
+    recursive_levels: int = 3,
 ) -> Tuple[Dict[int, np.ndarray], Dict[int, np.ndarray], Dict[int, np.ndarray], Dict[int, np.ndarray]]:
     """
     Compute all neighborhood rings (1-4) for all points in a point cloud.
-    
+
     Args:
         vertices: (N, 3) array of vertex positions
         use_mahalanobis: If True, use Mahalanobis distance for Gaussians
@@ -693,15 +806,35 @@ def get_all_points_nbrs_all_rings(
         adaptive_target_ring: If set, use adaptive kNN to target this ring level.
         adaptive_target_neighbors: Desired ring-k count for the adaptive ring.
         adaptive_k_boost: Maximum boosted k for deficient points (adaptive mode).
-    
+        use_recursive_knn: If True, use the paper's recursive KNNᵢ,ₖ (Eq 15):
+            ring-1 = KNN with the small fixed ``recursive_k`` (Euclidean OR
+            two-stage symmetric Mahalanobis), higher rings via the existing
+            recursive union. Takes precedence over the adaptive binary search.
+        recursive_k: Fixed small ring-1 k used when ``use_recursive_knn`` (paper: 6).
+        recursive_levels: Recursion-depth cap/default (paper: 3). The ring loop /
+            ``ring`` argument drives the actual depth; this is informational.
+
     Returns:
         Tuple of (ring1_nbrs, ring2_nbrs, ring3_nbrs, ring4_nbrs, mean_dist, per_point_dist)
         where mean_dist is mean nearest neighbor distance and per_point_dist is (N,) array
     """
     num_v = vertices.shape[0]
-    
-    # Compute ring-1 neighbors (adaptive or fixed)
-    if adaptive_target_ring is not None and adaptive_target_neighbors is not None:
+
+    # Compute ring-1 neighbors (recursive KNN, adaptive, or fixed)
+    if use_recursive_knn:
+        # Paper-exact KNN_{i,k}: ring-1 = KNN with small fixed recursive_k; higher
+        # rings come from get_neighborhood_by_ring (== Eq 15). Opt-in; takes
+        # precedence over the adaptive binary search.
+        ring1_nbrs, mean_dist, per_point_dist = ring1_neighbors_gaussians(
+            vertices,
+            n_neighbors=recursive_k,
+            use_mahalanobis=use_mahalanobis,
+            gaussian_scales=gaussian_scales,
+            gaussian_rotations=gaussian_rotations,
+            symmetrize=symmetrize,
+            candidate_factor=candidate_factor,
+        )
+    elif adaptive_target_ring is not None and adaptive_target_neighbors is not None:
         ring1_nbrs, mean_dist, per_point_dist = adaptive_ring1_neighbors(
             vertices,
             target_ring=adaptive_target_ring,
@@ -713,6 +846,8 @@ def get_all_points_nbrs_all_rings(
             use_mahalanobis=use_mahalanobis,
             gaussian_scales=gaussian_scales,
             gaussian_rotations=gaussian_rotations,
+            symmetrize=symmetrize,
+            candidate_factor=candidate_factor,
         )
     else:
         ring1_nbrs, mean_dist, per_point_dist = ring1_neighbors_gaussians(
@@ -720,9 +855,11 @@ def get_all_points_nbrs_all_rings(
             n_neighbors=n_neighbors_ring1,
             use_mahalanobis=use_mahalanobis,
             gaussian_scales=gaussian_scales,
-            gaussian_rotations=gaussian_rotations
+            gaussian_rotations=gaussian_rotations,
+            symmetrize=symmetrize,
+            candidate_factor=candidate_factor,
         )
-    
+
     # Build higher-order rings
     ring2_nbrs = {index: get_neighborhood_by_ring(index, 2, ring1_nbrs) for index in range(num_v)}
     ring3_nbrs = {index: get_neighborhood_by_ring(index, 3, ring1_nbrs) for index in range(num_v)}
@@ -743,13 +880,18 @@ def get_all_points_nbrs_single_ring(
     adaptive_k_boost: int = 20,
     adaptive_max_mean_cut: float = 5.0,
     adaptive_max_steps: int = 5,
+    symmetrize: bool = False,
+    candidate_factor: int = 8,
+    use_recursive_knn: bool = False,
+    recursive_k: int = 6,
+    recursive_levels: int = 3,
 ) -> Tuple[Dict[int, np.ndarray], Dict[int, np.ndarray]]:
     """
     Compute ring-1 and specified ring neighborhoods for all points.
-    
+
     This is more efficient than get_all_points_nbrs_all_rings when you only need
     one specific ring level.
-    
+
     Args:
         vertices: (N, 3) array of vertex positions
         ring: Ring distance to compute (1-4)
@@ -760,14 +902,34 @@ def get_all_points_nbrs_single_ring(
         adaptive_target_ring: If set, use adaptive kNN to target this ring level.
         adaptive_target_neighbors: Desired ring-k count for the adaptive ring.
         adaptive_k_boost: Maximum boosted k for deficient points (adaptive mode).
-    
+        use_recursive_knn: If True, use the paper's recursive KNNᵢ,ₖ (Eq 15):
+            ring-1 = KNN with the small fixed ``recursive_k``; ``ring`` then yields
+            KNN_{ring, recursive_k} via the existing recursion. Takes precedence
+            over the adaptive binary search.
+        recursive_k: Fixed small ring-1 k used when ``use_recursive_knn`` (paper: 6).
+        recursive_levels: Recursion-depth cap/default (paper: 3); ``ring`` drives
+            the actual depth. Informational here.
+
     Returns:
         Tuple of (ring1_nbrs, ring_nbrs) dictionaries
     """
     num_v = vertices.shape[0]
-    
-    # Compute ring-1 neighbors (adaptive or fixed)
-    if adaptive_target_ring is not None and adaptive_target_neighbors is not None:
+
+    # Compute ring-1 neighbors (recursive KNN, adaptive, or fixed)
+    if use_recursive_knn:
+        # Paper-exact KNN_{i,k}: ring-1 = KNN with small fixed recursive_k; the
+        # requested `ring` then yields KNN_{ring, recursive_k} via the existing
+        # recursive union below. Opt-in; precedence over the adaptive search.
+        ring1_nbrs, _, _ = ring1_neighbors_gaussians(
+            vertices,
+            n_neighbors=recursive_k,
+            use_mahalanobis=use_mahalanobis,
+            gaussian_scales=gaussian_scales,
+            gaussian_rotations=gaussian_rotations,
+            symmetrize=symmetrize,
+            candidate_factor=candidate_factor,
+        )
+    elif adaptive_target_ring is not None and adaptive_target_neighbors is not None:
         ring1_nbrs, _, _ = adaptive_ring1_neighbors(
             vertices,
             target_ring=adaptive_target_ring,
@@ -779,6 +941,8 @@ def get_all_points_nbrs_single_ring(
             use_mahalanobis=use_mahalanobis,
             gaussian_scales=gaussian_scales,
             gaussian_rotations=gaussian_rotations,
+            symmetrize=symmetrize,
+            candidate_factor=candidate_factor,
         )
     else:
         ring1_nbrs, _, _ = ring1_neighbors_gaussians(
@@ -786,9 +950,11 @@ def get_all_points_nbrs_single_ring(
             n_neighbors=n_neighbors_ring1,
             use_mahalanobis=use_mahalanobis,
             gaussian_scales=gaussian_scales,
-            gaussian_rotations=gaussian_rotations
+            gaussian_rotations=gaussian_rotations,
+            symmetrize=symmetrize,
+            candidate_factor=candidate_factor,
         )
-    
+
     # Build specified ring
     ring_nbrs = {index: get_neighborhood_by_ring(index, ring, ring1_nbrs) for index in range(num_v)}
     
@@ -804,12 +970,19 @@ def map_points_to_surface(
     target_scales: Optional[Union[np.ndarray, torch.Tensor]] = None,
     target_rotations: Optional[Union[np.ndarray, torch.Tensor]] = None,
     return_distances: bool = False,
-    batch_size: Optional[int] = 1024
+    batch_size: Optional[int] = 1024,
+    n_candidates: int = 64,
 ) -> Union[np.ndarray, Tuple[np.ndarray, np.ndarray]]:
     """
     Map query points to nearest target points using Euclidean or Mahalanobis distance.
-    Optimized torch/knn_cuda implementation with batching support.
-    
+
+    The Mahalanobis path uses a two-stage rule: a Euclidean candidate pool
+    (``n_candidates`` nearest targets per query) is selected first, then those
+    candidates are re-ranked by Mahalanobis distance and the best is returned.
+    Only one side carries a covariance here (query Gaussians OR target Gaussians;
+    mesh-vertex targets have none), so there is **no** symmetrization — unlike
+    the neighbor-selection path :func:`_compute_knn_mahalanobis`.
+
     Args:
         query_points: (M, 3) points/gaussians to map
         target_points: (N, 3) target surface points/gaussians
@@ -821,7 +994,9 @@ def map_points_to_surface(
         return_distances: Whether to also return distances
         batch_size: If provided, process in batches to reduce memory usage.
                    If None, processes all at once (faster but more memory).
-    
+        n_candidates: Euclidean candidate-pool size per query for the Mahalanobis
+                   re-rank (clamped to N targets). Ignored for the Euclidean path.
+
     Returns:
         If return_distances=False: (M,) array of target indices
         If return_distances=True: tuple of ((M,) indices, (M,) distances)
@@ -852,128 +1027,74 @@ def map_points_to_surface(
             return indices, distances
         return indices
     
-    # Use Mahalanobis distance
-    if query_scales is not None and query_rotations is not None:
-        # Convert to torch if needed
+    # ── Mahalanobis distance: Euclidean candidate selection + re-rank ──
+    # Only ONE side carries a covariance (query Gaussians OR target Gaussians;
+    # mesh-vertex targets have none), so there is NO symmetrization here.
+    has_query_cov = query_scales is not None and query_rotations is not None
+    has_target_cov = target_scales is not None and target_rotations is not None
+    if not has_query_cov and not has_target_cov:
+        raise ValueError("Either query or target scales/rotations must be provided for Mahalanobis distance")
+
+    # Stage 1 — Euclidean candidate pool of nearest targets per query.
+    n_cand = max(1, min(n_candidates, num_target))
+    cand_idx_np, _ = _compute_knn_euclidean(
+        target_points, n_neighbors=n_cand, query_points=query_points, exclude_self=False
+    )
+    cand_idx = torch.as_tensor(cand_idx_np, dtype=torch.long, device=device)  # (M, C)
+
+    # Build the (single-sided) inverse covariance.
+    if has_query_cov:
         if isinstance(query_scales, np.ndarray):
             query_scales = torch.from_numpy(query_scales).float()
         if isinstance(query_rotations, np.ndarray):
             query_rotations = torch.from_numpy(query_rotations).float()
-        
-        query_scales = query_scales.to(device)
-        query_rotations = query_rotations.to(device)
-        
-        # Build covariance matrices and invert
-        L = build_scaling_rotation(query_scales, query_rotations)
-        actual_covariance = L @ L.transpose(1, 2)  # (M, 3, 3)
-        
-        try:
-            cov_inv_batch = torch.linalg.inv(actual_covariance)  # (M, 3, 3)
-            use_maha = True
-        except:
-            use_maha = False
-        
-        if use_maha:
-            if batch_size is None or batch_size >= num_query:
-                # Fully vectorized: diff[q, t] = target[t] - query[q], shape (M, N, 3)
-                diff = target_points.unsqueeze(0) - query_points.unsqueeze(1)
-                
-                # temp[q, t, :] = diff[q, t, :] @ cov_inv_batch[q, :, :]
-                temp = torch.einsum('qtk,qkl->qtl', diff, cov_inv_batch)  # (M, N, 3)
-                
-                # Mahalanobis distances
-                distances_matrix = torch.sqrt(torch.clamp(torch.sum(temp * diff, dim=2), min=0))  # (M, N)
-                
-                # Find nearest target for each query
-                distances_out, indices = torch.min(distances_matrix, dim=1)
-            else:
-                # Batched computation
-                indices = torch.zeros(num_query, dtype=torch.long, device=device)
-                distances_out = torch.zeros(num_query, device=device)
-                
-                for start_idx in range(0, num_query, batch_size):
-                    end_idx = min(start_idx + batch_size, num_query)
-                    batch_query = query_points[start_idx:end_idx]  # (B, 3)
-                    batch_cov_inv = cov_inv_batch[start_idx:end_idx]  # (B, 3, 3)
-                    
-                    # diff[b, t] = target[t] - batch_query[b], shape (B, N, 3)
-                    diff = target_points.unsqueeze(0) - batch_query.unsqueeze(1)
-                    
-                    temp = torch.einsum('btk,bkl->btl', diff, batch_cov_inv)  # (B, N, 3)
-                    batch_distances = torch.sqrt(torch.clamp(torch.sum(temp * diff, dim=2), min=0))  # (B, N)
-                    
-                    batch_min_dist, batch_min_idx = torch.min(batch_distances, dim=1)
-                    indices[start_idx:end_idx] = batch_min_idx
-                    distances_out[start_idx:end_idx] = batch_min_dist
-        else:
-            # Euclidean fallback
-            distances_matrix = torch.cdist(query_points, target_points, p=2.0)
-            distances_out, indices = torch.min(distances_matrix, dim=1)
-        
-        indices = indices.cpu().numpy()
-        distances_out = distances_out.cpu().numpy()
-    
-    elif target_scales is not None and target_rotations is not None:
-        # Convert to torch if needed
+        L = build_scaling_rotation(query_scales.to(device), query_rotations.to(device))
+        cov_mode = 'query'
+    else:
         if isinstance(target_scales, np.ndarray):
             target_scales = torch.from_numpy(target_scales).float()
         if isinstance(target_rotations, np.ndarray):
             target_rotations = torch.from_numpy(target_rotations).float()
-        
-        target_scales = target_scales.to(device)
-        target_rotations = target_rotations.to(device)
-        
-        # Build covariance matrices for targets and invert
-        L = build_scaling_rotation(target_scales, target_rotations)
-        actual_covariance = L @ L.transpose(1, 2)  # (N, 3, 3)
-        
-        try:
-            cov_inv_batch = torch.linalg.inv(actual_covariance)  # (N, 3, 3)
-            use_maha = True
-        except:
-            use_maha = False
-        
-        if use_maha:
-            if batch_size is None or batch_size >= num_query:
-                # Fully vectorized: diff[q, t] = query[q] - target[t], shape (M, N, 3)
-                diff = query_points.unsqueeze(1) - target_points.unsqueeze(0)
-                
-                # temp[q, t, :] = diff[q, t, :] @ cov_inv_batch[t, :, :]
-                temp = torch.einsum('qtk,tkl->qtl', diff, cov_inv_batch)  # (M, N, 3)
-                
-                # Mahalanobis distances
-                distances_matrix = torch.sqrt(torch.clamp(torch.sum(temp * diff, dim=2), min=0))  # (M, N)
-                
-                # Find nearest target for each query
-                distances_out, indices = torch.min(distances_matrix, dim=1)
-            else:
-                # Batched computation over query points
-                indices = torch.zeros(num_query, dtype=torch.long, device=device)
-                distances_out = torch.zeros(num_query, device=device)
-                
-                for start_idx in range(0, num_query, batch_size):
-                    end_idx = min(start_idx + batch_size, num_query)
-                    batch_query = query_points[start_idx:end_idx]  # (B, 3)
-                    
-                    # diff[b, t] = batch_query[b] - target[t], shape (B, N, 3)
-                    diff = batch_query.unsqueeze(1) - target_points.unsqueeze(0)
-                    
-                    temp = torch.einsum('btk,tkl->btl', diff, cov_inv_batch)  # (B, N, 3)
-                    batch_distances = torch.sqrt(torch.clamp(torch.sum(temp * diff, dim=2), min=0))  # (B, N)
-                    
-                    batch_min_dist, batch_min_idx = torch.min(batch_distances, dim=1)
-                    indices[start_idx:end_idx] = batch_min_idx
-                    distances_out[start_idx:end_idx] = batch_min_dist
-        else:
-            # Euclidean fallback
-            distances_matrix = torch.cdist(query_points, target_points, p=2.0)
-            distances_out, indices = torch.min(distances_matrix, dim=1)
-        
-        indices = indices.cpu().numpy()
-        distances_out = distances_out.cpu().numpy()
+        L = build_scaling_rotation(target_scales.to(device), target_rotations.to(device))
+        cov_mode = 'target'
+    actual_covariance = L @ L.transpose(1, 2)  # (M or N, 3, 3)
+    try:
+        cov_inv_batch = torch.linalg.inv(actual_covariance)
+        use_maha = True
+    except Exception:
+        use_maha = False
+
+    if not use_maha:
+        # Euclidean fallback: nearest Euclidean candidate (already Stage-1 first).
+        indices_t = cand_idx[:, 0]
+        distances_t = torch.norm(target_points[indices_t] - query_points, dim=1)
+        indices = indices_t.cpu().numpy()
+        distances_out = distances_t.cpu().numpy()
     else:
-        raise ValueError("Either query or target scales/rotations must be provided for Mahalanobis distance")
-    
+        # Stage 2 — Mahalanobis re-rank over the candidate pool.
+        if batch_size is None or batch_size >= num_query:
+            batch_size = max(1, num_query)
+        indices_t = torch.zeros(num_query, dtype=torch.long, device=device)
+        distances_t = torch.zeros(num_query, device=device)
+        for start_idx in range(0, num_query, batch_size):
+            end_idx = min(start_idx + batch_size, num_query)
+            b_cand = cand_idx[start_idx:end_idx]                       # (B, C)
+            # diff[b, c] = target_cand − query  (sign irrelevant for the form)
+            diff = target_points[b_cand] - query_points[start_idx:end_idx].unsqueeze(1)  # (B, C, 3)
+            if cov_mode == 'query':
+                cov = cov_inv_batch[start_idx:end_idx]                 # (B, 3, 3)
+                tmp = torch.einsum('bck,bkl->bcl', diff, cov)          # (B, C, 3)
+            else:
+                cov = cov_inv_batch[b_cand]                            # (B, C, 3, 3)
+                tmp = torch.einsum('bck,bckl->bcl', diff, cov)         # (B, C, 3)
+            d = torch.sqrt(torch.clamp(torch.sum(tmp * diff, dim=2), min=0))  # (B, C)
+            best_val, best_col = torch.min(d, dim=1)
+            row = torch.arange(b_cand.shape[0], device=device)
+            indices_t[start_idx:end_idx] = b_cand[row, best_col]
+            distances_t[start_idx:end_idx] = best_val
+        indices = indices_t.cpu().numpy()
+        distances_out = distances_t.cpu().numpy()
+
     if return_distances:
         return indices, distances_out
     return indices
@@ -1000,3 +1121,167 @@ def build_rotation(r):
     R[:, 2, 1] = 2 * (y*z + r*x)
     R[:, 2, 2] = 1 - 2 * (x*x + y*y)
     return R
+
+
+# ===========================================================================
+# Mesh-topology neighborhoods (dedicated KNN alternative for mesh inputs)
+# ---------------------------------------------------------------------------
+# For ``input_type: mesh`` the neighborhood is defined by the MESH CONNECTIVITY
+# rather than by Euclidean / Mahalanobis KNN: ring-1 = the 1-ring (edge-adjacent
+# vertices), ring-2 = neighbors-of-neighbors, etc. (BFS over the mesh graph).
+# These produce the same ``(ring1_nbrs, ring_nbrs)`` dict structure as
+# :func:`get_all_points_nbrs_single_ring`, so the rest of the patch pipeline is
+# unchanged. No Mahalanobis (mesh vertices carry no scale/rotation).
+# ===========================================================================
+
+def mesh_topology_ring1(faces: np.ndarray, n_vertices: int) -> Dict[int, np.ndarray]:
+    """Ring-1 (edge-adjacent) neighbors per vertex from triangle ``faces``.
+
+    Returns a dict mapping every vertex index ``0..n_vertices-1`` to a sorted
+    int64 array of its 1-ring neighbors (empty array for isolated vertices).
+    Mesh adjacency is inherently symmetric.
+    """
+    faces = np.asarray(faces, np.int64)
+    ring1: Dict[int, np.ndarray] = {i: np.empty(0, dtype=np.int64)
+                                    for i in range(int(n_vertices))}
+    if len(faces) == 0:
+        return ring1
+    # directed edges both ways -> (src, dst)
+    e = np.vstack([
+        faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]],
+        faces[:, [1, 0]], faces[:, [2, 1]], faces[:, [0, 2]],
+    ])
+    order = np.argsort(e[:, 0], kind="stable")
+    src = e[order, 0]
+    dst = e[order, 1]
+    uniq, starts = np.unique(src, return_index=True)
+    starts = np.append(starts, len(src))
+    for k, u in enumerate(uniq):
+        nb = np.unique(dst[starts[k]:starts[k + 1]])
+        nb = nb[nb != u]
+        ring1[int(u)] = nb.astype(np.int64)
+    return ring1
+
+
+def get_all_points_nbrs_single_ring_mesh(
+    faces: np.ndarray, n_vertices: int, ring: int,
+) -> Tuple[Dict[int, np.ndarray], Dict[int, np.ndarray]]:
+    """Mesh-topology counterpart of :func:`get_all_points_nbrs_single_ring`.
+
+    Returns ``(ring1_nbrs, ring_nbrs)`` where ring-1 comes from the mesh's
+    1-ring adjacency and ring-k is the k-hop BFS neighborhood (via
+    :func:`get_neighborhood_by_ring`).
+    """
+    ring1_nbrs = mesh_topology_ring1(faces, n_vertices)
+    ring_nbrs = {i: get_neighborhood_by_ring(i, ring, ring1_nbrs)
+                 for i in range(int(n_vertices))}
+    return ring1_nbrs, ring_nbrs
+
+
+def mean_edge_length_per_vertex(vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """Mean incident-edge length per vertex — the mesh analogue of the per-point
+    nearest-neighbor distance used for Stage-1 normalization.
+
+    Returns ``(n_vertices,)`` float64; vertices with no incident edge get the
+    global mean edge length (avoids divide-by-zero downstream).
+    """
+    vertices = np.asarray(vertices, np.float64)
+    faces = np.asarray(faces, np.int64)
+    n = len(vertices)
+    if len(faces) == 0:
+        return np.ones(n, dtype=np.float64)
+    e = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    el = np.linalg.norm(vertices[e[:, 0]] - vertices[e[:, 1]], axis=1)
+    sums = np.zeros(n, dtype=np.float64)
+    cnts = np.zeros(n, dtype=np.float64)
+    np.add.at(sums, e[:, 0], el)
+    np.add.at(cnts, e[:, 0], 1.0)
+    np.add.at(sums, e[:, 1], el)
+    np.add.at(cnts, e[:, 1], 1.0)
+    global_mean = float(el.mean()) if len(el) else 1.0
+    out = np.full(n, global_mean, dtype=np.float64)
+    nz = cnts > 0
+    out[nz] = sums[nz] / cnts[nz]
+    return out
+
+
+# ===========================================================================
+# Geodesic mesh neighbors (opt-in `use_geodesic_neighbors`)
+# ---------------------------------------------------------------------------
+# Same ring-R BFS membership as the topology path, but each neighbor also carries
+# its GEODESIC-FROM-CENTER distance (the center vertex is its own FMM source),
+# computed by the C++ `local_geodesic` solver. Used to sort/cull neighbors by
+# geodesic instead of Euclidean and to drive the `geodesic_center` positional
+# encoding. See plans/plan_local_geodesic_neighbors_2026-06-30.md.
+# ===========================================================================
+
+_LOCAL_GEODESIC = None  # cached module handle
+
+
+def _import_local_geodesic():
+    """Lazy import of the compiled `local_geodesic` extension (adds its dir to
+    sys.path). Raises a clear error with the build command if it is missing."""
+    global _LOCAL_GEODESIC
+    if _LOCAL_GEODESIC is not None:
+        return _LOCAL_GEODESIC
+    import os
+    import sys
+    repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    mod_dir = os.path.join(repo_root, "distance", "external", "local_geodesic")
+    if mod_dir not in sys.path:
+        sys.path.insert(0, mod_dir)
+    try:
+        import local_geodesic  # noqa: E402
+    except ImportError as exc:  # pragma: no cover
+        raise ImportError(
+            "use_geodesic_neighbors=True requires the `local_geodesic` extension. "
+            f"Build it with:\n    cd {mod_dir} && bash build.sh"
+        ) from exc
+    _LOCAL_GEODESIC = local_geodesic
+    return local_geodesic
+
+
+def compute_mesh_geodesic_neighbors(
+    vertices: np.ndarray,
+    faces: np.ndarray,
+    n_vertices: int,
+    ring: int,
+    margin: int = 2,
+    n_threads: int = -1,
+    method: str = "fmm",
+) -> Tuple[Dict[int, np.ndarray], Dict[int, np.ndarray]]:
+    """Ring-R mesh neighbors with per-neighbor geodesic-from-center distance.
+
+    Returns ``(ring_nbrs, geo_center)`` where, for each vertex ``i``:
+      * ``ring_nbrs[i]`` is its ring-R BFS neighborhood (int64), **sorted ascending
+        by geodesic-from-center** (self excluded) — identical membership to
+        :func:`get_neighborhood_by_ring`.
+      * ``geo_center[i]`` is the aligned float64 array of geodesic-from-center
+        distances (``+inf`` for any unreachable neighbor).
+
+    The center vertex is its own single-source origin; ``margin`` extra BFS rings
+    form the accuracy buffer / submesh halo (see the C++ solver).
+
+    ``method`` selects the geodesic solver (plan_pipeline_bias_fixes_2026-07-14):
+      * ``"fmm"`` — localized Fast Marching (approximate, fast; default, unchanged).
+      * ``"mmp"`` — EXACT MMP on the ring-(R+margin) submesh (bias-free, complete;
+        the recommended exact method — matches full-mesh gdist exactly).
+      * ``"vtp"`` — EXACT VTP on the submesh. Exact where defined, but may leave a
+        few boundary targets ``+inf`` on a bounded submesh (VTP reads
+        ``geodesic_distance()`` with no ``best_source``); prefer ``"mmp"``.
+    Absent/``"fmm"`` ⇒ byte-identical to the pre-2026-07-14 behavior.
+    """
+    lg = _import_local_geodesic()
+    vertices = np.ascontiguousarray(vertices, dtype=np.float64)
+    faces = np.ascontiguousarray(faces, dtype=np.int32)
+    out = lg.compute_ring_geodesics(
+        vertices, faces, ring=int(ring), margin=int(margin),
+        n_threads=int(n_threads), sort_by_distance=True, method=str(method),
+    )
+    ip = out["indptr"]
+    ni = out["neighbor_indices"].astype(np.int64)
+    ds = out["distances"].astype(np.float64)
+    splits = ip[1:-1]
+    ring_nbrs = dict(enumerate(np.split(ni, splits)))
+    geo_center = dict(enumerate(np.split(ds, splits)))
+    return ring_nbrs, geo_center

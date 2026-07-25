@@ -1,0 +1,103 @@
+# Auto-generated mesh-track dataset config: tosca_mesh90
+# input_type: mesh -> mesh-topology rings, xyz-only.
+dataset_class: CombinedGaussianPatchDataset
+input_type: mesh
+mesh_root: TrainData/TOSCA/mesh_multilevel
+output_dir: TrainData/datasets/gaussian_patches/tosca_mesh90
+data_sources:
+- name: tosca_mesh90_cat
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/dataset_90/gaussian_sources/tosca_mesh90_cat.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mesh90/cat
+  weight: 1.0
+  iteration: null
+- name: tosca_mesh90_centaur
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/dataset_90/gaussian_sources/tosca_mesh90_centaur.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mesh90/centaur
+  weight: 1.0
+  iteration: null
+- name: tosca_mesh90_david
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/dataset_90/gaussian_sources/tosca_mesh90_david.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mesh90/david
+  weight: 1.0
+  iteration: null
+- name: tosca_mesh90_dog
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/dataset_90/gaussian_sources/tosca_mesh90_dog.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mesh90/dog
+  weight: 1.0
+  iteration: null
+- name: tosca_mesh90_gorilla
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/dataset_90/gaussian_sources/tosca_mesh90_gorilla.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mesh90/gorilla
+  weight: 1.0
+  iteration: null
+- name: tosca_mesh90_horse
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/dataset_90/gaussian_sources/tosca_mesh90_horse.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mesh90/horse
+  weight: 1.0
+  iteration: null
+- name: tosca_mesh90_lioness
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/dataset_90/gaussian_sources/tosca_mesh90_lioness.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mesh90/lioness
+  weight: 1.0
+  iteration: null
+- name: tosca_mesh90_michael
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/dataset_90/gaussian_sources/tosca_mesh90_michael.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mesh90/michael
+  weight: 1.0
+  iteration: null
+- name: tosca_mesh90_seahorse
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/dataset_90/gaussian_sources/tosca_mesh90_seahorse.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mesh90/seahorse
+  weight: 1.0
+  iteration: null
+- name: tosca_mesh90_shark
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/dataset_90/gaussian_sources/tosca_mesh90_shark.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mesh90/shark
+  weight: 1.0
+  iteration: null
+- name: tosca_mesh90_victoria
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/dataset_90/gaussian_sources/tosca_mesh90_victoria.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mesh90/victoria
+  weight: 1.0
+  iteration: null
+- name: tosca_mesh90_wolf
+  gaussian_output: DataSets/configs/tosca/subdivide_mesh/dataset_90/gaussian_sources/tosca_mesh90_wolf.txt
+  geodesic_data: null
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mesh90/wolf
+  weight: 1.0
+  iteration: null
+num_iterations: 1000
+num_sources: 4
+num_train_points: 50
+seed: 42
+use_mahalanobis: false
+disable_outlier_filtering: true
+normalize_per_patch: false
+rings:
+- 2
+- 3
+ring_size_mapping:
+  euclidean:
+    2: 64
+    3: 256
+    4: 512
+attributes:
+- xyz
+nn_mean: 1
+use_r1_min_val: true
+mask_constant: -10.0
+dataset:
+  name: tosca_mesh90 (mesh vertices, xyz)
+  type: TOSCA-mesh
+  n_categories: 12

@@ -1,0 +1,133 @@
+{
+  "build_s": 60.5,
+  "bbox_diag": 223.5,
+  "L0_verts": 1783088,
+  "mesh": [
+    {
+      "level": 0,
+      "family": "high",
+      "verts": 1783088,
+      "min_angle": 2.3703650503574916,
+      "frac_below_10deg": 2.1035638641585295,
+      "dihedral_mean": 0.7940739232885132,
+      "src_pinned_err": 0.0,
+      "src_pinned_exact": true,
+      "surf_to_L0_max_pct": 0.0,
+      "surf_to_L0_mean_pct": 0.0,
+      "nonmanifold": 0
+    },
+    {
+      "level": 1,
+      "family": "high",
+      "verts": 111500,
+      "min_angle": 2.292556508316501,
+      "frac_below_10deg": 2.162011774842045,
+      "dihedral_mean": 3.1640713279497694,
+      "src_pinned_err": 0.0,
+      "src_pinned_exact": true,
+      "surf_to_L0_max_pct": 0.014744252552182528,
+      "surf_to_L0_mean_pct": 0.0006845175523485016,
+      "nonmanifold": 0
+    },
+    {
+      "level": 2,
+      "family": "high",
+      "verts": 27894,
+      "min_angle": 2.7000625933191973,
+      "frac_below_10deg": 2.2867604824813323,
+      "dihedral_mean": 6.263083848328234,
+      "src_pinned_err": 0.0,
+      "src_pinned_exact": true,
+      "surf_to_L0_max_pct": 0.052181455594762303,
+      "surf_to_L0_mean_pct": 0.002886025775917598,
+      "nonmanifold": 0
+    },
+    {
+      "level": 3,
+      "family": "low",
+      "verts": 13824,
+      "min_angle": 0.5738331663743155,
+      "frac_below_10deg": 8.175029002320185,
+      "dihedral_mean": 5.894988821136816,
+      "src_pinned_err": 0.13473796844482422,
+      "src_pinned_exact": false,
+      "surf_to_L0_max_pct": 0.10680992945880273,
+      "surf_to_L0_mean_pct": 0.007697709538170211,
+      "nonmanifold": 0
+    },
+    {
+      "level": 4,
+      "family": "low",
+      "verts": 3464,
+      "min_angle": 1.695184640080827,
+      "frac_below_10deg": 10.194315545243619,
+      "dihedral_mean": 10.70177737224375,
+      "src_pinned_err": 0.13473796844482422,
+      "src_pinned_exact": false,
+      "surf_to_L0_max_pct": 0.09120446936005536,
+      "surf_to_L0_mean_pct": 0.011794582902911997,
+      "nonmanifold": 0
+    }
+  ],
+  "mesh_sources_pinned_all": false,
+  "mesh_surf_sim_max_pct": 0.10680992945880273,
+  "geodesic_vtp_s": 130.1,
+  "geodesic": [
+    {
+      "level": 0,
+      "family": "high",
+      "verts": 1783088,
+      "frac_inf": 0.0,
+      "self_dist_max": 0.0,
+      "nonneg_ok": true,
+      "euclid_lb_min_slack": -1.1390088983098678e-08,
+      "dmax": 203.23379516601562,
+      "ok": true
+    },
+    {
+      "level": 1,
+      "family": "high",
+      "verts": 111500,
+      "frac_inf": 0.0,
+      "self_dist_max": 0.0,
+      "nonneg_ok": true,
+      "euclid_lb_min_slack": -4.186115687598857e-05,
+      "dmax": 203.12025451660156,
+      "ok": true
+    },
+    {
+      "level": 2,
+      "family": "high",
+      "verts": 27894,
+      "frac_inf": 0.0,
+      "self_dist_max": 0.0,
+      "nonneg_ok": true,
+      "euclid_lb_min_slack": -0.0009396184053566681,
+      "dmax": 203.10189819335938,
+      "ok": true
+    },
+    {
+      "level": 3,
+      "family": "low",
+      "verts": 13824,
+      "frac_inf": 0.0,
+      "self_dist_max": 0.0,
+      "nonneg_ok": true,
+      "euclid_lb_min_slack": -0.01233498485099771,
+      "dmax": 202.9856414794922,
+      "ok": false
+    },
+    {
+      "level": 4,
+      "family": "low",
+      "verts": 3464,
+      "frac_inf": 0.0,
+      "self_dist_max": 0.0,
+      "nonneg_ok": true,
+      "euclid_lb_min_slack": -0.04761237409024588,
+      "dmax": 202.7321014404297,
+      "ok": false
+    }
+  ],
+  "geodesic_all_ok": false
+}

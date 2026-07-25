@@ -1,0 +1,62 @@
+# Combined training config: sphere_mm_80  (GENERATED from _base_geo.yaml by
+# scripts/sphere_mesh/patches/make_combined_config.py -- DO NOT hand-edit; edit the
+# base and regenerate so caps / r1_min / geodesic_method cannot drift.)
+#   80 noisy unit spheres x 10 independent pyacvd levels (435200..850).
+#   ANALYTIC great-circle geodesic GT (128 sources/level), mmp geodesic_center PE.
+#   Saved caps 38/71/108 (exact ring maxima => 0 culling); model caps 16/34/58
+#   (~p99.9 of the VALID-neighbour distribution). use_r1_min_val: true.
+# See plans/plan_sphere_patches_2026-07-17.md.
+attributes:
+- xyz
+- geodesic_center
+cap_drop_policy: farthest
+data_sources:
+- gaussian_output: DataSets/configs/sphere/mesh_multilevel/gaussian_sources/spheres_all.txt
+  geodesic_data: null
+  iteration: null
+  name: sphere_mm_all
+  output_dir: TrainData/datasets/gaussian_patches/sphere_mm_80/all
+dataset:
+  n_categories: 1
+  n_shapes: 80
+  name: sphere_mm_80 (noisy unit spheres, analytic geodesic, mmp PE, 10 levels)
+  type: Sphere-mesh
+dataset_class: CombinedGaussianPatchDataset
+disable_outlier_filtering: true
+geodesic_margin: 2
+geodesic_method: mmp
+geodesic_n_threads: 4
+input_type: mesh
+mask_constant: -10.0
+mesh_root: TrainData/Sphere/mesh_multilevel
+model_ring_size_mapping:
+  euclidean:
+    2: 16
+    3: 34
+    4: 58
+nn_mean: 1
+normalize_all_neighbors: false
+normalize_from_center: true
+normalize_per_patch: false
+num_iterations: 500
+num_sources: 4
+num_train_points: 20
+output_dir: TrainData/datasets/gaussian_patches/sphere_mm_80
+patch_max_neighbors:
+  euclidean:
+    2: 38
+    3: 71
+    4: 108
+ring_size_mapping:
+  euclidean:
+    2: 38
+    3: 71
+    4: 108
+rings:
+- 2
+- 3
+- 4
+seed: 42
+use_geodesic_neighbors: true
+use_mahalanobis: false
+use_r1_min_val: true

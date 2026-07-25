@@ -1,0 +1,3 @@
+# Smoke-test selector for the geodesic-neighbor mesh track (single shape, 2 levels).
+cat7/level_6
+cat7/level_7

@@ -215,6 +215,10 @@ outlier_hard_cap: 500.0                # absolute cap on outlier threshold
 outlier_fallback_multiplier: 5.0       # relaxed multiplier when all neighbors filtered
 outlier_fallback_floor: 3.0            # floor for fallback threshold
 
+# Training point sampling (mutually exclusive; both default false)
+# uniform_wavefront_sampling: false  # sample equal count per geodesic-distance bucket
+# add_reverse_ring1_neighbors: false # inject inverse ring-1 neighbors when no valid ring-k nbrs exist
+
 # Optional: compute max_dist over ALL neighbors (including padded) for XYZ normalization.
 # Default is false (only valid neighbors contribute to max_dist).
 # normalize_all_neighbors: false

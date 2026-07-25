@@ -1,0 +1,7 @@
+# horse saved sweeps (Phase-1 NEW-pose quality, 2026-06-24)
+# SAVE=passes soft bars (PSNR>=36.0, Chamfer<=0.13, MSD<=0.2); FALLBACK=borderline best-of-shape (commented)
+# FALLBACK /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/horse14/high_res_subdivide_butterfly_3/light_0/sweep_u14
+# FALLBACK /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/horse15/high_res_subdivide_butterfly_3/light_0/sweep_u8
+# FALLBACK /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/horse17/high_res_subdivide_butterfly_3/light_0/sweep_u8
+# FALLBACK /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/horse6/high_res_subdivide_butterfly_3/light_0/sweep_u14
+# FALLBACK /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/horse7/high_res_subdivide_butterfly_3/light_0/sweep_u8

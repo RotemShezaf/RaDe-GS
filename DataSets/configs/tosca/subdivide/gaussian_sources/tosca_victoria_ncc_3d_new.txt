@@ -1,0 +1,10 @@
+# victoria saved sweeps (Phase-1 NEW-pose quality, 2026-06-24)
+# SAVE=passes soft bars (PSNR>=36.0, Chamfer<=0.13, MSD<=0.2); FALLBACK=borderline best-of-shape (commented)
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria1/high_res_subdivide_butterfly_3/light_0/sweep_u15
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria10/high_res_subdivide_butterfly_3/light_0/sweep_u15
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria12/high_res_subdivide_butterfly_3/light_0/sweep_u15
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria17/high_res_subdivide_butterfly_3/light_0/sweep_u15
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria24/high_res_subdivide_butterfly_3/light_0/sweep_u15
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria25/high_res_subdivide_butterfly_3/light_0/sweep_u15
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria4/high_res_subdivide_butterfly_3/light_0/sweep_u15
+# FALLBACK /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria7/high_res_subdivide_butterfly_3/light_0/sweep_u15

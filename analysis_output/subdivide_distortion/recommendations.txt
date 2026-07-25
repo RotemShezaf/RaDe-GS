@@ -1,0 +1,14 @@
+√3 subdivision distortion analysis — TOSCA high-res meshes
+======================================================================
+
+Distortion is one-sided Hausdorff (subdivided→original surface)
+normalized by the mesh bounding-box diagonal.
+
+Per-step averages:
+  steps=0  avg_V=32,682  avg_haus_mean/diag=0.0000%  max_haus_max/diag=0.0000%  avg_edge_cv=0.883
+  steps=1  avg_V=97,594  avg_haus_mean/diag=0.0031%  max_haus_max/diag=1.0071%  avg_edge_cv=0.849
+  steps=2  avg_V=292,333  avg_haus_mean/diag=0.0068%  max_haus_max/diag=1.0033%  avg_edge_cv=1.043
+  steps=3  avg_V=876,547  avg_haus_mean/diag=0.0073%  max_haus_max/diag=0.9882%  avg_edge_cv=1.163
+  steps=4  avg_V=2,629,190  avg_haus_mean/diag=0.0076%  max_haus_max/diag=0.9996%  avg_edge_cv=1.284
+
+No step count meets both ≥700k average vertices and worst-case Hausdorff < 0.5% of diagonal.  Pick by per-shape analysis.

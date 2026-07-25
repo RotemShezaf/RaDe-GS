@@ -1,0 +1,3 @@
+# Gaussian output paths for TOSCA wolf - blue_texture, butterfly ω=0.4-subdivide, light_0
+# 1 pose(s) available in high_res
+TrainData/TOSCA/SyntheticColmapData/blue_texture/wolf0/high_res_subdivide_butterfly_4/light_0/output

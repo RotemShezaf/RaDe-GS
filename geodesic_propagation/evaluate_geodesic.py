@@ -38,7 +38,8 @@ from geodesic_propagation.input_builder import GaussianInputBuilder
 def load_gaussian_data(
     gaussian_output: Path,
     iteration: Optional[int] = None,
-    load_sh: bool = False
+    load_sh: bool = False,
+    sdf_filename: Optional[str] = None,
 ) -> Dict:
     """
     Load Gaussian splat data from output folder.
@@ -74,13 +75,23 @@ def load_gaussian_data(
         if dc is not None:
             sh_features = dc.reshape(dc.shape[0], -1)  # (N, 3)
     
-    return {
+    result = {
         'positions': gaussian_data.get_xyz(),
         'scales': gaussian_data.get_scaling(),
         'rotations': gaussian_data.get_rotation(),
         'opacities': gaussian_data.get_opacity(),
         'sh_features': sh_features,
     }
+
+    if sdf_filename is not None:
+        from DataSets.utils.training_patches_helpers import load_sdf_values
+        result['sdfs'] = load_sdf_values(
+            gaussian_output,
+            iteration=iteration,
+            filename=sdf_filename,
+        )
+
+    return result
 
 
 def load_ground_truth(
@@ -195,6 +206,7 @@ def run_evaluation(
     verbose: bool = True,
     refine_passes: int = 0,
     dataset_config: Optional[str] = None,
+    sdf_filename: Optional[str] = None,
 ) -> Dict:
     """
     Run complete geodesic propagation evaluation.
@@ -225,7 +237,7 @@ def run_evaluation(
         print("\n" + "=" * 60)
         print("Loading Gaussian data...")
     
-    gaussian_data = load_gaussian_data(gaussian_output, iteration, load_sh=True)
+    gaussian_data = load_gaussian_data(gaussian_output, iteration, load_sh=True, sdf_filename=sdf_filename)
     positions = gaussian_data['positions']
     
     if verbose:
@@ -245,36 +257,13 @@ def run_evaluation(
         print("\n" + "=" * 60)
         print("Creating propagator...")
     
-    # Read KNN parameters from dataset config if available
-    ds_knn = {}
-    if dataset_config is not None:
-        ds_path = Path(dataset_config)
-        if ds_path.exists():
-            with open(ds_path) as _f:
-                ds_knn = yaml.safe_load(_f) or {}
-    
-    _n_neighbors = ds_knn.get('n_neighbors', n_neighbors)
-    _use_mahalanobis = ds_knn.get('use_mahalanobis', use_mahalanobis)
-    _adaptive_target_ring = ds_knn.get('adaptive_target_ring', None)
-    _adaptive_target_neighbors = ds_knn.get('adaptive_target_neighbors', None)
-    _adaptive_k_boost = ds_knn.get('adaptive_k_boost', 20)
-    _adaptive_max_mean_cut = ds_knn.get('adaptive_max_mean_cut', 0)
-    _adaptive_max_steps = ds_knn.get('adaptive_max_steps', 12)
-
     propagator = create_propagator(
         model_path=str(model_path),
         gaussian_data=gaussian_data,
         dataset_config=dataset_config,
-        n_neighbors=_n_neighbors,
-        use_mahalanobis=_use_mahalanobis,
         ring=ring,
         device=device,
         verbose=verbose,
-        adaptive_target_ring=_adaptive_target_ring,
-        adaptive_target_neighbors=_adaptive_target_neighbors,
-        adaptive_k_boost=_adaptive_k_boost,
-        adaptive_max_mean_cut=_adaptive_max_mean_cut,
-        adaptive_max_steps=_adaptive_max_steps,
     )
     
     # Run propagation
@@ -293,10 +282,25 @@ def run_evaluation(
         distances = propagator.propagate(source_indices)
     
     propagation_time = time.time() - start_time
-    
+
     if verbose:
         print(f"\nPropagation completed in {propagation_time:.2f} seconds")
-    
+
+    # Mask out bad-SDF points (inf/nan SDF) — these were unreliable inputs to the
+    # propagator and must be excluded from the report. Overwrite their predicted
+    # distances with inf so downstream metrics/valid_mask filtering picks them up.
+    bad_sdf_mask = None
+    sdfs = gaussian_data.get('sdfs') if isinstance(gaussian_data, dict) else None
+    if sdfs is not None:
+        bad_sdf_mask = ~np.isfinite(np.asarray(sdfs).reshape(-1))
+        if bad_sdf_mask.any():
+            n_bad = int(bad_sdf_mask.sum())
+            n_visited_bad = int((bad_sdf_mask & np.isfinite(distances)).sum())
+            distances[bad_sdf_mask] = np.inf
+            if verbose:
+                print(f"bad-SDF overwrite: marked {n_bad}/{len(distances)} points as inf "
+                      f"({n_visited_bad} had been visited) — excluded from report")
+
     # Get propagation stats
     stats = propagator.get_propagation_stats()
     
@@ -458,6 +462,11 @@ def main():
         help='Skip PLY export'
     )
     parser.add_argument(
+        '--sdf_filename', type=str, default=None,
+        help='SDF PLY filename to load (e.g. centers_sdf_mode_a_k2_rec.ply). '
+             'Auto-resolved from dataset config sdf_ply_filename if not given.'
+    )
+    parser.add_argument(
         '--quiet', action='store_true',
         help='Reduce output verbosity'
     )
@@ -494,6 +503,23 @@ def main():
         if ds_cfg.get('dataset_config'):
             _dataset_config = ds_cfg['dataset_config']
             print(f'    [auto-resolve] dataset_config = {_dataset_config}')
+
+    # Also try to resolve dataset_config from the model checkpoint companion YAML
+    if _dataset_config is None and args.model_path:
+        try:
+            from geodesic_propagation.utils.model_handler import ModelHandler
+            _mh = ModelHandler(model_path=args.model_path)
+            _ds_cfg_from_ckpt = _mh.get_dataset_config_path()
+            if _ds_cfg_from_ckpt:
+                _dataset_config = _ds_cfg_from_ckpt
+                print(f'    [auto-resolve] dataset_config = {_dataset_config} (from checkpoint YAML)')
+            if args.ring == 2:
+                _ring_from_ckpt = _mh.get_ring()
+                if _ring_from_ckpt:
+                    args.ring = _ring_from_ckpt
+                    print(f'    [auto-resolve] ring = {args.ring} (from checkpoint YAML)')
+        except Exception:
+            pass
     
     # Auto-resolve source_indices from GT geodesic data
     if args.source_indices is None:
@@ -523,12 +549,25 @@ def main():
     
     # Handle Mahalanobis flag
     use_mahalanobis = not args.no_mahalanobis
-    
+
+    # Auto-resolve sdf_filename from the dataset config when the model uses sdf
+    sdf_filename = args.sdf_filename
+    if sdf_filename is None and _dataset_config:
+        try:
+            with open(_dataset_config) as _f:
+                _ds_cfg = yaml.safe_load(_f) or {}
+            _attrs = _ds_cfg.get('attributes', [])
+            if 'sdf' in _attrs:
+                sdf_filename = _ds_cfg.get('sdf_ply_filename', 'centers_sdf_mode_a_k2_rec.ply')
+                print(f'    [auto-resolve] sdf_filename = {sdf_filename}')
+        except Exception:
+            pass
+
     # Build structured output directory from model + gaussian paths
     output_dir = build_eval_output_dir(
         args.output_dir, args.model_path, args.gaussian_output
     )
-    
+
     # Run evaluation
     results = run_evaluation(
         model_path=Path(args.model_path),
@@ -546,6 +585,7 @@ def main():
         verbose=not args.quiet,
         refine_passes=args.refine_passes,
         dataset_config=_dataset_config,
+        sdf_filename=sdf_filename,
     )
     
     # Print final metrics

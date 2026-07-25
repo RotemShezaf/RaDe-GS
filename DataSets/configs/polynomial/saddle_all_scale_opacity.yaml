@@ -73,3 +73,6 @@ dataset:
     - "Negative Gaussian curvature"
     - "15 Gaussian outputs (3 levels × 5 lights)"
     - "Attributes: xyz + scale + opacity"
+
+# Use old normalization: max_dist from the predicted point (origin)
+normalize_from_center: false

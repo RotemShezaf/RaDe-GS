@@ -201,6 +201,71 @@ def process_mesh_file(mat_file, output_dir, resolution, copy_image=True):
         return False, 0, 0, 0.0
 
 
+def process_off_file(off_file, output_dir, resolution='high_res'):
+    """Process a single high-res ``.off`` mesh (TOSCA matlab/high_res_off_files)
+    into the same ``processed/<shape>/`` layout as the .mat path: mesh + computed
+    (angle-weighted geometric) vertex normals embedded in the PLY, point cloud,
+    normals PLY, and metadata. Returns ``(ok, n_verts, n_faces, mean_arc)``."""
+    off_file = Path(off_file)
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        m = trimesh.load(str(off_file), process=False)
+        if isinstance(m, trimesh.Scene):
+            m = trimesh.util.concatenate(tuple(m.geometry.values()))
+        vertices = np.asarray(m.vertices, dtype=np.float64)
+        faces = np.asarray(m.faces, dtype=np.int64)
+        mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+        normals = mesh.vertex_normals          # angle-weighted geometric (robust, no spikes)
+        mean_arc_length = compute_mean_arc_length(mesh)
+        mesh_filename = output_dir / f"mesh_{resolution}_arc{mean_arc_length:.6f}.ply"
+        mesh.export(mesh_filename)             # includes nx,ny,nz (vertex_normals cached)
+        trimesh.PointCloud(vertices=vertices).export(
+            output_dir / f"pointcloud_{resolution}_arc{mean_arc_length:.6f}.ply")
+        trimesh.PointCloud(vertices=vertices, normals=normals).export(
+            output_dir / f"normals_{resolution}_arc{mean_arc_length:.6f}.ply")
+        with open(output_dir / f"metadata_{resolution}.txt", 'w') as f:
+            f.write(f"Shape: {off_file.stem}\n")
+            f.write(f"Resolution: {resolution}\n")
+            f.write(f"Source: {off_file.name} (high_res_off_files)\n")
+            f.write(f"Total Vertices: {len(vertices)}\n")
+            f.write(f"Total Faces: {len(faces)}\n")
+            f.write(f"Mean Arc Length: {mean_arc_length:.6f}\n")
+            f.write(f"Mesh File: {mesh_filename.name}\n")
+        return True, len(vertices), len(faces), mean_arc_length
+    except Exception as e:
+        print(f"Error processing {off_file}: {e}")
+        return False, 0, 0, 0.0
+
+
+def preprocess_off_high_res(off_dir, output_dir, resolution='high_res',
+                            remove_existing_high=True):
+    """Process every ``<shape>.off`` in ``off_dir`` into ``output_dir/<shape>/`` as
+    the ``resolution`` (default high_res) mesh. If ``remove_existing_high``, stale
+    ``mesh/pointcloud/normals_high_res_arc*.ply`` are removed first so each shape
+    has exactly ONE high-res mesh (avoids duplicate arc-tagged files)."""
+    off_dir = Path(off_dir); output_dir = Path(output_dir)
+    off_files = sorted(off_dir.glob("*.off"))
+    print(f"[off] processing {len(off_files)} high-res .off files from {off_dir}")
+    ok = fail = 0
+    for off in tqdm(off_files):
+        shape = off.stem
+        sd = output_dir / shape
+        sd.mkdir(parents=True, exist_ok=True)
+        if remove_existing_high:
+            # remove ONLY the base high-res arc files; NEVER the *_subdivide_* meshes
+            # (those are used by the legacy/Gaussian tracks).
+            for pat in (f"mesh_{resolution}_arc*.ply", f"pointcloud_{resolution}_arc*.ply",
+                        f"normals_{resolution}_arc*.ply"):
+                for old in sd.glob(pat):
+                    if "subdivide" not in old.name:
+                        old.unlink()
+        success, nv, nf, _ = process_off_file(off, sd, resolution=resolution)
+        ok += success; fail += (not success)
+    print(f"[off] done: {ok} ok, {fail} failed -> {output_dir}")
+    return ok, fail
+
+
 def preprocess_tosca_dataset(matlab_dir, output_dir, resolutions=['high_res', 'low_res']):
     """Preprocess entire TOSCA dataset.
     
@@ -355,8 +420,29 @@ def main():
         default=['high_res', 'low_res'],
         help='Resolutions to process (default: high_res low_res)'
     )
-    
+    parser.add_argument(
+        '--off_dir',
+        type=str,
+        default=None,
+        help='If set, process high-res .off meshes from this dir (e.g. '
+             'TrainData/TOSCA/matlab/high_res_off_files) into processed/<shape>/ '
+             'as the high_res mesh, INSTEAD of the .mat path.'
+    )
+
     args = parser.parse_args()
+
+    # .off high-res mode
+    if args.off_dir is not None:
+        off_dir = Path(args.off_dir)
+        if not off_dir.is_absolute():
+            off_dir = project_root / off_dir
+        output_dir = Path(args.output_dir)
+        if not output_dir.is_absolute():
+            output_dir = project_root / output_dir
+        if not off_dir.exists():
+            print(f"Error: off_dir not found: {off_dir}"); sys.exit(1)
+        preprocess_off_high_res(off_dir, output_dir, resolution='high_res')
+        return
     
     # Convert to absolute paths
     matlab_dir = Path(args.matlab_dir)

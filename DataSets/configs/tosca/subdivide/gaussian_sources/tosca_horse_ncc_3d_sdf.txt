@@ -1,0 +1,5 @@
+# Gaussian output paths for TOSCA horse - ncc_3d_texture, butterfly ω=0.4-subdivide
+# SDF variant: only paths with valid centers_sdf_mode_a_k2_rec.ply
+# 2 shape(s): horse0, horse10  |  2 output(s)
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/horse0/high_res_subdivide_butterfly_3/light_0/sweep_u8
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/horse10/high_res_subdivide_butterfly_3/light_0/sweep_u14

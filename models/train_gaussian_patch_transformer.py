@@ -172,11 +172,56 @@ def create_dataloaders(args, dataset_config):
         dataset, [train_size, val_size], generator=generator
     )
 
+    # Build a deterministic-only val dataset so val metrics are not polluted by
+    # stochastic transforms (SparseContextDropout, augmentation).
+    # Loaded EAGER (lazy_loading=False): the patch files live on NFS, and mmap
+    # validation issued a random-access network read per __getitem__ — the
+    # "disk call" cost that dominates when several jobs share a node's NFS
+    # bandwidth. Eager loads the ring once (sequential read) into RAM, after
+    # which every val fetch is a pure in-memory index. Cost is one extra ring
+    # copy in RAM (train already holds one); fine on the large-RAM GPU nodes.
+    # Only applied when there is no post-split subsetting (otherwise val_ds.indices
+    # refer to a Subset view, not the full dataset).
+    _STOCHASTIC_TRANSFORM_NAMES = {
+        'SparseContextDropout',
+        'GaussianPatchRandomRotation',
+        'GaussianPatchSurfacePerturb',
+        'GeodesicNoiseAugmentation',
+    }
+    if not need_subset:
+        _transforms_cfg = getattr(args, 'transforms', None) or []
+        _val_transforms_cfg = [
+            t for t in _transforms_cfg
+            if t.get('name') not in _STOCHASTIC_TRANSFORM_NAMES
+        ]
+        val_transform = build_transforms(
+            _val_transforms_cfg or None, attributes=attributes, mask_constant=mask_constant
+        )
+        print(
+            f"\nVal dataset: stochastic transforms removed "
+            f"({[t['name'] for t in _transforms_cfg if t.get('name') in _STOCHASTIC_TRANSFORM_NAMES]}), "
+            f"lazy_loading=False (eager, in-RAM — no per-item NFS reads)"
+        )
+        val_dataset = DatasetClass(
+            **{config_kwarg: args.dataset_config},
+            attributes=attributes,
+            ring=args.ring,
+            use_r1_min=args.use_r1_min,
+            transform=val_transform,
+            lazy_loading=False,
+        )
+        val_ds = torch.utils.data.Subset(val_dataset, val_ds.indices)
+
     loader_kwargs = dict(
         batch_size=args.batch_size,
         num_workers=args.num_workers,
         pin_memory=True,
         collate_fn=collate_fn,
+        # Avoid re-forking workers at every epoch; each fork would re-trigger
+        # COW page-breaking on the large eager-loaded tensors and balloon RSS.
+        persistent_workers=args.num_workers > 0,
+        # Modest prefetch reduces RAM pressure compared to PyTorch's default (2).
+        prefetch_factor=2 if args.num_workers > 0 else None,
     )
 
     train_loader = DataLoader(train_ds, shuffle=True, **loader_kwargs)
@@ -208,7 +253,13 @@ def main():
     attributes = [a for a in attributes if not a.startswith('_')]
     use_mahalanobis = dataset_config.get("use_mahalanobis", False)
     method = "mahalanobis" if use_mahalanobis else "euclidean"
-    max_neighbors = dataset_config["ring_size_mapping"][method][args.ring]
+    # MODEL cap (transformer seq-len). Task 3: model_ring_size_mapping (opt-in) sizes
+    # the model to the reduced neighbour count; absent ⇒ the saved ring_size_mapping.
+    _model_map = dataset_config.get("model_ring_size_mapping")
+    if _model_map and method in _model_map and args.ring in _model_map[method]:
+        max_neighbors = _model_map[method][args.ring]
+    else:
+        max_neighbors = dataset_config["ring_size_mapping"][method][args.ring]
 
     # Resolve point_attributes
     point_attributes = args.point_attributes  # None | [] | list-of-strings
@@ -251,6 +302,8 @@ def main():
         attention_type=args.attention_type,
         decoder_depth=args.decoder_depth,
         use_cls_token=args.use_cls_token,
+        sort_by=getattr(args, "sort_by", None),
+        geo_center_mode=getattr(args, "geo_center_mode", "zero"),
     )
     model.print_model_info()
 
@@ -327,6 +380,36 @@ def main():
             start_epoch = trainer.current_epoch + 1
             logger.info(f"  Resumed from epoch {trainer.current_epoch + 1}")
             logger.info(f"  Best val MAE so far: {trainer.best_val_mae:.6f}")
+
+            # ── Rebuild LR scheduler so cosine T_max covers only the
+            # remaining epochs.  load_checkpoint restored the optimizer LR
+            # (eta_min from the previous run) and the OLD scheduler state,
+            # which had a smaller T_max — leaving it in place causes
+            # CosineAnnealingLR to oscillate the LR back up toward base_lr
+            # past its old T_max (PyTorch does not clamp).  We rebuild the
+            # scheduler from scratch with a fresh T_max, anchored to the
+            # current optimizer LR as the new base_lr.
+            remaining_epochs = max(1, args.num_epochs - start_epoch)
+            # Use resume_learning_rate if provided (Phase 2 warm restart),
+            # otherwise fall back to the LR saved in the checkpoint.
+            resume_lr = getattr(args, "resume_learning_rate", None)
+            current_lr = resume_lr if resume_lr is not None else float(optimizer.param_groups[0]['lr'])
+            for g in optimizer.param_groups:
+                g['lr'] = current_lr
+                g['initial_lr'] = current_lr
+            new_cosine = torch.optim.lr_scheduler.CosineAnnealingLR(
+                optimizer,
+                T_max=remaining_epochs,
+                eta_min=args.min_learning_rate,
+            )
+            scheduler = new_cosine
+            trainer.scheduler = new_cosine
+            logger.info(
+                f"  Rebuilt scheduler: CosineAnnealingLR T_max={remaining_epochs}, "
+                f"base_lr={current_lr:.2e}, eta_min={args.min_learning_rate:.2e}"
+                + (" [resume_learning_rate override]" if resume_lr is not None else " [from checkpoint]")
+            )
+
             # Restore early-stopping counter from history if available
             if early_stopping is not None and trainer.history.get("val_mae"):
                 val_maes = trainer.history["val_mae"]

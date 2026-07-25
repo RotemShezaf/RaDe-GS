@@ -88,3 +88,6 @@ dataset:
     - "Multiple surface types for generalization"
     - "Positive, negative, and mixed curvature surfaces"
     - "Weighted sampling for balanced training"
+
+# Use old normalization: max_dist from the predicted point (origin)
+normalize_from_center: false

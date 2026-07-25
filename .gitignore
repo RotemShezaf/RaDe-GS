@@ -12,7 +12,7 @@ utils/__pycache__
 *.egg-info
 debug*
 dtu_eval/Offical_DTU_Dataset
-train*.sh
+/train*.sh
 submodules/diff-gaussian-rasterization-org
 snapshot_fw.dump
 snapshot_bw.dump
@@ -59,3 +59,25 @@ test_analysis_scripts/
 .clangd
 debug_depth*.py
 .nfs*
+
+# --- 2026-07-25 cleanup: junk + heavy generated artifacts ---
+# Random-named temp blobs quarantined from repo root (safe to delete)
+/_junk_blobs/
+# Root diagnostic/log dirs (_mmp_logs, _validation_remesh, _sphere_*_logs, ...)
+/_*/
+# Generated evaluation outputs (rebuildable; many GB)
+/geodesic_propagation/eval_output/
+/geodesic_propagation/eval_propagation_debug/
+# Reference papers (heavy binaries; re-add with git add -f if wanted)
+/RaDe_Gs.pdf
+/geodesic_propagation/2602.22275v1.pdf
+# NotebookLM browser profile: contains Google AUTH SESSION - never commit
+report_presentation/.notebooklm/
+# Generated NotebookLM artifacts + editor backups
+report_presentation/**/notebooklm_artifacts/
+report_presentation/**/*BACKUP*
+# Rebuildable report/deck binaries (build_docx_v7.py / edit_pptx_v7.py + soffice)
+report_presentation/**/*.pptx
+report_presentation/**/*.docx
+report_presentation/**/*.pdf
+report_presentation/**/*.m4a

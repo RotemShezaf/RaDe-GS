@@ -18,6 +18,61 @@ import os
 import sys
 from GenerateData.utils.lighting import get_lighting_config
 
+
+def _adjust_eye_to_fit_mesh(
+    eye: np.ndarray,
+    target: np.ndarray,
+    vertices: np.ndarray,
+    half_fov_v: float,
+    half_fov_h: float,
+    margin: float = 0.02,
+    z_near: float = 0.25,
+) -> np.ndarray:
+    """Move the eye along (eye - target) to the smallest radius such that
+    every mesh vertex projects strictly inside the image frame.
+
+    Geometry: with eye = target + r * d (d = normalized eye-target dir) and the
+    camera looking at ``target``, for each vertex v with
+        s = (v - target) . d                  (signed depth-shift toward camera)
+        x = (v - target) . right
+        y = (v - target) . up
+    the camera-space depth is z_cam = r - s and the projection bounds give
+        r >= s + |x| / tan(half_fov_h * (1 - margin))
+        r >= s + |y| / tan(half_fov_v * (1 - margin))
+        r >= s + z_near
+    The returned eye is target + r_min * d (always >= z_near in front of mesh).
+    """
+    d = eye - target
+    nrm = np.linalg.norm(d)
+    if nrm < 1e-9:
+        return eye
+    d = d / nrm
+
+    # Build an orthonormal camera basis (right, up) perpendicular to d.
+    world_up = np.array([0.0, 1.0, 0.0])
+    if abs(np.dot(d, world_up)) > 0.999:
+        world_up = np.array([1.0, 0.0, 0.0])
+    right = np.cross(d, world_up)
+    right /= np.linalg.norm(right) + 1e-12
+    up = np.cross(right, d)
+    up /= np.linalg.norm(up) + 1e-12
+
+    diff = vertices - target[None, :]
+    s = diff @ d
+    x = np.abs(diff @ right)
+    y = np.abs(diff @ up)
+
+    tan_h = math.tan(half_fov_h * (1.0 - margin))
+    tan_v = math.tan(half_fov_v * (1.0 - margin))
+    r_required = np.maximum.reduce([
+        s + x / max(tan_h, 1e-9),
+        s + y / max(tan_v, 1e-9),
+        s + z_near,
+    ])
+    r_min = float(r_required.max())
+    return target + r_min * d
+
+
 def _sample_points(mesh: o3d.geometry.TriangleMesh, thresh: Optional[float], seed: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Sample exact mesh vertices using radius-based thinning for uniform distribution.
     
@@ -148,8 +203,10 @@ def _render_images_open3d(mesh: o3d.geometry.TriangleMesh, centers: np.ndarray, 
     # Add geometry once
     renderer.scene.add_geometry("mesh", mesh, material)
     
-    # Set camera intrinsics once
-    intrinsic = o3d.camera.PinholeCameraIntrinsic(
+    # Set camera intrinsics once. All cameras share the same intrinsics
+    # (single CAMERA_ID per shape) which keeps the COLMAP file compact and
+    # downstream multi-view code consistent.
+    intrinsic_orbit = o3d.camera.PinholeCameraIntrinsic(
         width=width,
         height=height,
         fx=fx,
@@ -157,7 +214,7 @@ def _render_images_open3d(mesh: o3d.geometry.TriangleMesh, centers: np.ndarray, 
         cx=cx,
         cy=cy
     )
-    renderer.setup_camera(intrinsic, np.eye(4))
+    renderer.setup_camera(intrinsic_orbit, np.eye(4))
     
     # Debug mesh before rendering
     print(f"Mesh has {len(mesh.vertices)} vertices, {len(mesh.triangles)} triangles")
@@ -262,7 +319,45 @@ def _render_images_open3d(mesh: o3d.geometry.TriangleMesh, centers: np.ndarray, 
         setup_lighting_for_group(-1)  # Default lighting
         last_group = None
 
+    # Pre-compute mesh vertex array & per-axis half-FOVs for --adjust mode.
+    use_adjust = bool(getattr(args, 'adjust', False))
+    mesh_vertices_np = np.asarray(mesh.vertices, dtype=np.float64)
+    half_fov_v = math.radians(args.vertical_fov / 2.0)
+    aspect = width / height
+    half_fov_h = math.atan(math.tan(half_fov_v) * aspect)
+    adjust_margin = float(getattr(args, 'adjust_margin', 0.02))
+    if use_adjust:
+        print(f"\n📐 PER-IMAGE RADIUS ADJUSTMENT enabled (margin={adjust_margin:.3f})")
+
+    # ``surface_bubble`` cameras (when active) are placed close to the surface
+    # at a constant standoff and MUST NOT be ``--adjust``-pushed back to fit
+    # the entire mesh — that would undo the close-range placement. The
+    # orchestrator advertises the cap via ``args._adjust_skip_after``; values
+    # at and beyond that index skip --adjust. By default (legacy orbit) the
+    # cap is len(centers) so every camera is adjusted.
+    adjust_skip_after = int(getattr(args, '_adjust_skip_after', len(centers)))
+
+    # Storage for the eyes actually used (so the COLMAP extrinsics reflect the
+    # per-image adjusted radius rather than the originally-sampled centers).
+    centers = np.asarray(centers, dtype=np.float64).copy()
+    targets = np.asarray(targets, dtype=np.float64)
+
     for idx, (eye, target) in enumerate(zip(centers, targets), start=1):
+        # Per-image radius adjustment: pull/push the eye along (eye - target)
+        # so the mesh fits the frame as tightly as possible. Skipped for
+        # close-range bubble cameras (see ``adjust_skip_after`` above).
+        if use_adjust and (idx - 1) < adjust_skip_after:
+            eye_adj = _adjust_eye_to_fit_mesh(
+                eye=np.asarray(eye, dtype=np.float64),
+                target=np.asarray(target, dtype=np.float64),
+                vertices=mesh_vertices_np,
+                half_fov_v=half_fov_v,
+                half_fov_h=half_fov_h,
+                margin=adjust_margin,
+            )
+            centers[idx - 1] = eye_adj
+            eye = eye_adj
+
         # Update lighting if using appearance variation
         if use_decoupled_appearance:
             # Get the lighting group for this view (using shuffled assignment)
@@ -276,8 +371,23 @@ def _render_images_open3d(mesh: o3d.geometry.TriangleMesh, centers: np.ndarray, 
                 setup_lighting_for_group(current_group)
                 last_group = current_group
         
-        # Set the camera pose in the renderer using the c2w matrix
-        renderer.scene.camera.look_at(target, eye, [0,1,0])
+        # Set the camera pose in the renderer using the c2w matrix.
+        # Pick an ``up`` vector that is NOT parallel to the camera forward
+        # direction; otherwise Open3D's look_at returns a degenerate (NaN)
+        # rotation. surface_bubble cameras frequently look straight up/down
+        # along ±Y because their direction follows the surface normal.
+        _fwd = np.asarray(target, dtype=np.float64) - np.asarray(eye, dtype=np.float64)
+        _fwd_n = np.linalg.norm(_fwd)
+        if _fwd_n > 1e-12:
+            _fwd /= _fwd_n
+            _up = np.array([0.0, 1.0, 0.0])
+            if abs(float(np.dot(_fwd, _up))) > 0.99:
+                _up = np.array([0.0, 0.0, 1.0])
+                if abs(float(np.dot(_fwd, _up))) > 0.99:
+                    _up = np.array([1.0, 0.0, 0.0])
+        else:
+            _up = np.array([0.0, 1.0, 0.0])
+        renderer.scene.camera.look_at(target, eye, _up.tolist())
 
         # Get c2w camera ematrix from the renderer
         c2w = np.linalg.inv(renderer.scene.camera.get_view_matrix())
@@ -300,88 +410,116 @@ def _render_images_open3d(mesh: o3d.geometry.TriangleMesh, centers: np.ndarray, 
         min_z = vertices_camera[:, 2].min()
         max_z = vertices_camera[:, 2].max()
         print(f"Camera {idx}: Z range = [{min_z:.4f}, {max_z:.4f}]")
-        assert min_z >= 0.2, f"Camera {idx}: Minimum z value ({min_z:.4f}) is less than 0.2 - mesh too close to camera!"
-        
-        # Render image
-        img = renderer.render_to_image()
-        img_np = np.array(img, dtype=np.float32)
-        
-        # Foreground detection: depth buffer + dilation for edge/shadow pixels.
-        # The depth buffer gives clean interior detection but misses anti-aliased
-        # edge pixels and shadow fringe at silhouettes. Dilating the depth mask
-        # by a few pixels captures those, then we intersect with a permissive
-        # color threshold to avoid extending into true background.
+        # For close-range cameras (e.g. ``surface_bubble``) the camera can
+        # sit inside the mesh's bounding sphere, so some vertices are behind
+        # it (negative z). Skip the global mesh-in-front-of-camera assertion
+        # in that case; the renderer's own near-plane handles back-of-camera
+        # geometry. ``_adjust_skip_after`` flags those cameras.
+        is_close_range = (idx - 1) >= adjust_skip_after
+        if not is_close_range:
+            assert min_z >= 0.2, f"Camera {idx}: Minimum z value ({min_z:.4f}) is less than 0.2 - mesh too close to camera!"
+
+        # ------------------------------------------------------------------
+        # Two-background alpha recovery (replaces the binary depth mask).
+        #
+        # Open3D's offscreen renderer returns a colour image that has already
+        # been alpha-blended with the scene background. With background=black
+        # and a binary depth mask the silhouette inherits a dark anti-aliased
+        # fringe (the "spike" artefacts visible at edges/limbs). To recover
+        # the true non-premultiplied colour and a proper anti-aliased alpha
+        # we render the same view twice — once with a dark bg, once with a
+        # bright bg — then solve, per pixel and per channel:
+        #     img_b  = α · rgb_obj + (1 − α) · BG_b
+        #     img_w  = α · rgb_obj + (1 − α) · BG_w
+        #   ⇒ img_w − img_b = (1 − α) · (BG_w − BG_b)
+        #   ⇒ α       = 1 − mean_c (img_w − img_b) / (BG_w − BG_b)
+        #   ⇒ rgb_obj = (img_b − (1 − α) · BG_b) / α  (where α > eps)
+        #
+        # We measure BG_b / BG_w empirically from a small corner patch (the
+        # mesh never reaches the corners with sane camera placement). This
+        # absorbs any tonemapping / colour management Filament applies to
+        # the clear colour, which would otherwise leave a uniform 18/255
+        # alpha bias across the whole image.
+        # ------------------------------------------------------------------
+        renderer.scene.set_background([0.0, 0.0, 0.0, 1.0])
+        img_b = np.asarray(renderer.render_to_image(), dtype=np.float32)
+        renderer.scene.set_background([1.0, 1.0, 1.0, 1.0])
+        img_w = np.asarray(renderer.render_to_image(), dtype=np.float32)
+
+        # Open3D / Filament output is sRGB-encoded but the alpha blending
+        # happens in *linear* light space, so we must linearise before solving
+        # the un-premultiply equation, and re-encode the result.
+        def _srgb_to_linear(x: np.ndarray) -> np.ndarray:
+            x = x / 255.0
+            return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
+
+        def _linear_to_srgb(x: np.ndarray) -> np.ndarray:
+            x = np.clip(x, 0.0, 1.0)
+            srgb = np.where(x <= 0.0031308, 12.92 * x, 1.055 * (x ** (1.0 / 2.4)) - 0.055)
+            return srgb * 255.0
+
+        lin_b = _srgb_to_linear(img_b)
+        lin_w = _srgb_to_linear(img_w)
+
+        # Empirical bg colour from the four image corners (5x5 patches).
+        def _corner_mean(arr: np.ndarray) -> np.ndarray:
+            h, w = arr.shape[:2]
+            k = max(2, min(5, h // 16, w // 16))
+            patches = np.concatenate([
+                arr[:k, :k].reshape(-1, 3),
+                arr[:k, -k:].reshape(-1, 3),
+                arr[-k:, :k].reshape(-1, 3),
+                arr[-k:, -k:].reshape(-1, 3),
+            ], axis=0)
+            return patches.mean(axis=0)
+
+        bg_b_lin = _corner_mean(lin_b)
+        bg_w_lin = _corner_mean(lin_w)
+        bg_diff_lin = bg_w_lin - bg_b_lin
+        with np.errstate(divide='ignore', invalid='ignore'):
+            scale = np.where(np.abs(bg_diff_lin) > 1e-6, bg_diff_lin, 1.0)
+            one_minus_alpha = ((lin_w - lin_b) / scale[None, None, :]).mean(axis=2)
+        alpha_f = np.clip(1.0 - one_minus_alpha, 0.0, 1.0)
+
+        # Backup foreground from the depth buffer for the safety net.
         depth = np.asarray(renderer.render_to_depth_image(), dtype=np.float32)
-        depth_fg = (depth < 1.0).astype(np.uint8)
-        # Dilate depth mask by 2 pixels to cover edge/shadow fringe
-        #kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-        #dilated_fg = cv2.dilate(depth_fg, kernel, iterations=1)
-        # Only keep dilated pixels that actually have some color (not pure black bg)
-        #has_color = np.sum(img_np , axis=2)>60
-        is_foreground = (depth_fg > 0)# & has_color
-        
-        # CRITICAL: Apply minimum brightness to foreground pixels to prevent completely black regions
-        # This ensures all surface areas are visible for Gaussian splat training
-        min_brightness_255 = 20.0  # Minimum brightness level in 0-255 range (8% of 255 = ~20)
-        
-        # For foreground pixels, ensure minimum brightness while preserving color ratios
-        if is_foreground.any():
-            # Get foreground pixels
-            foreground_rgb = img_np[is_foreground]
-            
-            # Calculate luminance (in 0-255 range)
-            luminance = 0.299 * foreground_rgb[:, 0] + 0.587 * foreground_rgb[:, 1] + 0.114 * foreground_rgb[:, 2]
-            
-            # Find pixels darker than minimum
-            too_dark = luminance < min_brightness_255
-            num_dark = too_dark.sum()
-            
-            if num_dark > 0:
-                if idx == 1:  # Debug first image
-                    print(f"  [BRIGHTNESS CLAMPING] Found {num_dark} dark pixels (below {min_brightness_255:.0f}/255)")
-                    print(f"    Luminance range before: [{luminance[too_dark].min():.2f}, {luminance[too_dark].max():.2f}]")
-                
-                # Boost dark pixels to minimum brightness while preserving color ratios
-                dark_pixels = foreground_rgb[too_dark]
-                dark_lum = luminance[too_dark]
-                
-                # For pixels with some brightness, scale proportionally
-                has_brightness = dark_lum > 0.5  # Small threshold in 0-255 range
-                
-                #if has_brightness.any():
-                #    boost_factors = min_brightness_255 / dark_lum[has_brightness]
-                #    dark_pixels[has_brightness] = np.clip(
-                #        dark_pixels[has_brightness] * boost_factors[:, np.newaxis],
-                #        0, 255
-                #    )
-                
-                # For completely black pixels, set to uniform gray
-                completely_black = ~has_brightness
-                if completely_black.any():
-                    dark_pixels[completely_black] = 0 / 3  # Distribute across RGB
-                
-                # Write back to image
-                foreground_rgb[too_dark] = dark_pixels
-                img_np[is_foreground] = foreground_rgb
-                
-                if idx == 1:  # Debug verification
-                    new_lum = 0.299 * foreground_rgb[too_dark, 0] + 0.587 * foreground_rgb[too_dark, 1] + 0.114 * foreground_rgb[too_dark, 2]
-                    print(f"    Luminance range after:  [{new_lum.min():.2f}, {new_lum.max():.2f}]")
-        
-        # Create ground truth alpha mask
-        alpha_mask = is_foreground.astype(np.uint8) * 255
-        
-        # Convert to uint8 for image saving
-        img_np_uint8 = np.clip(img_np, 0, 255).astype(np.uint8)
-        
-        # Create RGBA image by adding alpha channel
+        depth_fg = depth < 1.0
+
+        eps = 4.0 / 255.0
+        rgb_obj_lin = np.zeros_like(lin_b)
+        valid = alpha_f > eps
+        # Subtract the contribution of the dark background from img_b (linear),
+        # then un-premultiply.
+        lin_b_unbg = lin_b - (1.0 - alpha_f[..., None]) * bg_b_lin[None, None, :]
+        rgb_obj_lin[valid] = lin_b_unbg[valid] / alpha_f[valid, None]
+        rgb_obj_lin = np.clip(rgb_obj_lin, 0.0, 1.0)
+        rgb_obj = _linear_to_srgb(rgb_obj_lin)
+
+        # Clamp sub-noise alpha to zero: ~1-2/255 spurious values appear in
+        # true-bg regions due to per-channel quantisation in the dual render
+        # difference. Without this, the saved mask has thousands of α=1/2
+        # pixels with rgb=0 polluting the silhouette.
+        alpha_clean = np.where(alpha_f >= eps, alpha_f, 0.0)
+
+        # Final foreground includes anti-aliased α plus the depth safety net.
+        is_foreground = depth_fg | (alpha_clean > 0.0)
+        alpha_mask = (alpha_clean * 255.0).astype(np.uint8)
+        # Force opacity on depth-foreground pixels missed by the alpha solve.
+        alpha_mask[depth_fg & (alpha_mask == 0)] = 255
+        # Drop colour where alpha is zero so RGBA stays consistent.
+        rgb_obj[alpha_clean == 0.0] = 0.0
+
+        img_np = rgb_obj
+        img_np_uint8 = np.clip(img_np, 0.0, 255.0).astype(np.uint8)
+
+        # Create RGBA image with the recovered straight (non-premultiplied) RGB
         img_rgba = np.dstack([img_np_uint8, alpha_mask])
-        
+
         # Debug first image
         if idx == 1:
             print(f"First image stats: shape={img_np.shape}, range=[{img_np.min():.4f}, {img_np.max():.4f}], mean={img_np.mean():.4f}")
-            print(f"Alpha mask coverage: {is_foreground.mean()*100:.2f}% foreground")
-            if img_np.mean() > 0.9 or img_np.mean() < 0.1:
+            print(f"  bg_b(srgb)={(bg_b_lin*255).round(2)}  bg_w(srgb)={(bg_w_lin*255).round(2)}  fg-coverage(α>eps): {(alpha_f > eps).mean()*100:.2f}%")
+            if img_np.mean() > 250 or img_np.mean() < 1:
                 print("WARNING: Image appears blank/uniform - mesh may not be visible!")
         
         # Save as PNG with alpha channel to preserve the mask

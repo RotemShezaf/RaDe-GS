@@ -1,0 +1,94 @@
+# Multi-source configuration combining ALL polynomial surfaces (new_dataset_1_source)
+#
+# Based on: DataSets/configs/polynomial/new_data_4_sources/combined_polynomial_all.yaml
+#
+# Changes:
+#   - num_sources: 1 (single geodesic source)
+#   - output_dir paths updated to new_dataset_1_source/
+
+dataset_class: CombinedGaussianPatchDataset
+
+output_dir: "TrainData/datasets/gaussian_patches/new_dataset_1_source/combined_polynomial_all"
+
+data_sources:
+  - name: "paraboloid_all"
+    gaussian_output: "DataSets/configs/polynomial/gaussian_sources/paraboloid_blue_all.txt"
+    geodesic_data: null
+    output_dir: "TrainData/datasets/gaussian_patches/new_dataset_1_source/paraboloid_all"
+    weight: 1.0
+    iteration: null
+
+  - name: "saddle_all"
+    gaussian_output: "DataSets/configs/polynomial/gaussian_sources/saddle_blue_all.txt"
+    geodesic_data: null
+    output_dir: "TrainData/datasets/gaussian_patches/new_dataset_1_source/saddle_all"
+    weight: 1.0
+    iteration: null
+
+  - name: "hyperbolic_paraboloid_all"
+    gaussian_output: "DataSets/configs/polynomial/gaussian_sources/hyperbolic_paraboloid_blue_all.txt"
+    geodesic_data: null
+    output_dir: "TrainData/datasets/gaussian_patches/new_dataset_1_source/hyperbolic_paraboloid_all"
+    weight: 1.0
+    iteration: null
+
+num_iterations: 1000
+num_sources: 1
+num_train_points: 50
+seed: 42
+
+use_mahalanobis: false
+n_neighbors: 14
+adaptive_target_ring: 3
+adaptive_target_neighbors: 128
+adaptive_k_boost: 24
+adaptive_max_mean_cut: 0.00
+adaptive_max_steps: 10
+normalize_per_patch: true
+
+rings: [ 3]
+
+ring_size_mapping:
+  euclidean:
+    2: 48
+    3: 128
+    4: 512
+  mahalanobis:
+    2: 90
+    3: 250
+    4: 600
+
+attributes:
+  - xyz
+
+add_reverse_ring1_neighbors: true
+normalize_all_neighbors: false
+# Outlier filtering disabled at training time (too aggressive for clean synthetic data)
+disable_outlier_filtering: true
+# When true, overrides disable_outlier_filtering=false at propagation time only.
+# Enable this to activate outlier filtering in input_builder.py during FM propagation
+# if near-source predictions are corrupted by geodesic/Euclidean outlier neighbors.
+eval_outlier_filtering: false
+outlier_max_removal_fraction: 0.03
+outlier_without_pu_r1_clean_multiplier: 4.0
+outlier_without_pu_r1_clean_floor: 3.0
+outlier_without_pu_geo_euc_hard_cap: 50.0
+outlier_without_pu_grad_multiplier: 5.0
+outlier_without_pu_grad_floor: 10.0
+outlier_without_pu_grad_cap: 20.0
+outlier_without_pu_fallback_hard_cap: 20.0
+
+nn_mean: 1
+use_r1_min_val: true
+mask_constant: -20.0
+
+dataset:
+  name: "Combined Polynomial Surfaces (all levels & lights) – new_dataset_1_source"
+  type: "Multi-source"
+  description: "Training examples from all 3 polynomial surfaces, 1 source, no downsampling, normalize_per_patch=true"
+  characteristics:
+    - "Paraboloid: positive curvature (15 outputs)"
+    - "Saddle: negative curvature (15 outputs)"
+    - "HyperbolicParaboloid: mixed curvature (15 outputs)"
+    - "45 total Gaussian outputs for maximum diversity"
+    - "Weighted sampling for balanced training"

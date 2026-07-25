@@ -1,0 +1,75 @@
+# Configuration for HyperbolicParaboloid surface - ALL levels and lighting conditions
+# Variant: new_dataset with FPS downsampling (90% retained)
+#
+# Changes from new_dataset/hyperbolic_paraboloid_all_one_source.yaml:
+#   - num_sources: 4 (multi-source)
+#   - num_iterations: 1500
+#   - fps_downsample_pct: 90 (keep 90% of Gaussians via FPS)
+#   - output_dir: .../new_dataset/hyperbolic_paraboloid_all
+#
+# Usage:
+#   python DataSets/create_gaussian_training_patches.py \
+#       --config DataSets/configs/polynomial/new_dataset/hyperbolic_paraboloid_all.yaml
+
+# Dataset class for loading training data
+dataset_class: GaussianPatchDataset
+
+# Surface type (used by GaussianPatchSurfacePerturb transform)
+surface_type: HyperbolicParaboloid
+
+# Paths
+gaussian_output: "DataSets/configs/polynomial/gaussian_sources/hyperbolic_paraboloid_blue_all.txt"
+geodesic_data: null
+output_dir: "TrainData/datasets/gaussian_patches/new_dataset/hyperbolic_paraboloid_all"
+iteration: null
+
+# FPS downsampling: retain 90% of Gaussians before patch computation
+fps_downsample_pct: 90
+
+# Data generation parameters
+num_iterations: 1500
+num_sources: 4
+num_train_points: 50
+seed: 42
+
+# Near-source oversampling
+near_source_oversample: 0.3
+
+# Neighborhood computation
+use_mahalanobis: false
+n_neighbors: 14
+adaptive_target_ring: 3
+adaptive_target_neighbors: 128
+adaptive_k_boost: 20
+adaptive_max_mean_cut: 0.00
+adaptive_max_steps: 6
+normalize_per_patch: true
+
+# Ring configuration
+rings: [2, 3]
+
+# Ring size mapping
+ring_size_mapping:
+  euclidean:
+    2: 48
+    3: 128
+    4: 512
+  mahalanobis:
+    2: 90
+    3: 250
+    4: 600
+
+# Feature attributes
+attributes:
+  - xyz
+
+# Outlier filtering
+disable_outlier_filtering: true
+
+# Normalization and padding
+nn_mean: 1
+use_r1_min_val: true
+mask_constant: -10.0
+
+# Use old normalization: max_dist from the predicted point (origin)
+normalize_from_center: false

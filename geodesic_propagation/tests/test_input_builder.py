@@ -301,7 +301,9 @@ class TestVisitedFiltering:
         _, _, vm, _ = result
         assert int(vm.sum()) == 3
 
-    def test_no_visited_gives_zero_valid(self, xyz_builder):
+    def test_no_visited_gives_at_most_one_valid(self, xyz_builder):
+        """When no neighbours are visited, create_train_example may promote
+        one beyond-neighbor to valid (zero-valid fallback), so vm.sum() <= 1."""
         visited = np.zeros(xyz_builder.num_points, dtype=bool)
         result = xyz_builder.build_input(
             point_idx=0,
@@ -311,7 +313,7 @@ class TestVisitedFiltering:
         )
         assert result is not None
         _, _, vm, _ = result
-        assert int(vm.sum()) == 0
+        assert int(vm.sum()) <= 1
 
     def test_all_visited_gives_all_valid(self, xyz_builder):
         nbrs = np.array([1, 2, 3, 4, 5])
@@ -409,11 +411,14 @@ class TestBuildInfo:
 # ===========================================================================
 
 class TestCurrentNormalization:
-    def test_per_point_nn_distances_used_when_provided(self, base_data):
+    def test_per_point_nn_distances_used_when_config_allows(self, base_data):
+        """per_point_nn_distances only used when config normalize_per_patch=True."""
         nn_dists = np.full(base_data["n"], 0.5, dtype=np.float32)
+        cfg = _make_config(["xyz"])
+        cfg["normalize_per_patch"] = True
         builder = GaussianInputBuilder(
             positions=base_data["positions"],
-            dataset_config=_make_config(["xyz"]),
+            dataset_config=cfg,
             ring=2,
             normalization_factor=99.0,  # should NOT be used
             per_point_nn_distances=nn_dists,
@@ -445,6 +450,30 @@ class TestCurrentNormalization:
             neighbor_distances=_gdist(builder.num_points, np.array([1, 2, 3]), np.array([1.0, 2.0, 3.0])),
             visited_mask=visited,
         )
+        assert bi["current_normalization"] == pytest.approx(2.5)
+
+    def test_normalize_per_patch_false_ignores_nn_dists(self, base_data):
+        """When config has normalize_per_patch=false, per_point_nn_distances
+        should NOT be used for current_normalization."""
+        nn_dists = np.full(base_data["n"], 0.5, dtype=np.float32)
+        cfg = _make_config(["xyz"])
+        cfg["normalize_per_patch"] = False  # explicit false
+        builder = GaussianInputBuilder(
+            positions=base_data["positions"],
+            dataset_config=cfg,
+            ring=2,
+            normalization_factor=2.5,
+            per_point_nn_distances=nn_dists,
+            device="cpu",
+        )
+        visited = np.ones(base_data["n"], dtype=bool)
+        _, _, _, bi = builder.build_input(
+            point_idx=0,
+            all_neighbor_indices=np.array([1, 2, 3]),
+            neighbor_distances=_gdist(builder.num_points, np.array([1, 2, 3]), np.array([0.5, 1.0, 1.5])),
+            visited_mask=visited,
+        )
+        # Should use normalization_factor=2.5, not nn_dists mean=0.5
         assert bi["current_normalization"] == pytest.approx(2.5)
 
 
@@ -771,6 +800,68 @@ class TestTransformsConfig:
             transforms_config=[{"name": "nonexistent"}],
         )
         assert builder.inference_transforms is dummy_transform
+
+
+# ===========================================================================
+# TestMinInputFromNormalization — min_input from actual normalize_neighborhood
+# ===========================================================================
+
+class TestMinInputFromNormalization:
+    """Verify that build_info['min_input'] comes from the actual
+    normalize_neighborhood call (post-downsampling), not from a pre-computed
+    min(visited_dists)."""
+
+    def test_min_input_is_finite(self, xyz_builder):
+        visited = np.ones(xyz_builder.num_points, dtype=bool)
+        _, _, _, bi = xyz_builder.build_input(
+            point_idx=0,
+            all_neighbor_indices=np.array([1, 2, 3]),
+            neighbor_distances=_gdist(xyz_builder.num_points, np.array([1, 2, 3]), np.array([0.5, 1.0, 1.5])),
+            visited_mask=visited,
+        )
+        assert np.isfinite(bi["min_input"])
+
+    def test_min_input_matches_min_visited_when_no_downsampling(self, xyz_builder):
+        """When #valid <= max_num_nbrs, no downsampling happens and min_input
+        should equal min(visited geodesics)."""
+        visited = np.zeros(xyz_builder.num_points, dtype=bool)
+        nbrs = np.array([1, 2, 3, 4])
+        per_nbr_dists = np.array([3.0, 1.5, 4.0, 2.0])
+        visited[nbrs] = True
+        _, _, _, bi = xyz_builder.build_input(
+            point_idx=0,
+            all_neighbor_indices=nbrs,
+            neighbor_distances=_gdist(xyz_builder.num_points, nbrs, per_nbr_dists),
+            visited_mask=visited,
+        )
+        assert bi["min_input"] == pytest.approx(1.5)
+
+    def test_denormalize_uses_actual_min_input(self, base_data):
+        """Denormalized result should be consistent with the actual min_input
+        from normalize_neighborhood, not a stale pre-computed value."""
+        rng = np.random.RandomState(7)
+        n = 20
+        positions = rng.randn(n, 3).astype(np.float32)
+        builder = GaussianInputBuilder(
+            positions=positions,
+            dataset_config=_make_config(["xyz"], nn_mean=1.0),
+            ring=2,
+            normalization_factor=1.0,
+            device="cpu",
+        )
+        visited = np.ones(n, dtype=bool)
+        nbrs = np.array([1, 2, 3, 4])
+        per_nbr_dists = np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float64)
+        _, _, _, bi = builder.build_input(
+            point_idx=0,
+            all_neighbor_indices=nbrs,
+            neighbor_distances=_gdist(n, nbrs, per_nbr_dists),
+            visited_mask=visited,
+        )
+        # raw_pred=0 should yield result close to min_input
+        result = builder.denormalize_result(0.0, bi)
+        assert result >= bi["min_input"] - 1e-6
+        assert result < bi["min_input"] + 0.5  # should be close, not wildly off
 
 
 if __name__ == "__main__":

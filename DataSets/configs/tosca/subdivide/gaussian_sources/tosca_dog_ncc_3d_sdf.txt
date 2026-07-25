@@ -1,0 +1,5 @@
+# Gaussian output paths for TOSCA dog - ncc_3d_texture, butterfly ω=0.4-subdivide
+# SDF variant: only paths with valid centers_sdf_mode_a_k2_rec.ply
+# 1 shape(s): dog0  |  2 output(s)
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/dog0/high_res_subdivide_butterfly_3/light_0/sweep_u15
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/dog0/high_res_subdivide_butterfly_3/light_0/sweep_u17

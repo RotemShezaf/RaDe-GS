@@ -1,0 +1,125 @@
+#!/bin/bash
+# generate_patches_perlevel.sh — MAXIMALLY-parallel sphere patch gen (sphere_mm_80).
+#
+# One srun per (shape, LEVEL): 80 spheres x 10 levels = 800 small jobs, each computing
+# ONE level's MMP geodesic-from-center with `--geo_threads` threads. All levels run in
+# parallel GLOBALLY, packing into every free CPU slot. Byte-equivalent to per-shape gen:
+# the Stage-1 normalization_factor is per-level (mean_edge_length_per_vertex), so levels
+# are fully independent.
+#
+# The sphere track has ONE selector (gaussian_sources/spheres_all.txt, lines
+# `sphere<i>/level_<N>_v<count>`) and ONE data source (`all/`). After all jobs:
+#   combine_to_all.py  ->  <out_root>/all/gaussian_examples_ring{r}_n<total>.npy (float32)
+#
+# Reservation-aware: pass per-node CPU slot caps via --node_slots "gipdeepX:N ...".
+# Example (gipdeep7=80 free => 10 slots @ 8 threads, +9/12/10):
+#   bash .../generate_patches_perlevel.sh --skip_existing \
+#     --node_slots "gipdeep7:10 gipdeep9:5 gipdeep12:5 gipdeep10:3"
+set -uo pipefail
+ROOT=/home/rotem.shezaf/RaDe-GS
+PY=/home/rotem.shezaf/miniconda3/envs/geo_splat/bin/python
+
+CFG_DIR="$ROOT/DataSets/configs/sphere/mesh_multilevel"
+BASE_CONFIG="$CFG_DIR/_base_geo.yaml"
+SELECTOR="$CFG_DIR/gaussian_sources/spheres_all.txt"
+OUT_ROOT="$ROOT/TrainData/datasets/gaussian_patches/sphere_mm_80"
+PARTS="$OUT_ROOT/_parts"                 # _parts/<shape>/<leveltag>/
+ALL_DIR="$OUT_ROOT/all"                  # final single-file-per-ring dir the loader reads
+COMBINE_PY="$ROOT/scripts/sphere_mesh/patches/combine_to_all.py"
+LOG_DIR="$ROOT/_sphere_patches_logs"
+RINGS=(2 3 4)
+GEO_THREADS=8
+TIME=12:00:00
+SESSION=spherepatch
+DTYPE=float32
+NODE_SLOTS=("gipdeep7:10" "gipdeep9:5" "gipdeep12:5" "gipdeep10:3")   # slots = free_cpu/8
+SHAPES=()
+SKIP_EXISTING=0
+DELETE_PARTS=0
+DO_COMBINE=1
+DRY=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --shapes) shift; while [[ $# -gt 0 && "$1" != --* ]]; do SHAPES+=("$1"); shift; done ;;
+    --node_slots) read -ra NODE_SLOTS <<< "$2"; shift 2 ;;
+    --geo_threads) GEO_THREADS="$2"; shift 2 ;;
+    --rings) read -ra RINGS <<< "$2"; shift 2 ;;
+    --time) TIME="$2"; shift 2 ;;
+    --session) SESSION="$2"; shift 2 ;;
+    --dtype) DTYPE="$2"; shift 2 ;;
+    --skip_existing) SKIP_EXISTING=1; shift ;;
+    --delete_parts) DELETE_PARTS=1; shift ;;
+    --no_combine) DO_COMBINE=0; shift ;;
+    --dry) DRY=1; shift ;;
+    *) echo "unknown arg: $1" >&2; exit 2 ;;
+  esac
+done
+mkdir -p "$LOG_DIR" "$PARTS" "$ALL_DIR"
+
+# ---- build the (shape, leveltag) job list from the single selector ----
+JOBS=()   # each entry = "shape<TAB>leveltag"
+while read -r line; do
+  line="${line%%#*}"; line="$(echo "$line" | xargs)"; [[ -z "$line" ]] && continue
+  shape="${line%%/*}"; tag="${line#*/}"
+  if [[ ${#SHAPES[@]} -gt 0 ]]; then
+    keep=0; for s in "${SHAPES[@]}"; do [[ "$s" == "$shape" ]] && keep=1; done
+    [[ $keep -eq 0 ]] && continue
+  fi
+  JOBS+=("$shape	$tag")
+done < "$SELECTOR"
+echo "[perlevel] ${#JOBS[@]} (shape,level) jobs; geo_threads=$GEO_THREADS; node_slots=[${NODE_SLOTS[*]}]"
+
+# ---- expand node slots into a round-robin schedule ----
+NODEPOOL=()
+for ns in "${NODE_SLOTS[@]}"; do
+  node="${ns%%:*}"; n="${ns##*:}"
+  for ((k=0;k<n;k++)); do NODEPOOL+=("$node"); done
+done
+MAXPAR=${#NODEPOOL[@]}
+echo "[perlevel] total concurrent slots = $MAXPAR (CPUs busy ~= $((MAXPAR*GEO_THREADS)))"
+
+part_done() {  # $1=shape $2=tag : true iff all rings present
+  for r in "${RINGS[@]}"; do
+    compgen -G "$PARTS/$1/$2/gaussian_examples_ring${r}_n*.npy" >/dev/null 2>&1 || return 1
+  done; return 0
+}
+
+if [[ $DRY -eq 1 ]]; then
+  echo "sample jobs:"; for j in "${JOBS[@]:0:3}"; do IFS=$'\t' read -r s t <<< "$j"; echo "  $s / $t"; done
+  echo "  ... (${#JOBS[@]} total)"; exit 0
+fi
+
+WORK=$(mktemp)
+{
+  # NOTE: no `set -u` here — conda's activate references unbound vars.
+  echo 'set -o pipefail'; echo "cd $ROOT"
+  echo 'source $(conda info --base)/etc/profile.d/conda.sh; conda activate geo_splat'
+  i=0
+  for j in "${JOBS[@]}"; do
+    IFS=$'\t' read -r s tag <<< "$j"
+    if [[ $SKIP_EXISTING -eq 1 ]] && part_done "$s" "$tag"; then continue; fi
+    node="${NODEPOOL[$((i % MAXPAR))]}"
+    odir="$PARTS/$s/$tag"; log="$LOG_DIR/${s}__${tag}.log"
+    echo "mkdir -p $odir"
+    echo "srun --nodelist=$node --cpus-per-task=$GEO_THREADS --time=$TIME --job-name=${SESSION}_${s}_${tag} \
+$PY DataSets/create_tosca_training_patches.py --config $BASE_CONFIG \
+--gaussian_output $s/$tag --output_dir $odir --geodesic_n_threads $GEO_THREADS \
+> $log 2>&1 &"
+    echo "while [[ \$(jobs -rp | wc -l) -ge $MAXPAR ]]; do sleep 4; done"
+    i=$((i+1))
+  done
+  echo 'wait'
+  echo "echo PERLEVEL_ALL_DONE > $LOG_DIR/_PERLEVEL_DONE"
+  # ---- POST: combine -> (optional) delete parts, GATED on combine succeeding ----
+  if [[ $DO_COMBINE -eq 1 ]]; then
+    echo "if [[ ! -d $PARTS ]] || [[ -z \"\$(ls -A $PARTS 2>/dev/null)\" ]]; then echo 'ABORT: _parts empty' > $LOG_DIR/_ABORT; exit 1; fi"
+    COMBINE="$PY $COMBINE_PY --parts $PARTS --out $ALL_DIR --rings ${RINGS[*]} --dtype $DTYPE"
+    echo "$COMBINE > $LOG_DIR/_combine.log 2>&1 && echo COMBINE_DONE > $LOG_DIR/_COMBINE_DONE || { echo 'combine FAILED' >> $LOG_DIR/_combine.log; exit 1; }"
+    [[ $DELETE_PARTS -eq 1 ]] && echo "rm -rf $PARTS"
+  fi
+} > "$WORK"
+
+tmux kill-session -t "$SESSION" 2>/dev/null || true
+tmux new-session -d -s "$SESSION" "bash $WORK"
+echo "[perlevel] dispatched in tmux '$SESSION'. logs: $LOG_DIR/  markers: _PERLEVEL_DONE/_COMBINE_DONE"

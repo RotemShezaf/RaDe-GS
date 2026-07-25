@@ -1,0 +1,78 @@
+# Configuration for Paraboloid surface - ALL levels and lighting conditions (new_data_4_sources)
+#
+# Based on: DataSets/configs/polynomial/down_sample_dataset/paraboloid_all.yaml
+# Changes: no FPS downsampling, normalize_per_patch=false, output_dir updated
+
+dataset_class: GaussianPatchDataset
+
+gaussian_output: "DataSets/configs/polynomial/gaussian_sources/paraboloid_blue_all.txt"
+geodesic_data: null
+output_dir: "TrainData/datasets/gaussian_patches/new_data_4_sources/paraboloid_all"
+
+iteration: null
+
+num_iterations: 1500
+num_sources: 4
+num_train_points: 50
+seed: 42
+
+use_mahalanobis: false
+n_neighbors: 14
+adaptive_target_ring: 3
+adaptive_target_neighbors: 128
+adaptive_k_boost: 22
+adaptive_max_mean_cut: 0.00
+adaptive_max_steps: 8
+# --- Recursive KNN (paper KNN_{i,k}, Eq 15; arXiv:2602.22275v1 §5.3) ---
+# Opt-in; takes precedence over adaptive kNN when true. ring-1 = KNN with the
+# small fixed recursive_k (works with use_mahalanobis); `rings` drives the
+# recursion depth i (ring-2 -> KNN_{2,k}, ring-3 -> KNN_{3,k}).
+use_recursive_knn: false
+recursive_k: 6
+recursive_levels: 3
+normalize_per_patch: false
+
+rings: [2, 3]
+
+ring_size_mapping:
+  euclidean:
+    2: 48
+    3: 128
+    4: 512
+  mahalanobis:
+    2: 90
+    3: 250
+    4: 600
+
+attributes:
+  - xyz
+  - _aug_normals
+
+# Outlier filtering (without-pu inference-path filter)
+disable_outlier_filtering: true
+outlier_max_removal_fraction: 0.3
+# Stage 0: ring-1 fold cleaning
+outlier_without_pu_r1_clean_multiplier: 4.0
+outlier_without_pu_r1_clean_floor: 3.0
+# Shared geo/euc hard cap (Stage 0 ring-1 + Stage 3 visited neighbors)
+outlier_without_pu_geo_euc_hard_cap: 50.0
+# Stage 2: gradient threshold
+outlier_without_pu_grad_multiplier: 5.0
+outlier_without_pu_grad_floor: 10.0
+outlier_without_pu_grad_cap: 20.0
+# Fallback hard cap (< 2 ring-1 refs)
+outlier_without_pu_fallback_hard_cap: 20.0
+
+nn_mean: 1
+use_r1_min_val: true
+mask_constant: -5.0
+
+dataset:
+  name: "Paraboloid (all levels & lights) – new_data_4_sources"
+  type: "Polynomial"
+  description: "Training examples for Paraboloid surface, no downsampling, normalize_per_patch=false"
+  characteristics:
+    - "Elliptic paraboloid"
+    - "Positive Gaussian curvature"
+    - "Radially symmetric"
+    - "15 Gaussian outputs (3 levels × 5 lights)"

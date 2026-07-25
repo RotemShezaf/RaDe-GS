@@ -1,0 +1,37 @@
+{
+  "animal": "michael",
+  "patch_dir": "/home/rotem.shezaf/RaDe-GS/TrainData/datasets/gaussian_patches/tosca_michael_ncc_3d_subdivide_sdf",
+  "status": "PASS",
+  "checks": {
+    "dir_exists": true,
+    "ring2_file_exists": false,
+    "ring3_file_exists": true
+  },
+  "stats": {
+    "ring3": {
+      "file": "gaussian_examples_ring3_n299951.npy",
+      "rows": 299951,
+      "cols": 966,
+      "expected_cols": 966,
+      "col_count_ok": true,
+      "n_inf_total": 0,
+      "no_inf": true,
+      "target_inf": 0,
+      "target_nan": 0,
+      "target_nonpos": 0,
+      "target_ok": true,
+      "sdf_neighbor_inf": 0,
+      "sdf_neighbors_ok": true,
+      "target_stats": {
+        "min": 0.028231945047003527,
+        "max": 485.07973012523007,
+        "mean": 8.482582161973918,
+        "std": 22.56225533071878,
+        "p25": 4.618802750480853,
+        "p50": 5.984200311609126,
+        "p75": 7.61099286150208
+      }
+    }
+  },
+  "errors": []
+}

@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(xargs -I {} basename {})",
+      "Bash(python3)",
+      "Bash(tmux capture-pane *)"
+    ]
+  }
+}

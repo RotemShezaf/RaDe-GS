@@ -496,7 +496,10 @@ class Trainer:
         self.best_val_metrics = checkpoint.get('best_val_metrics', checkpoint.get('metrics', None))
         # Restore scheduler state if present
         if self.scheduler is not None and 'scheduler_state_dict' in checkpoint:
-            self.scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
+            try:
+                self.scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
+            except (KeyError, ValueError) as e:
+                print(f"Warning: could not restore scheduler state ({e}). Scheduler will start fresh.")
         return checkpoint
     
     def predict(

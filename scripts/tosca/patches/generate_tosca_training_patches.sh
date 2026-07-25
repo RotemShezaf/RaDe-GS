@@ -74,6 +74,7 @@ NUM_OUTPUT_WORKERS=""
 DRY_RUN=false
 SEQUENTIAL=false
 COMBINED_CONFIG=false
+SUBDIVIDE=false  # When true, swap each <resolution> with the auto-detected <resolution>_subdivide_<N> per shape
 
 # ============================================================================
 # Parse arguments
@@ -150,6 +151,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --combined_config)
             COMBINED_CONFIG=true
+            shift
+            ;;
+        --subdivide)
+            SUBDIVIDE=true
             shift
             ;;
         --help|-h)
@@ -320,11 +325,20 @@ for shape in "${SHAPE_ARRAY[@]}"; do
         output_paths=()
 
         for resolution in "${RESOLUTION_ARRAY[@]}"; do
+            effective_resolution="$resolution"
+            if [ "$SUBDIVIDE" = true ]; then
+                sub_dir=$(ls -d "$SYNTH_DATA_BASE/${texture}_texture/$shape/${resolution}_subdivide_"* 2>/dev/null | head -n 1)
+                if [ -z "$sub_dir" ]; then
+                    [ "$DRY_RUN" = false ] && echo "    [skip] No subdivide dir for $texture/$shape/$resolution"
+                    continue
+                fi
+                effective_resolution=$(basename "$sub_dir")
+            fi
             for light_id in "${LIGHT_ID_ARRAY[@]}"; do
                 if [ "$USE_DECOUPLED_APPEARANCE" = true ]; then
-                    candidate="$SYNTH_DATA_BASE/${texture}_texture/$shape/$resolution/decoupled_appearance/$OUTPUT_NAME"
+                    candidate="$SYNTH_DATA_BASE/${texture}_texture/$shape/$effective_resolution/decoupled_appearance/$OUTPUT_NAME"
                 else
-                    candidate="$SYNTH_DATA_BASE/${texture}_texture/$shape/$resolution/light_${light_id}/$OUTPUT_NAME"
+                    candidate="$SYNTH_DATA_BASE/${texture}_texture/$shape/$effective_resolution/light_${light_id}/$OUTPUT_NAME"
                 fi
                 if [ -d "$candidate/point_cloud" ]; then
                     output_paths+=("$candidate")

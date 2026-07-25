@@ -1,0 +1,142 @@
+{
+  "name": "tosca_mesh90",
+  "n_shapes": 90,
+  "per_category": {
+    "cat": 9,
+    "centaur": 6,
+    "david": 9,
+    "dog": 9,
+    "gorilla": 10,
+    "horse": 9,
+    "lioness": 9,
+    "michael": 9,
+    "seahorse": 6,
+    "shark": 1,
+    "victoria": 10,
+    "wolf": 3
+  },
+  "shapes_by_category": {
+    "cat": [
+      "cat0",
+      "cat1",
+      "cat2",
+      "cat3",
+      "cat4",
+      "cat5",
+      "cat6",
+      "cat7",
+      "cat8"
+    ],
+    "centaur": [
+      "centaur0",
+      "centaur1",
+      "centaur2",
+      "centaur3",
+      "centaur4",
+      "centaur5"
+    ],
+    "david": [
+      "david0",
+      "david1",
+      "david6",
+      "david10",
+      "david11",
+      "david12",
+      "david13",
+      "david3",
+      "david7"
+    ],
+    "dog": [
+      "dog0",
+      "dog1",
+      "dog2",
+      "dog3",
+      "dog5",
+      "dog6",
+      "dog7",
+      "dog8",
+      "dog10"
+    ],
+    "gorilla": [
+      "gorilla1",
+      "gorilla5",
+      "gorilla8",
+      "gorilla14",
+      "gorilla15",
+      "gorilla7",
+      "gorilla20",
+      "gorilla11",
+      "gorilla2",
+      "gorilla13"
+    ],
+    "horse": [
+      "horse0",
+      "horse5",
+      "horse6",
+      "horse7",
+      "horse10",
+      "horse14",
+      "horse15",
+      "horse17",
+      "horse8"
+    ],
+    "lioness": [
+      "lioness2",
+      "lioness7",
+      "lioness5",
+      "lioness14",
+      "lioness13",
+      "lioness4",
+      "lioness3",
+      "lioness15",
+      "lioness16"
+    ],
+    "michael": [
+      "michael0",
+      "michael1",
+      "michael2",
+      "michael3",
+      "michael4",
+      "michael5",
+      "michael6",
+      "michael7",
+      "michael8"
+    ],
+    "seahorse": [
+      "seahorse5",
+      "seahorse4",
+      "seahorse3",
+      "seahorse1",
+      "seahorse2",
+      "seahorse0"
+    ],
+    "shark": [
+      "shark0"
+    ],
+    "victoria": [
+      "victoria0",
+      "victoria1",
+      "victoria2",
+      "victoria4",
+      "victoria7",
+      "victoria10",
+      "victoria12",
+      "victoria17",
+      "victoria21",
+      "victoria23"
+    ],
+    "wolf": [
+      "wolf0",
+      "wolf1",
+      "wolf2"
+    ]
+  },
+  "levels": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+  ]
+}

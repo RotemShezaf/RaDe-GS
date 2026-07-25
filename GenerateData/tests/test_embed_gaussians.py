@@ -473,9 +473,8 @@ class TestEmbeddedVsBarycentric:
         embedded_dists = mesh_dists_emb[g_vi]
 
         # --- Barycentric path ---
-        g2m_idx, _ = find_closest_mesh_vertices(gauss_pos, verts)
         bary_face, bary_w = find_closest_mesh_faces_barycentric(
-            gauss_pos, verts, faces, g2m_idx,
+            gauss_pos, verts, faces,
         )
         mesh_dists_orig = np.linalg.norm(
             verts - verts[source_idx], axis=1,

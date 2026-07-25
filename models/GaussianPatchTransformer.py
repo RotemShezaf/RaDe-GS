@@ -34,7 +34,7 @@ try:
         TransformerDecoderBlock,
         GeodesicEmbedding,
     )
-    from utils import get_attribute_dim, get_attributes_indices, PositionalEncoding, SpatialPositionalEncoding, RelativePositionBias, compute_geodesic_distance_scores, ATTRIBUTE_DIMS
+    from utils import get_attribute_dim, get_attributes_indices, PositionalEncoding, SpatialPositionalEncoding, GeodesicScalarEncoding, RelativePositionBias, compute_geodesic_distance_scores, ATTRIBUTE_DIMS
 except ImportError:
     from .transformer import (
         GaussianPatchEncoder,
@@ -48,7 +48,7 @@ except ImportError:
         TransformerDecoderBlock,
         GeodesicEmbedding,
     )
-    from .utils import get_attribute_dim, get_attributes_indices, PositionalEncoding, SpatialPositionalEncoding, RelativePositionBias, compute_geodesic_distance_scores, ATTRIBUTE_DIMS
+    from .utils import get_attribute_dim, get_attributes_indices, PositionalEncoding, SpatialPositionalEncoding, GeodesicScalarEncoding, RelativePositionBias, compute_geodesic_distance_scores, ATTRIBUTE_DIMS
 
 
 class GaussianPatchTransformer(nn.Module):
@@ -83,6 +83,8 @@ class GaussianPatchTransformer(nn.Module):
         encoder_type: str = "conv",
         attention_type: str = "standard",
         use_cls_token: bool = True,
+        sort_by: Optional[str] = None,
+        geo_center_mode: str = "zero",
     ):
         """
         Initialize GaussianPatchTransformer.
@@ -109,6 +111,12 @@ class GaussianPatchTransformer(nn.Module):
                   "relative_bias" – learned per-head bias added to attention logits
                                at every layer based on pairwise relative 3-D positions;
                                requires "xyz" in attributes.
+                  "none"    – NO positional encoding (permutation-invariant set over
+                               neighbor tokens). If a point token is present, a
+                               length-2 segment embedding marks the special prefix
+                               token(s) (CLS/point) vs neighbor tokens (no ordering);
+                               with no point token nothing is added. Intended for the
+                               xyz-only / no-point-features setup.
             encoder_type: Which encoder implementation to use for both neighbor and point encoders.
                   "conv"     – Conv1d PointNet-style encoder with global context (default).
                   "linear"   – MLP (Linear + LayerNorm + GELU) encoder, original implementation.
@@ -172,6 +180,25 @@ class GaussianPatchTransformer(nn.Module):
         else:
             self.point_attr_indices = []
         
+        # geodesic_center is PE/sort-ONLY. `geo_center_mode` decides HOW it is kept out of
+        # the neighbor encoder:
+        #   "zero" (default, back-compat): keep the column, overwrite it with 0.0. The
+        #          encoder still has a (dead) input dim + weights for it.
+        #   "drop": physically remove the column before the encoder, so the encoder input
+        #          dim shrinks by 1 (e.g. xyz+geo_center+source_geo 5 -> xyz+source_geo 4)
+        #          and no weights exist for it at all.
+        # Both are mathematically equivalent for the forward pass (a zeroed input
+        # contributes only its bias, which the following bias term already spans), but
+        # "drop" removes the dead parameters. NOTE: this CHANGES the encoder weight shape,
+        # so a checkpoint trained with one mode cannot be loaded into the other — hence
+        # "zero" stays the default.
+        if geo_center_mode not in ("zero", "drop"):
+            raise ValueError(f"geo_center_mode must be 'zero' or 'drop', got '{geo_center_mode}'")
+        self.geo_center_mode = geo_center_mode
+        encoder_attributes = list(attributes)
+        if geo_center_mode == "drop" and "geodesic_center" in encoder_attributes:
+            encoder_attributes = [a for a in encoder_attributes if a != "geodesic_center"]
+
         # Neighbor encoder: encodes neighbor features with geodesic distances
         NeighborEncoderCls = {
             "conv":     GaussianPatchEncoder,
@@ -179,7 +206,7 @@ class GaussianPatchTransformer(nn.Module):
             "residual": GaussianPatchLinearEncoderResidual,
         }[encoder_type]
         self.neighbor_encoder = NeighborEncoderCls(
-            attributes=attributes,
+            attributes=encoder_attributes,
             embed_dim=embed_dim,
             include_geodesic=True
         )
@@ -203,11 +230,51 @@ class GaussianPatchTransformer(nn.Module):
             self.cls_token = nn.Parameter(torch.zeros(1, 1, embed_dim))
         else:
             self.cls_token = None
+
+        # CLS positional encoding (Task 2b, plan_pipeline_bias_fixes_2026-07-14).
+        # Rule for the prefix (special) tokens' PE, applied uniformly by every
+        # PE-adding branch via _prefix_pe():
+        #   * NO point token  -> CLS PE = 0 (so it carries no spurious "rank-0"
+        #     signal; previously 'index' PE silently gave the CLS pe[0]).
+        #   * point token too -> point PE = 0, and the CLS gets a LEARNED PE
+        #     (self.cls_pos) so it stays distinguishable from the point token.
+        # cls_pos is only created (and only used) when BOTH a CLS and a point token
+        # exist, so configs without a point token are byte-identical (no new param).
+        if self.use_cls_token and self.use_point_token:
+            self.cls_pos = nn.Parameter(torch.zeros(1, 1, embed_dim))
+        else:
+            self.cls_pos = None
         
         # Positional encoding
-        if pos_encoding_type not in ("index", "spatial", "relative_bias"):
-            raise ValueError(f"pos_encoding_type must be 'index', 'spatial', or 'relative_bias', got '{pos_encoding_type}'")
+        if pos_encoding_type not in ("index", "spatial", "relative_bias", "none", "geodesic_center"):
+            raise ValueError(
+                "pos_encoding_type must be 'index', 'spatial', 'relative_bias', 'none', "
+                f"or 'geodesic_center', got '{pos_encoding_type}'")
         self.pos_encoding_type = pos_encoding_type
+
+        # Neighbor sort order used inside forward(). Default depends on the PE:
+        #   geodesic_center -> sort by the geodesic-from-center column;
+        #   everything else -> Euclidean-from-center (legacy behavior).
+        if sort_by is None:
+            sort_by = "geodesic" if pos_encoding_type == "geodesic_center" else "euclidean"
+        if sort_by not in ("euclidean", "geodesic", "none"):
+            raise ValueError(f"sort_by must be 'euclidean', 'geodesic', or 'none', got '{sort_by}'")
+        self.sort_by = sort_by
+
+        # geodesic_center positional encoding: sinusoidal encoding of the per-neighbor
+        # geodesic-from-center scalar. The column is used for sort + PE ONLY and is
+        # zeroed before the neighbor encoder so it is NOT a learned input feature (Q46).
+        if pos_encoding_type == "geodesic_center" or sort_by == "geodesic":
+            if "geodesic_center" not in attributes:
+                raise ValueError(
+                    "pos_encoding_type='geodesic_center' / sort_by='geodesic' requires "
+                    "'geodesic_center' in attributes")
+        self.geo_center_indices = self._compute_attributes_indices(["geodesic_center"]) \
+            if "geodesic_center" in attributes else {}
+        if pos_encoding_type == "geodesic_center":
+            self.geo_center_pos_embed = GeodesicScalarEncoding(embed_dim=embed_dim)
+        else:
+            self.geo_center_pos_embed = None
 
         # Sequence: [(CLS), (point), neighbor_1, neighbor_2, ..., neighbor_N]
         # Total length: (1 if use_cls_token) + (1 if use_point_token) + max_neighbors
@@ -232,6 +299,17 @@ class GaussianPatchTransformer(nn.Module):
             self.rel_pos_bias = RelativePositionBias(num_heads=num_heads)
         else:
             self.rel_pos_bias = None
+
+        # "none": no positional encoding at all (permutation-invariant set over the
+        # neighbor tokens). When a point token is present, a length-2 segment
+        # embedding marks the special prefix tokens (CLS/point) vs the neighbor
+        # tokens — a "point vs no-point" type signal, with NO neighbor ordering.
+        # With no point token, nothing is added (pure set). Designed for the
+        # xyz-only / no-point-features setup.
+        if pos_encoding_type == "none" and self.use_point_token:
+            self.segment_embed = nn.Embedding(2, embed_dim)
+        else:
+            self.segment_embed = None
 
         # Transformer encoder blocks
         dpr = [x.item() for x in torch.linspace(0, drop_path_rate, encoder_depth)]
@@ -281,6 +359,8 @@ class GaussianPatchTransformer(nn.Module):
         self.apply(self._init_weights)
         if self.cls_token is not None:
             trunc_normal_(self.cls_token, std=0.02)
+        if self.cls_pos is not None:
+            trunc_normal_(self.cls_pos, std=0.02)
     
     def _compute_attributes_indices(self, target_attributes: List[str]) -> Dict[str, tuple]:
         """
@@ -314,7 +394,25 @@ class GaussianPatchTransformer(nn.Module):
         elif isinstance(m, nn.LayerNorm):
             nn.init.constant_(m.bias, 0)
             nn.init.constant_(m.weight, 1.0)
-    
+
+    def _prefix_pe(self, batch_size, device):
+        """Additive positional encoding for the special PREFIX tokens (CLS/point).
+
+        Task 2b (plan_pipeline_bias_fixes_2026-07-14): returns a
+        (batch, n_prefix, embed_dim) tensor where the point token (if any) gets a
+        ZERO PE and the CLS token gets a LEARNED PE (self.cls_pos) when a point
+        token co-exists, else ZERO. Prefix order is [CLS, point]. Returns None when
+        there are no prefix tokens. Every PE-adding branch of forward() uses this so
+        the special tokens are treated consistently (no spurious rank signal).
+        """
+        n_prefix = (1 if self.use_cls_token else 0) + (1 if self.use_point_token else 0)
+        if n_prefix == 0:
+            return None
+        pe = torch.zeros(batch_size, n_prefix, self.embed_dim, device=device)
+        if self.cls_pos is not None and self.use_cls_token and self.use_point_token:
+            pe[:, 0:1, :] = self.cls_pos  # CLS at prefix pos 0; point token stays 0
+        return pe
+
     def _sort_neighbors_by_distance(
         self,
         neighbor_features: torch.Tensor,
@@ -337,41 +435,36 @@ class GaussianPatchTransformer(nn.Module):
         """
         batch_size = neighbor_features.shape[0]
         device = neighbor_features.device
-        
-        if "xyz" in self.xyz_indices:
+
+        # Choose the sort key:
+        #   "geodesic" -> per-neighbor geodesic-from-center column (mesh track);
+        #   "euclidean" -> Euclidean distance from xyz (legacy default);
+        #   "none"      -> keep the given (patch-gen) order.
+        sort_key = None
+        if self.sort_by == "geodesic" and "geodesic_center" in self.geo_center_indices:
+            g0, g1 = self.geo_center_indices["geodesic_center"]
+            sort_key = neighbor_features[:, :, g0]  # (B, N)
+        elif self.sort_by != "none" and "xyz" in self.xyz_indices:
             xyz_start, xyz_end = self.xyz_indices["xyz"]
             point_xyz = point_features[:, xyz_start:xyz_end]  # (B, 3)
             neighbor_xyz = neighbor_features[:, :, xyz_start:xyz_end]  # (B, N, 3)
-            
-            # Compute Euclidean distances: (B, N)
-            euclidean_distances = torch.norm(
-                neighbor_xyz - point_xyz.unsqueeze(1), 
-                dim=-1
-            )
-            
-            # Set invalid neighbors to large distance so they sort to end
-            large_distance = 1e10
-            euclidean_distances = torch.where(
-                valid_mask,
-                euclidean_distances,
-                torch.full_like(euclidean_distances, large_distance)
-            )
-            
-            # Get sorted indices
-            sorted_indices = torch.argsort(euclidean_distances, dim=1)  # (B, N)
-            
-            # Gather sorted neighbor features
+            sort_key = torch.norm(neighbor_xyz - point_xyz.unsqueeze(1), dim=-1)  # (B, N)
+
+        if sort_key is not None:
+            # Set invalid neighbors to large key so they sort to the end
+            large = 1e10
+            sort_key = torch.where(valid_mask, sort_key,
+                                   torch.full_like(sort_key, large))
+            sorted_indices = torch.argsort(sort_key, dim=1)  # (B, N)
             expanded_indices = sorted_indices.unsqueeze(-1).expand(-1, -1, neighbor_features.shape[-1])
             sorted_neighbor_features = torch.gather(neighbor_features, 1, expanded_indices)
-            
-            # Gather sorted valid mask
             sorted_valid_mask = torch.gather(valid_mask, 1, sorted_indices)
         else:
-            # If xyz not available, use original order
+            # sort_by == "none" (or no usable key): keep original order
             sorted_neighbor_features = neighbor_features
             sorted_valid_mask = valid_mask
             sorted_indices = torch.arange(self.max_neighbors, device=device).unsqueeze(0).expand(batch_size, -1)
-        
+
         return sorted_neighbor_features, sorted_valid_mask, sorted_indices
     
     def _create_attention_mask(
@@ -440,11 +533,29 @@ class GaussianPatchTransformer(nn.Module):
         batch_size = neighborhood.shape[0]
         device = neighborhood.device
         
-        # Sort neighbors by Euclidean distance from point
+        # Sort neighbors (by Euclidean, geodesic-from-center, or original order;
+        # see self.sort_by).
         sorted_neighbors, sorted_valid_mask, sorted_indices = self._sort_neighbors_by_distance(
             neighborhood, point_features, valid_mask
         )
-        
+
+        # geodesic_center is PE/sort-ONLY, never a learned feature. Whenever the
+        # column is present (any pos_encoding_type, incl. 'none'), peel it for the
+        # PE below, then ZERO it so the neighbor encoder cannot use it as a feature
+        # (it informs ordering + positional encoding only — Q46). This keeps the
+        # ring4 'none'-PE ablation on the same geodesic-culled data clean.
+        geo_center_vals = None
+        if "geodesic_center" in self.geo_center_indices:
+            g0, g1 = self.geo_center_indices["geodesic_center"]
+            geo_center_vals = sorted_neighbors[:, :, g0:g1].clone()  # (B, N, 1)
+            if self.geo_center_mode == "drop":
+                # Physically remove the column -> encoder never sees the dim at all.
+                sorted_neighbors = torch.cat(
+                    [sorted_neighbors[:, :, :g0], sorted_neighbors[:, :, g1:]], dim=2)
+            else:
+                sorted_neighbors = sorted_neighbors.clone()
+                sorted_neighbors[:, :, g0:g1] = 0.0
+
         # Encode neighbor features -> neighbor tokens
         neighbor_tokens = self.neighbor_encoder(sorted_neighbors)  # (B, N, embed_dim)
         
@@ -476,7 +587,13 @@ class GaussianPatchTransformer(nn.Module):
         # Add positional encoding
         attn_bias = None  # will be set for relative_bias mode
         if self.pos_encoding_type == "index":
-            pos_encoding = self.pos_embed(seq_len)  # (1, seq_len, embed_dim)
+            # Sinusoidal rank PE for the NEIGHBOUR tokens (unchanged). The prefix
+            # (CLS/point) tokens use _prefix_pe instead of the sinusoid, so the CLS
+            # no longer silently receives pe[0] (Task 2b).
+            pos_encoding = self.pos_embed(seq_len).expand(batch_size, -1, -1).clone()
+            prefix_pe = self._prefix_pe(batch_size, device)
+            if prefix_pe is not None:
+                pos_encoding[:, :n_prefix, :] = prefix_pe
             tokens = tokens + pos_encoding
         elif self.pos_encoding_type == "spatial":
             # spatial: encode relative 3-D XYZ position of each neighbour
@@ -485,12 +602,37 @@ class GaussianPatchTransformer(nn.Module):
             point_xyz = point_features[:, xyz_start:xyz_end]  # (B, 3)
             rel_xyz = neighbor_xyz - point_xyz.unsqueeze(1)  # (B, N, 3)
             spatial_pe = self.spatial_pos_embed(rel_xyz)  # (B, N, embed_dim)
-            # Prefix tokens (CLS and/or point) get zero positional encoding
-            if n_prefix > 0:
-                prefix_pe = torch.zeros(batch_size, n_prefix, self.embed_dim, device=device)
+            # Prefix tokens (CLS/point) use _prefix_pe (Task 2b): point=0, and CLS
+            # learned iff a point token co-exists, else 0.
+            prefix_pe = self._prefix_pe(batch_size, device)
+            if prefix_pe is not None:
                 full_pe = torch.cat([prefix_pe, spatial_pe], dim=1)  # (B, seq_len, embed_dim)
             else:
                 full_pe = spatial_pe
+            tokens = tokens + full_pe
+        elif self.pos_encoding_type == "none":
+            # No positional encoding. If a point token exists, add a length-2
+            # segment embedding (prefix CLS/point = 0, neighbors = 1) so the model
+            # can tell the special token(s) from the permutation-invariant neighbor
+            # set — without imposing any neighbor ordering. With no point token,
+            # add nothing.
+            if self.segment_embed is not None and n_prefix > 0:
+                seg_ids = torch.ones(seq_len, dtype=torch.long, device=device)
+                seg_ids[:n_prefix] = 0
+                seg_pe = self.segment_embed(seg_ids).unsqueeze(0)  # (1, seq_len, embed_dim)
+                tokens = tokens + seg_pe
+            # else: pure set — no encoding added.
+        elif self.pos_encoding_type == "geodesic_center":
+            # Sinusoidal encoding of the per-neighbor geodesic-from-center scalar.
+            geo_pe = self.geo_center_pos_embed(geo_center_vals)  # (B, N, embed_dim)
+            # Prefix tokens (CLS/point) use _prefix_pe (Task 2b): point=0, and CLS
+            # learned iff a point token co-exists, else 0 (active configs: no point
+            # token -> CLS=0, byte-identical to before).
+            prefix_pe = self._prefix_pe(batch_size, device)
+            if prefix_pe is not None:
+                full_pe = torch.cat([prefix_pe, geo_pe], dim=1)  # (B, seq_len, embed_dim)
+            else:
+                full_pe = geo_pe
             tokens = tokens + full_pe
         else:  # relative_bias
             # Build absolute 3-D positions for every token in the sequence.
@@ -739,7 +881,7 @@ class GaussianPatchTransformer(nn.Module):
         print(f"Attention type: {self.attention_type}")
         seq_len = 1 + (1 if self.use_point_token else 0) + self.max_neighbors
         print(f"Sequence length: 1 (CLS) + {'1 (point) + ' if self.use_point_token else ''}{self.max_neighbors} (neighbors) = {seq_len}")
-        print(f"Positional encoding: Sinusoidal (based on sorted order by Euclidean distance)")
+        print(f"Positional encoding: {self.pos_encoding_type}   (neighbor sort: {self.sort_by})")
         print()
         
         # Count parameters
@@ -1227,11 +1369,17 @@ class SplitEmbeddingEncoderDecoderTransformer(nn.Module):
         drop_path_rate: float = 0.1,
         pool: str = "max",
         encoder_type: str = "conv",
+        pos_encoding_type: str = "index",
+        mask_constant: float = -10.0,
     ):
         super().__init__()
 
         if pool not in ("max", "mean", "max_mean"):
             raise ValueError(f"pool must be 'max', 'mean', or 'max_mean', got '{pool}'")
+        if pos_encoding_type not in ("index", "spatial", "relative_bias"):
+            raise ValueError(f"pos_encoding_type must be 'index', 'spatial', or 'relative_bias', got '{pos_encoding_type}'")
+        if pos_encoding_type in ("spatial", "relative_bias") and "xyz" not in attributes:
+            raise ValueError(f"pos_encoding_type='{pos_encoding_type}' requires 'xyz' in attributes")
 
         self.attention_type = "split_enc_dec"
         self.attributes = attributes
@@ -1242,6 +1390,8 @@ class SplitEmbeddingEncoderDecoderTransformer(nn.Module):
         self.num_heads = num_heads
         self.pool = pool
         self.encoder_type = encoder_type
+        self.pos_encoding_type = pos_encoding_type
+        self.mask_constant = mask_constant
 
         # Dimensions
         self.neighbor_feature_dim = get_attribute_dim(attributes) + 1
@@ -1311,6 +1461,18 @@ class SplitEmbeddingEncoderDecoderTransformer(nn.Module):
         ])
         self.decoder_norm = nn.LayerNorm(embed_dim)
 
+        # ── Positional encoding ──────────────────────────────────────
+        # max_len covers both encoder (N tokens) and decoder (1+N tokens)
+        self.pos_embed = PositionalEncoding(embed_dim=embed_dim, max_len=max_neighbors + 2)
+        if pos_encoding_type == "spatial":
+            self.spatial_pos_embed = SpatialPositionalEncoding(embed_dim=embed_dim)
+        else:
+            self.spatial_pos_embed = None
+        if pos_encoding_type == "relative_bias":
+            self.rel_pos_bias = RelativePositionBias(num_heads=num_heads)
+        else:
+            self.rel_pos_bias = None
+
         # ── Prediction head ──────────────────────────────────────────
         head_input_dim = embed_dim * 3 if pool == "max_mean" else embed_dim * 2
         self.prediction_head = nn.Sequential(
@@ -1340,16 +1502,32 @@ class SplitEmbeddingEncoderDecoderTransformer(nn.Module):
             nn.init.constant_(m.weight, 1.0)
 
     def _sort_by_euclidean(self, neighborhood, point_features, valid_mask):
+        """Sort neighbours by Euclidean distance.
+
+        Returns a 4-tuple: ``(sorted_nb, sorted_geo_valid, sorted_idx, sorted_xyz_valid)``.
+
+        * ``sorted_geo_valid`` – geo-based validity (for decoder mask).
+        * ``sorted_xyz_valid`` – XYZ sentinel-based validity (for encoder mask;
+          True for real neighbours, False for padded rows where xyz==mask_constant).
+        """
         if self.xyz_start is not None and self.xyz_end > self.xyz_start:
             point_xyz = point_features[:, self.xyz_start:self.xyz_end]
             neigh_xyz = neighborhood[:, :, self.xyz_start:self.xyz_end]
+            # Padded rows have xyz set to mask_constant — detect them here.
+            xyz_valid_mask = neigh_xyz[:, :, 0] != self.mask_constant          # (B, N)
             dists = (neigh_xyz - point_xyz.unsqueeze(1)).norm(dim=-1)
-            dists = torch.where(valid_mask, dists, torch.full_like(dists, 1e10))
+            dists = torch.where(xyz_valid_mask, dists, torch.full_like(dists, 1e10))
             idx = dists.argsort(dim=1)
             expanded = idx.unsqueeze(-1).expand(-1, -1, neighborhood.shape[-1])
-            return torch.gather(neighborhood, 1, expanded), torch.gather(valid_mask, 1, idx), idx
+            sorted_nb = torch.gather(neighborhood, 1, expanded)
+            sorted_geo_valid = torch.gather(valid_mask, 1, idx)
+            sorted_xyz_valid = torch.gather(xyz_valid_mask, 1, idx)
+            return sorted_nb, sorted_geo_valid, idx, sorted_xyz_valid
         B = neighborhood.shape[0]
-        return neighborhood, valid_mask, torch.arange(self.max_neighbors, device=neighborhood.device).unsqueeze(0).expand(B, -1)
+        device = neighborhood.device
+        fallback_idx = torch.arange(self.max_neighbors, device=device).unsqueeze(0).expand(B, -1)
+        xyz_valid_all = torch.ones(B, self.max_neighbors, dtype=torch.bool, device=device)
+        return neighborhood, valid_mask, fallback_idx, xyz_valid_all
 
     # ------------------------------------------------------------------
     def forward(
@@ -1362,17 +1540,36 @@ class SplitEmbeddingEncoderDecoderTransformer(nn.Module):
         B, N, _ = neighborhood.shape
         device = neighborhood.device
 
-        # Sort neighbours by Euclidean distance
-        sorted_nb, sorted_mask, sorted_idx = self._sort_by_euclidean(
+        # Sort neighbours by Euclidean distance (uses XYZ sentinel to detect padding)
+        sorted_nb, sorted_mask, sorted_idx, sorted_xyz_valid = self._sort_by_euclidean(
             neighborhood, point_features, valid_mask,
         )
 
-        # ── Encoder: all attributes (no geodesic), no mask ───────────
+        # ── Compute relative XYZ for spatial/relative_bias PE ────────
+        if self.pos_encoding_type in ("spatial", "relative_bias") and self.xyz_start < self.xyz_end:
+            point_xyz = point_features[:, self.xyz_start:self.xyz_end]         # (B, 3)
+            rel_xyz = sorted_nb[:, :, self.xyz_start:self.xyz_end] - point_xyz.unsqueeze(1)  # (B, N, 3)
+        else:
+            rel_xyz = None
+
+        # ── Encoder: all attributes (no geodesic) ────────────────────
         attr_features = sorted_nb[:, :, :-1]                           # (B, N, attr_dim)
         enc_tokens = self.attribute_encoder(attr_features)             # (B, N, D)
 
+        # Encoder positional encoding
+        enc_attn_bias = None
+        if self.pos_encoding_type == "index":
+            enc_tokens = enc_tokens + self.pos_embed(N)
+        elif self.pos_encoding_type == "spatial":
+            enc_tokens = enc_tokens + self.spatial_pos_embed(rel_xyz)
+        else:  # relative_bias
+            enc_attn_bias = self.rel_pos_bias(rel_xyz)                 # (B, H, N, N)
+
+        # Encoder attention mask (XYZ-based: padded slots have xyz==mask_constant)
+        enc_mask_4d = sorted_xyz_valid.unsqueeze(1).unsqueeze(2).float()  # (B, 1, 1, N)
+
         for block in self.encoder_blocks:
-            enc_tokens = block(enc_tokens, mask=None, attn_bias=None)
+            enc_tokens = block(enc_tokens, mask=enc_mask_4d, attn_bias=enc_attn_bias)
         enc_tokens = self.encoder_norm(enc_tokens)
 
         # ── Decoder: geodesic distances → cross-attend to encoder ────
@@ -1381,14 +1578,30 @@ class SplitEmbeddingEncoderDecoderTransformer(nn.Module):
         cls = self.cls_token.expand(B, -1, -1)                        # (B, 1, D)
         dec_tokens = torch.cat([cls, dec_tokens], dim=1)               # (B, 1+N, D)
 
-        # Decoder self-attention mask (CLS always valid)
+        # Decoder positional encoding (CLS at pos 0, geo tokens at pos 1..N)
+        dec_self_attn_bias = None
+        if self.pos_encoding_type == "index":
+            dec_tokens = dec_tokens + self.pos_embed(1 + N)
+        elif self.pos_encoding_type == "spatial":
+            # CLS gets zero PE; geo tokens get the same spatial PE as encoder tokens
+            cls_pe = torch.zeros(B, 1, self.embed_dim, device=device)
+            dec_tokens = dec_tokens + torch.cat([cls_pe, self.spatial_pos_embed(rel_xyz)], dim=1)
+        else:  # relative_bias
+            # CLS placed at origin; geo tokens at neighbour XYZ positions
+            dec_positions = torch.cat(
+                [torch.zeros(B, 1, 3, device=device), rel_xyz], dim=1
+            )                                                          # (B, 1+N, 3)
+            dec_self_attn_bias = self.rel_pos_bias(dec_positions)     # (B, H, 1+N, 1+N)
+
+        # Decoder self-attention mask (CLS always valid; geo tokens use geo-based mask)
         cls_valid = torch.ones(B, 1, dtype=torch.bool, device=device)
         dec_mask = torch.cat([cls_valid, sorted_mask], dim=1)
         dec_mask_4d = dec_mask.unsqueeze(1).unsqueeze(2).float()
 
         for block in self.decoder_blocks:
             dec_tokens = block(dec_tokens, enc_tokens,
-                               self_attn_mask=dec_mask_4d, cross_attn_mask=None)
+                               self_attn_mask=dec_mask_4d, cross_attn_mask=None,
+                               self_attn_bias=dec_self_attn_bias)
         dec_tokens = self.decoder_norm(dec_tokens)
 
         # ── Pool & predict ───────────────────────────────────────────
@@ -1810,6 +2023,8 @@ def create_gaussian_patch_transformer(
         'encoder_type': 'conv',   # conv | linear | residual
         'attention_type': 'standard',  # standard | geodesic | geodesic_enc_dec | split | split_enc_dec
         'use_cls_token': True,
+        'sort_by': None,          # None -> auto (geodesic for geodesic_center PE, else euclidean)
+        'geo_center_mode': 'zero',  # zero (keep col, write 0.0) | drop (remove col from encoder input)
     }
     
     # Update with provided config
@@ -1840,12 +2055,27 @@ def create_gaussian_patch_transformer(
         split_config = {k: v for k, v in default_config.items() if k in split_enc_dec_keys}
         model = SplitEmbeddingEncoderDecoderTransformer(**split_config)
     elif attention_type == 'split':
-        split_keys = {k for k in default_config if k not in ('decoder_depth', 'use_cls_token')}
-        split_config = {k: v for k, v in default_config.items() if k in split_keys}
+        # Filter to keys the constructor accepts (robust to newer config keys such
+        # as sort_by / geodesic_center plumbing that this experimental variant does
+        # not take) — same approach as the standard branch below.
+        import inspect as _inspect
+        _accepted = set(
+            _inspect.signature(GaussianPatchSplitTransformer.__init__).parameters.keys()
+        ) - {'self'}
+        split_config = {k: v for k, v in default_config.items() if k in _accepted}
         model = GaussianPatchSplitTransformer(**split_config)
     else:
         # Standard or geodesic encoder-only model
-        enc_only_config = {k: v for k, v in default_config.items() if k != 'decoder_depth'}
+        # Filter to keys the constructor actually accepts so older companion
+        # YAMLs with extras (e.g. normalize_all_neighbors) load cleanly.
+        import inspect as _inspect
+        _accepted = set(
+            _inspect.signature(GaussianPatchTransformer.__init__).parameters.keys()
+        ) - {'self'}
+        enc_only_config = {
+            k: v for k, v in default_config.items()
+            if k != 'decoder_depth' and k in _accepted
+        }
         model = GaussianPatchTransformer(**enc_only_config)
     
     return model

@@ -38,6 +38,7 @@ if _script_dir in sys.path:
 os.chdir(PROJECT_ROOT)
 
 from GenerateData.utils.load_utils import load_gaussian_data_cpu
+from utils.misc import fps_gs
 from geodesic_propagation.input_builder import GaussianInputBuilder
 from geodesic_propagation.utils.model_handler import ModelHandler
 from geodesic_propagation.utils.output_path import build_eval_output_dir
@@ -90,7 +91,7 @@ def parse_args():
     )
     parser.add_argument(
         "--train_config", type=str,
-        default="models/configs/combined_polynomial_ring3.yaml",
+        default="models/configs/new_dataset_1_source/combined_polynomial_ring3.yaml",
         help="Path to the training config YAML (for model architecture & transforms)",
     )
     parser.add_argument(
@@ -101,12 +102,25 @@ def parse_args():
     parser.add_argument(
         "--gaussian_dir", type=str,
         default="TrainData/Polynomial/SyntheticColmapData/blue_texture/Paraboloid/level_04/light_4/output",
-        help="Path to the Gaussian splat output directory",
+        help="Path to the scene directory. For point_cloud: the Gaussian splat "
+             "output dir. For input_type=mesh: a mesh-multilevel level dir "
+             "(contains mesh.ply + gt_geodesic.npz).",
     )
     parser.add_argument(
         "--gt_subpath", type=str,
         default="geodesic_distance/gt_geodesic.npz",
-        help="Relative path (inside gaussian_dir) to the GT geodesic .npz",
+        help="Relative path (inside gaussian_dir) to the GT geodesic .npz. "
+             "For input_type=mesh this auto-switches to 'gt_geodesic.npz' "
+             "unless explicitly overridden.",
+    )
+    parser.add_argument(
+        "--input_type", type=str, default=None, choices=[None, "point_cloud", "mesh"],
+        help="Scene input type. If omitted, read from the dataset config "
+             "('point_cloud' default; 'mesh' for the mesh-vertex track).",
+    )
+    parser.add_argument(
+        "--mesh_filename", type=str, default="mesh.ply",
+        help="Mesh PLY filename inside gaussian_dir (input_type=mesh only).",
     )
     parser.add_argument(
         "--output_dir", type=str,
@@ -129,6 +143,19 @@ def parse_args():
     parser.add_argument("--device", type=str, default=None, help="Device (cuda/cpu). Auto-detect if omitted.")
     parser.add_argument("--n_bins", type=int, default=15, help="Number of distance bins for binned statistics")
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
+    parser.add_argument(
+        "--fps_downsample_pct",
+        type=float,
+        default=None,
+        help="Percentage of Gaussians to retain via FPS before evaluation (0-100). "
+             "E.g. 90 keeps 90%% of Gaussians. "
+             "Original Gaussian source indices are saved to output_dir/fps_gaussian_source_indices.npz.",
+    )
+    parser.add_argument(
+        "--sdf_filename", type=str, default=None,
+        help="SDF PLY filename to load (e.g. centers_sdf_mode_a_k2_rec.ply). "
+             "Auto-resolved from dataset config sdf_ply_filename if 'sdf' in attributes.",
+    )
 
     return parser.parse_args()
 
@@ -158,6 +185,17 @@ def main():
         args.dataset_config = _train_cfg_raw.get("dataset", {}).get("dataset_config", "")
         p(f"    [auto-resolve] dataset_config = {args.dataset_config}")
 
+    # ── Resolve input_type (mesh-vertex track vs Gaussian point-cloud) ──
+    _ds_cfg_for_type = yaml.safe_load(open(args.dataset_config))
+    input_type = args.input_type or _ds_cfg_for_type.get("input_type", "point_cloud")
+    is_mesh = input_type == "mesh"
+    if is_mesh:
+        # Mesh GT lives directly in the level dir (not under geodesic_distance/).
+        if args.gt_subpath == "geodesic_distance/gt_geodesic.npz":
+            args.gt_subpath = "gt_geodesic.npz"
+        gt_path = gaussian_dir / args.gt_subpath
+        p(f"    [input_type] mesh  (gt_subpath = {args.gt_subpath})")
+
     # ── Build structured output directory from model + gaussian paths ──
     output_dir = build_eval_output_dir(
         args.output_dir, args.model_path, args.gaussian_dir
@@ -179,24 +217,111 @@ def main():
         p(f"    {k:20s} = {v}")
     p(f"    {'device':20s} = {device}")
 
-    # ── 2. Load Gaussian data ──────────────────────────────────────
-    banner("2. Load Gaussian data")
-    gdata = load_gaussian_data_cpu(gaussian_dir, iteration=None, load_sh_features=False)
-    positions = gdata.get_xyz()
-    scales = gdata.get_scaling()
-    rotations = gdata.get_rotation()
-    opacities = gdata.get_opacity()
-    N = len(positions)
-    p(f"    {N} Gaussians loaded")
-    stat("positions", positions)
+    # ── 2. Load scene data (mesh vertices OR Gaussian point cloud) ──
+    faces = None
+    if is_mesh:
+        banner("2. Load mesh data")
+        import trimesh
+        mesh_path = gaussian_dir / args.mesh_filename
+        m = trimesh.load(str(mesh_path), process=False)
+        if isinstance(m, trimesh.Scene):
+            m = trimesh.util.concatenate(tuple(m.geometry.values()))
+        positions = np.asarray(m.vertices, dtype=np.float64)
+        faces = np.asarray(m.faces, dtype=np.int64)
+        scales = rotations = opacities = None
+        N = len(positions)
+        p(f"    {N} vertices, {len(faces)} faces loaded from {mesh_path}")
+        stat("positions", positions)
+    else:
+        banner("2. Load Gaussian data")
+        gdata = load_gaussian_data_cpu(gaussian_dir, iteration=None, load_sh_features=False)
+        positions = gdata.get_xyz()
+        scales = gdata.get_scaling()
+        rotations = gdata.get_rotation()
+        opacities = gdata.get_opacity()
+        N = len(positions)
+        p(f"    {N} Gaussians loaded")
+        stat("positions", positions)
+
+    # ── 2b. Auto-resolve sdf_filename from dataset config ────────────
+    sdf_filename = args.sdf_filename
+    _ds_cfg_raw = yaml.safe_load(open(dataset_config_path))
+    if sdf_filename is None:
+        _attrs = _ds_cfg_raw.get("attributes", [])
+        if "sdf" in _attrs:
+            sdf_filename = _ds_cfg_raw.get("sdf_ply_filename", "centers_sdf_mode_a_k2_rec.ply")
+            p(f"    [auto-resolve] sdf_filename = {sdf_filename}")
+
+    sdfs = None
+    bad_sdf_mask = np.zeros(N, dtype=bool)
+    if sdf_filename is not None:
+        from DataSets.utils.training_patches_helpers import load_sdf_values
+        sdfs = load_sdf_values(gaussian_dir, iteration=None, filename=sdf_filename)
+        p(f"    SDF loaded: shape={sdfs.shape}")
+        stat("sdf values", sdfs)
+        bad_sdf_mask = ~np.isfinite(np.asarray(sdfs).reshape(-1))
+        n_bad = int(bad_sdf_mask.sum())
+        p(f"    bad SDF (inf/nan) points: {n_bad}/{N} ({100*n_bad/N:.2f}%) — will be excluded from report")
 
     # ── 3. Load GT geodesic ────────────────────────────────────────
     banner("3. Load GT geodesic distances")
     gt_data = np.load(gt_path, allow_pickle=True)
-    gt_all_dists = gt_data["geodesic_distances"]
-    gt_source_indices = gt_data["source_gaussian_indices"]
+    if is_mesh:
+        # Mesh-vertex GT uses different key names.
+        gt_all_dists = gt_data["dvert"]                       # (S, V)
+        gt_source_indices = gt_data["source_vertex_indices"]  # (S,)
+    else:
+        gt_all_dists = gt_data["geodesic_distances"]
+        gt_source_indices = gt_data["source_gaussian_indices"]
     p(f"    {len(gt_source_indices)} GT sources available")
 
+    # ── 3a. Load bad-Gaussian mask (triangle-inequality violators) ─
+    bad_gaussian_mask = np.zeros(N, dtype=bool)
+    bad_mask_path = Path(gt_path).parent / "gt_geodesic_bad_mask.npz"
+    if bad_mask_path.exists():
+        _bm = np.load(str(bad_mask_path))
+        bad_gaussian_mask[_bm["bad_gaussian_indices"].astype(np.intp)] = True
+        n_bad_g = int(bad_gaussian_mask.sum())
+        thresh = float(_bm.get("violation_threshold", float("nan")))
+        p(f"    bad-Gaussian mask: {n_bad_g}/{N} points flagged "
+          f"(thresh={thresh:.2f}) — will be excluded from evaluation")
+    else:
+        p("    bad-Gaussian mask: not found (skipping)")
+    # ── 3b. Optional FPS downsampling ───────────────────────────────
+    if args.fps_downsample_pct is not None:
+        if not (0 < args.fps_downsample_pct <= 100):
+            raise ValueError(
+                f"--fps_downsample_pct must be in (0, 100], got {args.fps_downsample_pct}"
+            )
+        n_keep = max(1, int(np.ceil(N * args.fps_downsample_pct / 100.0)))
+        banner(f"3b. FPS downsampling: {N} -> {n_keep} Gaussians "
+               f"({args.fps_downsample_pct:.1f}% retained)")
+        fps_idx = fps_gs(
+            positions, n_keep, attributes=["xyz"],
+            scales=scales, rotations=rotations, opacities=opacities,
+            protected_indices=gt_source_indices,
+            device=str(device),
+        )
+        old_to_new = {int(old): new for new, old in enumerate(fps_idx)}
+        # Remap GT: keep all source rows (sources are protected), slice columns
+        gt_all_dists = gt_all_dists[:, fps_idx]
+        gt_source_indices = np.array(
+            [old_to_new[int(s)] for s in gt_source_indices], dtype=np.intp
+        )
+        positions = positions[fps_idx]
+        scales    = scales[fps_idx]
+        rotations = rotations[fps_idx]
+        opacities = opacities[fps_idx]
+        if sdfs is not None:
+            sdfs = sdfs[fps_idx]
+        bad_sdf_mask = bad_sdf_mask[fps_idx]
+        bad_gaussian_mask = bad_gaussian_mask[fps_idx]
+        N = len(positions)
+        # Save original Gaussian source indices
+        fps_save_path = output_dir / "fps_gaussian_source_indices.npz"
+        np.savez(str(fps_save_path), fps_gaussian_source_indices=fps_idx)
+        p(f"    FPS source indices saved to: {fps_save_path}")
+        p(f"    After FPS: {N} Gaussians")
     # Read num_sources from dataset config (matches training patch generation)
     _ds_cfg = yaml.safe_load(open(dataset_config_path)) if not isinstance(dataset_config_path, dict) else dataset_config_path
     num_sources_cfg = int(_ds_cfg.get("num_sources", 1))
@@ -232,7 +357,10 @@ def main():
     banner("4. Load model")
     train_cfg = _train_cfg_raw
 
-    model_handler = ModelHandler(model_path=str(model_path), device=str(device))
+    model_handler = ModelHandler(
+        model_path=str(model_path), device=str(device),
+        train_config_path=str(train_config_path),
+    )
     transforms_cfg = train_cfg.get("dataset", {}).get("transforms", None)
     p(f"    Model loaded: {model_path}")
 
@@ -246,12 +374,16 @@ def main():
         scales=scales,
         rotations=rotations,
         opacities=opacities,
+        sdfs=sdfs,
+        faces=faces,
+        input_type=input_type,
         device=str(device),
         transforms_config=transforms_cfg,
     )
 
     ring1_nbrs = builder.ring1_neighbors
     ring_neighbors = builder.ring_neighbors
+    inverse_ring1 = builder.inverse_ring1_neighbors  # may be None when disabled in config
     mean_nn_dist = builder.normalization_factor
 
     p(f"    mean_nn_dist     = {mean_nn_dist:.8f}")
@@ -278,18 +410,28 @@ def main():
         eval_mask[int(sg_idx)] = False
     eval_mask[~np.isfinite(gt_dists)] = False
     eval_mask[gt_dists <= 0] = False
+    if bad_gaussian_mask.any():
+        eval_mask[bad_gaussian_mask] = False
+        p(f"    Excluding {int(bad_gaussian_mask.sum())} bad-Gaussian (triangle-inequality violators) from evaluation")
+    if bad_sdf_mask.any():
+        eval_mask[bad_sdf_mask] = False
+        p(f"    Excluding {int(bad_sdf_mask.sum())} bad-SDF (inf/nan) points from evaluation")
     eval_indices = np.where(eval_mask)[0]
-    p(f"    Evaluating {len(eval_indices)} points (excluding {len(source_gaussian_idxs)} sources + non-finite)")
+    p(f"    Evaluating {len(eval_indices)} points (excluding {len(source_gaussian_idxs)} sources + non-finite + bad-SDF)")
 
     # Result arrays
     pred_dists = np.full(N, np.nan, dtype=np.float64)
     raw_preds_arr = np.full(N, np.nan, dtype=np.float64)
     n_valid_nbrs_arr = np.zeros(N, dtype=np.int32)
     n_ring_nbrs_arr = np.zeros(N, dtype=np.int32)
+    n_r1_nbrs_arr = np.zeros(N, dtype=np.int32)
+    n_visited_total_arr = np.zeros(N, dtype=np.int32)  # raw visited count before max_neighbors truncation
+    n_dropped_arr = np.zeros(N, dtype=np.int32)        # visited neighbours discarded by max_neighbors cap
 
     t0 = time.time()
     n_skipped = 0
-    n_fallback = 0       # points that fell back to all-visited
+    n_fallback = 0       # points that fell back to inverse-ring-1-only visited
+    n_skipped_no_visited = 0  # points skipped because no visited neighbour was available at all
     fallback_pids = []   # track which points used the fallback
 
     for batch_start in range(0, len(eval_indices), args.batch_size):
@@ -310,12 +452,29 @@ def main():
             # FM-like visited mask: only neighbors with GT distance <= current
             visited_mask = gt_dists <= gt_dists[pid]
 
-            # Fallback: if no ring-k neighbor qualifies, treat ALL neighbors
-            # as visited so the model still receives a valid input.
+            # Fallback for source-like points where no ring-k neighbour
+            # qualifies as visited.  Instead of marking the entire point
+            # cloud as visited (out-of-distribution for the model), restrict
+            # the visited set to the source(s) plus the inverse-ring-1
+            # neighbours of pid that satisfy the FM threshold.  This matches
+            # the training-time `add_reverse_ring1_neighbors` injection path.
             if not np.any(visited_mask[nbrs]):
-                visited_mask = np.ones(N, dtype=bool)
+                src_mask = np.zeros(N, dtype=bool)
+                src_mask[source_gaussian_idxs.astype(np.intp)] = True
+                fallback_mask = src_mask & (gt_dists <= gt_dists[pid])
+                if inverse_ring1 is not None:
+                    inv = inverse_ring1.get(int(pid), np.array([], dtype=np.intp))
+                    if len(inv) > 0:
+                        inv_keep = inv[gt_dists[inv] <= gt_dists[pid]]
+                        fallback_mask[inv_keep] = True
+                if not fallback_mask.any():
+                    n_skipped_no_visited += 1
+                    continue
+                visited_mask = fallback_mask
                 n_fallback += 1
                 fallback_pids.append(pid)
+
+            n_visited_total_arr[pid] = int(visited_mask[nbrs].sum())
 
             result = builder.build_input(
                 point_idx=pid,
@@ -338,6 +497,8 @@ def main():
             valid_in_batch.append(pid)
             n_ring_nbrs_arr[pid] = len(nbrs)
             n_valid_nbrs_arr[pid] = int(valid_mask.sum())
+            n_r1_nbrs_arr[pid] = len(ring1_nbrs[pid]) if ring1_nbrs is not None else 0
+            n_dropped_arr[pid] = max(0, n_visited_total_arr[pid] - n_valid_nbrs_arr[pid])
 
         if not valid_in_batch:
             continue
@@ -360,7 +521,8 @@ def main():
             p(f"    {done}/{len(eval_indices)} done ({time.time() - t0:.1f}s)")
 
     elapsed = time.time() - t0
-    p(f"    Finished in {elapsed:.1f}s  (skipped {n_skipped}, fallback-to-all-visited {n_fallback})")
+    p(f"    Finished in {elapsed:.1f}s  (skipped {n_skipped}, "
+      f"fallback-to-inverse-ring-1 {n_fallback}, skipped-no-visited {n_skipped_no_visited})")
     if fallback_pids:
         p(f"    Fallback points (no ring-{args.ring} neighbor with GT dist <= point's GT dist):")
         for fp in fallback_pids:
@@ -381,6 +543,9 @@ def main():
     raw_v = raw_preds_arr[valid_idx]
     nvn = n_valid_nbrs_arr[valid_idx]
     nrn = n_ring_nbrs_arr[valid_idx]
+    nr1 = n_r1_nbrs_arr[valid_idx]
+    nvt = n_visited_total_arr[valid_idx]
+    ndp = n_dropped_arr[valid_idx]
 
     abs_err = np.abs(pred_v - gt_v)
     rel_err = abs_err / np.maximum(gt_v, 1e-10)
@@ -394,12 +559,16 @@ def main():
         writer = csv.writer(f)
         writer.writerow([
             "point_idx", "gt_dist", "pred_dist", "raw_pred",
-            "abs_err", "rel_err", "n_valid_nbrs", "n_ring_nbrs",
+            "abs_err", "rel_err",
+            "n_valid_nbrs", "n_ring_nbrs", "n_r1_nbrs",
+            "n_visited_total", "n_dropped",
         ])
         for i, pid in enumerate(valid_idx):
             writer.writerow([
                 pid, gt_v[i], pred_v[i], raw_v[i],
-                abs_err[i], rel_err[i], nvn[i], nrn[i],
+                abs_err[i], rel_err[i],
+                nvn[i], nrn[i], nr1[i],
+                nvt[i], ndp[i],
             ])
     p(f"    Saved {len(valid_idx)} rows → {csv_path}")
 

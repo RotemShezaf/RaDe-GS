@@ -1,0 +1,4 @@
+# Gaussian output paths for TOSCA gorilla - blue_texture, butterfly ω=0.4-subdivide, light_0
+# 2 pose(s) available in high_res
+TrainData/TOSCA/SyntheticColmapData/blue_texture/gorilla5/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/gorilla8/high_res_subdivide_butterfly_3/light_0/output

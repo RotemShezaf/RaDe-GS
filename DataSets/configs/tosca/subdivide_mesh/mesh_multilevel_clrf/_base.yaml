@@ -1,0 +1,36 @@
+# Base config for the per-shape parallel launcher (tosca_mm_clrf_82).
+# gaussian_output and output_dir are OVERRIDDEN per shape via
+# --gaussian_output/--output_dir. Dataset = cascade_ladder_rf, 82 shapes, levels 1-7.
+dataset_class: GaussianPatchDataset
+input_type: mesh
+mesh_root: TrainData/TOSCA/mesh_multilevel_subset_cascade_ladder_rf
+gaussian_output: null
+geodesic_data: null
+output_dir: null
+iteration: null
+num_iterations: 500
+num_sources: 4
+num_train_points: 20
+seed: 42
+use_mahalanobis: false
+disable_outlier_filtering: true
+normalize_per_patch: false
+normalize_from_center: false
+normalize_all_neighbors: false
+use_r1_min_val: false
+rings:
+- 2
+- 3
+- 4
+ring_size_mapping:
+  euclidean:
+    2: 44
+    3: 100
+    4: 156
+attributes:
+- xyz
+nn_mean: 1
+mask_constant: -10.0
+dataset:
+  name: tosca_mm_clrf_82 base (per-shape launcher)
+  type: TOSCA-mesh

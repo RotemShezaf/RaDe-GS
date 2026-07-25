@@ -61,3 +61,6 @@ dataset:
     - "Saddle point at origin"
     - "Negative Gaussian curvature"
     - "More complex geodesics"
+
+# Use old normalization: max_dist from the predicted point (origin)
+normalize_from_center: false

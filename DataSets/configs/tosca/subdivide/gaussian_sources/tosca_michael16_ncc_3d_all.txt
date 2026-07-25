@@ -1,0 +1,4 @@
+# Gaussian output paths for TOSCA shape: michael16, texture: ncc_3d (butterfly ω=0.4-subdivide, steps=3)
+# 2 output(s)
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael16/high_res_subdivide_butterfly_3/light_0/sweep_u16
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael16/high_res_subdivide_butterfly_3/light_0/sweep_u17

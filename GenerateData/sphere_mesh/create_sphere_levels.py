@@ -1,0 +1,96 @@
+"""CLI: build sphere mesh-vertex track shapes (noisy unit spheres, pyacvd
+levels, analytic geodesic GT).
+
+Examples
+--------
+# one shape (the srun fan-out unit):
+python -m GenerateData.sphere_mesh.create_sphere_levels --shape sphere0 --skip_existing
+
+# a range, serially:
+python -m GenerateData.sphere_mesh.create_sphere_levels --num_shapes 80
+
+# tiny smoke ladder:
+python -m GenerateData.sphere_mesh.create_sphere_levels --shape sphere0 \
+    --out_root /tmp/sphere_smoke --targets 2000,1000,500 --num_sources 16
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+import traceback
+from pathlib import Path
+
+from GenerateData.sphere_mesh import sphere_mesh_lib as sml
+
+
+def build_argparser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--shape", help="single shape name, e.g. sphere0")
+    g.add_argument("--shapes", help="space/comma-separated shape names")
+    g.add_argument("--shapes_list", help=".txt with one shape name per line (# comments)")
+    g.add_argument("--num_shapes", type=int,
+                   help="build sphere0..sphere<N-1>")
+    p.add_argument("--out_root", default="TrainData/Sphere/mesh_multilevel")
+    p.add_argument("--targets",
+                   default=",".join(str(t) for t in sml.DEFAULT_TARGETS),
+                   help="comma-separated vertex targets, finest first")
+    p.add_argument("--num_sources", type=int, default=sml.DEFAULT_NUM_SOURCES)
+    p.add_argument("--base_factor", type=float, default=sml.DEFAULT_BASE_FACTOR)
+    p.add_argument("--base_floor", type=int, default=sml.DEFAULT_BASE_FLOOR)
+    p.add_argument("--count_tol", type=float, default=sml.DEFAULT_COUNT_TOL)
+    p.add_argument("--max_attempts", type=int, default=sml.DEFAULT_MAX_ATTEMPTS)
+    p.add_argument("--skip_existing", action="store_true",
+                   help="skip levels whose gt_geodesic.npz already exists")
+    p.add_argument("--dry_run", action="store_true")
+    return p
+
+
+def resolve_shapes(args) -> list:
+    if args.shape:
+        return [args.shape]
+    if args.shapes:
+        return [s for s in args.shapes.replace(",", " ").split() if s]
+    if args.shapes_list:
+        out = []
+        for line in Path(args.shapes_list).read_text().splitlines():
+            s = line.strip()
+            if s and not s.startswith("#"):
+                out.append(s.split()[0].split("/")[0])
+        return out
+    return [sml.shape_name(i) for i in range(args.num_shapes)]
+
+
+def main(argv=None) -> int:
+    args = build_argparser().parse_args(argv)
+    shapes = resolve_shapes(args)
+    targets = [int(t) for t in args.targets.split(",") if t.strip()]
+    print(f"[sphere_mesh] {len(shapes)} shape(s) -> {args.out_root} "
+          f"targets={targets} sources={args.num_sources}")
+    if args.dry_run:
+        for s in shapes:
+            print(f"  would build {s} (seed {sml.parse_shape_name(s)})")
+        return 0
+
+    failed = []
+    for s in shapes:
+        try:
+            sml.build_shape(
+                sml.parse_shape_name(s), Path(args.out_root),
+                targets=targets, num_sources=args.num_sources,
+                base_factor=args.base_factor, count_tol=args.count_tol,
+                max_attempts=args.max_attempts, base_floor=args.base_floor,
+                skip_existing=args.skip_existing)
+        except Exception:
+            traceback.print_exc()
+            failed.append(s)
+    if failed:
+        print(f"[sphere_mesh] FAILED shapes: {failed}")
+        return 1
+    print(f"[sphere_mesh] all {len(shapes)} shape(s) done")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

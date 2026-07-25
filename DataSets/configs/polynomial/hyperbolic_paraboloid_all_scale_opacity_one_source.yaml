@@ -66,3 +66,6 @@ dataset:
   name: "HyperbolicParaboloid (all levels & lights, xyz+scale+opacity, one source)"
   type: "Polynomial"
   description: "Training examples for HyperbolicParaboloid surface across all colmap levels (02,03,04) and lighting conditions (0-4), with scale and opacity attributes, num_sources=1"
+
+# Use old normalization: max_dist from the predicted point (origin)
+normalize_from_center: false

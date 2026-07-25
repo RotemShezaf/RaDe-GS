@@ -28,16 +28,16 @@ NODE="gipdeep10"
 GPUS=1
 TIME="4:00:00"
 MODEL_PATH=""
-TRAIN_CONFIG="/home/rotem.shezaf/RaDe-GS/models/configs/one_source/combined_polynomial_ring3.yaml"
+TRAIN_CONFIG="/home/rotem.shezaf/RaDe-GS/models/configs/combined_polynomial_ring3.yaml"
 DATASET_CONFIG=""
-MAX_VISITED="5000"
-REFINE_PASSES="0"
+MAX_VISITED="1000"
+REFINE_PASSES="1"
 DEVICE=""
 EXTRA=""
 DRY_RUN=false
 SESSION_NAME="eval_propagation"
 CONDA_ENV="geo_splat"
-CPUS_PER_GPU=6
+CPUS_PER_GPU=2
 
 # ============================================================================
 # Parse arguments

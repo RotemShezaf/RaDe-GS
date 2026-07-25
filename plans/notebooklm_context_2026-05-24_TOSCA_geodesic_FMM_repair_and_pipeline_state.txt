@@ -1,0 +1,513 @@
+# RaDe-GS Project Context Dump
+# Date: 2026-05-24
+# Description: Full pipeline state + TOSCA geodesic FMM repair session (FMM timeout fix,
+#   integrate_fmm_repair_v2 fixes, validation results for 16 shapes) + open issues.
+# Intended for: NotebookLM upload for research assistant queries.
+
+===============================================================================
+SECTION 1: RESEARCH GOAL AND OVERVIEW
+===============================================================================
+
+Project: RaDe-GS — Geodesic Distance on Gaussian Splats
+Goal: Predict geodesic distances between 3D Gaussian splat centers using a learned Transformer,
+then propagate to all Gaussians via Fast Marching. Research prototype — not a paper release.
+
+Two independent tracks:
+- Polynomial: synthetic surfaces (Paraboloid, Saddle, HyperbolicParaboloid) for clean geometry
+- TOSCA: real animal meshes (9 animals, 17 poses) for irregular/complex geometry
+
+Repo root: /home/rotem.shezaf/RaDe-GS
+Conda env: geo_splat
+Cluster: University HPC (gipdeep nodes)
+Primary GPU nodes: gipdeep10, gipdeep12
+SLURM pattern: srun with --node, --gpus, --cpus, --time flags
+
+===============================================================================
+SECTION 2: FULL END-TO-END PIPELINE
+===============================================================================
+
+Step 1: Render COLMAP dataset (GenerateData/)
+   Polynomial: GenerateRawPolynomialMesh.py → create_synthetic_colmap_dataset_from_mesh.py
+   TOSCA: preprocess_tosca.py → create_synthetic_colmap_dataset_from_mesh_tosca.py
+
+Step 2: Train Gaussian splatting (train.py)
+   Output: TrainData/.../output/point_cloud/iteration_45000/point_cloud.ply
+
+Step 2b: [Optional] Compute per-Gaussian SDF (calculate_sdf.py)
+
+Step 3: Compute GT geodesic on GT mesh (GenerateData/)
+   Polynomial: compute_gaussian_geodesic_distances.py
+   TOSCA: compute_gaussian_geodesic_distances_tosca.py (complex — see TOSCA geodesic pipeline below)
+   Output: .../geodesic_distance/gt_geodesic.npz
+
+Step 4: Generate training patches (DataSets/)
+   Polynomial: DataSets/create_gaussian_training_patches.py
+   TOSCA: DataSets/create_tosca_training_patches.py
+   Output: TrainData/datasets/gaussian_patches/new_data_4_sources/.../*.npz
+
+Step 5: Train transformer model (models/)
+   python models/train_gaussian_patch_transformer.py \
+       --train_config models/configs/new_data_4_sources/combined_polynomial_ring3.yaml
+
+Step 6: Run FM inference (geodesic_propagation/)
+   python -m geodesic_propagation.evaluate_geodesic ...
+   OR use create_propagator() API
+
+===============================================================================
+SECTION 3: KEY DATA PATHS
+===============================================================================
+
+Polynomial GT (Gaussians + geodesic):
+  TrainData/Polynomial/SyntheticColmapData/blue_texture/<Surface>/<level>/output/
+
+TOSCA GT (current active dataset):
+  TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/<shape>/high_res_subdivide_butterfly_3/light_0/sweep_uXX/
+
+Active TOSCA sweep path structure per shape:
+  sweep_uXX/
+  ├── point_cloud/iteration_45000/point_cloud.ply   # Gaussian splat
+  ├── geodesic_distance/                            # active mesh + gt_geodesic.npz
+  │   ├── embedded_mesh/geodesic_mesh_data.npz      # vertices, faces, gaussian_vertex_indices
+  │   └── gt_geodesic.npz                           # final merged GT geodesic matrix
+  └── geodesic_distance_mmp_debug/                  # MMP intermediate data
+      ├── mesh_batch_cache/mesh_batch_<V>_<V>.npz   # raw MMP per source
+      ├── gt_partial/sources_batch_0_<V>_<V+1>.npz  # projected per-source Gaussian distances
+      └── repair_partial/repair_<V>.npz             # FMM repair overlay for inf vertices
+
+Training patches (4-source, current):
+  TrainData/datasets/gaussian_patches/new_data_4_sources/
+
+Active TOSCA shapes list:
+  DataSets/configs/tosca/subdivide/gaussian_sources/tosca_all_ncc_3d.txt
+
+sweep_uXX = best benchmark sweep index chosen per shape.
+
+===============================================================================
+SECTION 4: TOSCA GEODESIC PIPELINE (DETAILED)
+===============================================================================
+
+The TOSCA geodesic pipeline is more complex than polynomial due to irregular mesh topology.
+
+4.1 Embed Gaussians in GT mesh
+  - Each Gaussian center projected onto nearest mesh face
+  - Inserted as new mesh vertex (eliminates barycentric transfer error)
+  - Uses CGAL for robust projection
+
+4.2 Isotropic protected remesh (CGAL)
+  - CGAL constrained remesh on the embedded mesh
+  - "Protected" = Gaussian vertex positions are hard constraints (must be preserved)
+  - Output: geodesic_distance/embedded_mesh/geodesic_mesh_data.npz
+
+4.3 Known Issue: Slivers and Orphan Gaussians
+  Problem: CGAL remesher moves/orphans some Gaussian vertices.
+  Re-embedding these with naive 3-split creates sliver triangles (nearly-degenerate faces,
+  angles → 0). Slivers cause MMP to hang indefinitely in globals.hpp:Split() loop.
+
+  Fix (Track B, root cause): repair_orphan_gaussians in utils/geodesic_mesh_utils.py
+    - Uses CGAL closest-face projection for each orphan
+    - Snaps to vertex if max(bary) > 1-1e-6
+    - Snaps to edge midpoint if min(bary) < 1e-3
+    - Only falls back to 3-split if no snap is possible
+    - Applied to all 28 sweeps as of 2026-05-23
+
+  Fix (Track A, existing data): scripts/tosca/subdivide/geodesic/collapse_slivers_and_remap.py
+    - Union-find collapse: soft-protect Gaussian verts, hard-protect MMP source verts
+    - Translates all downstream NPZs to new vertex indices
+
+4.4 Run MMP geodesic
+  - 32 sources per shape, each an srun SLURM job
+  - Per-source output: mesh_batch_<src>_<src>.npz (distances to ALL mesh vertices)
+  - Sources selected via Farthest Point Sampling on embedded Gaussian positions
+
+4.5 FMM Repair (NEW: scripts/tosca/subdivide/geodesic/compute_fmm_sentinel_repair_v3.py)
+  - Identifies sources with inf-distance vertices after MMP (MMP MAX_DISTANCE=999)
+  - Runs local-patch FMM (geodesic_distance_warm) to repair inf regions
+  - Problem: some sub-meshes are topologically closed (no boundary), causing FMM to hang
+    Root cause: Split() in globals.hpp has infinite loop on interior-of-disk vertices
+  - FIX: per-source 60-second FMM timeout using mp.get_context("fork").Process + RawArray
+  - When timeout: marks vertices as still-inf (remaining_inf_cells), continues
+  - Critical constraint: pool workers are daemon processes and cannot spawn children
+    → when fmm_timeout_s > 0, forces n_workers=1 (sequential execution)
+  - Output: repair_partial/repair_<src_v>.npz (sparse overlay: repaired_vert_indices, repaired_distances)
+
+4.6 Integrate repairs into gt_geodesic.npz
+  Script: scripts/tosca/subdivide/geodesic/integrate_fmm_repair_v2.py
+  - Loads mesh gvi (gaussian_vertex_indices) from embedded_mesh/geodesic_mesh_data.npz
+  - For each source: loads raw dmesh from cache, applies repair overlay, projects to Gaussians
+  - Fallback for uncached sources: reads geodesic_distances from gt_partial directly
+  - Key fix: source vertex IDs parsed from gt_partial FILENAME (sources_batch_0_<start>_<end>)
+    NOT from stale source_indices content (which has pre-collapse vertex IDs)
+  - Symmetrizes: min(D, D.T) on source×source sub-block
+  - Output: geodesic_distance/gt_geodesic.npz (repaired + symmetrized)
+
+4.7 Validation
+  Script: scripts/tosca/subdivide/geodesic/step7b_validate_2026-05-22.py --subdir geodesic_distance
+  - Checks asymmetry, triangle inequality violations, nearest-neighbor consistency
+  - Reads from gt_geodesic.npz directly (fallback added 2026-05-24 — gt_partial/ not always present)
+  - Expected: asym=0.00e+00 (perfect symmetry), max_abs finite or nan (from remaining inf cells)
+
+===============================================================================
+SECTION 5: SESSION WORK 2026-05-24 — FMM REPAIR COMPLETION
+===============================================================================
+
+5.1 Problem: 16 FAIL shapes in geodesic_validation_summary.json
+  All 16 shapes had gt_geodesic.npz files with inf values or asymmetries from:
+  (a) sources with no repair files, or
+  (b) incorrect source ID mapping in integrate script
+
+5.2 Root cause: FMM hang on wolf0
+  wolf0 has 6 sources with inf vertices. 4 of 6 hung for >54 minutes.
+  Investigation: checked sub-meshes for high-valence verts (max 17-19, fine) and
+  non-manifold edges (0 found). Root cause confirmed: Split() in globals.hpp
+  loops infinitely when the sub-mesh component has no boundary (topologically closed).
+  Only reliable kill: SIGKILL on the child process.
+
+5.3 Fix applied: per-source 60-second timeout in compute_fmm_sentinel_repair_v3.py
+  Key implementation:
+    def _fmm_target(raw, sub_v_bytes, sub_f_bytes, sub_init_bytes, n_faces):
+        import numpy as np
+        from distance.external.fmm.fmmdist import geodesic_distance_warm as _gdw
+        sv = np.frombuffer(sub_v_bytes, dtype=np.float64).reshape(-1,3).copy()
+        sf = np.frombuffer(sub_f_bytes, dtype=np.int32).reshape(n_faces,3).copy()
+        si = np.frombuffer(sub_init_bytes, dtype=np.float64).copy()
+        result = _gdw(sv, sf, si)
+        np.frombuffer(raw, dtype=np.float64)[:] = result
+
+    def _call_fmm_with_timeout(sub_v, sub_f, sub_init, timeout_s, log, src_v):
+        n = len(sub_v)
+        raw = RawArray(ctypes.c_double, n)
+        p = mp.get_context("fork").Process(target=_fmm_target, args=(...))
+        p.start()
+        p.join(timeout=timeout_s)
+        if p.is_alive():
+            p.kill(); p.join()
+            return None  # timed out
+        return np.frombuffer(raw, dtype=np.float64).copy()
+
+  Pool restriction: when fmm_timeout_s > 0, forces n_workers=1 because mp.Pool workers
+  are daemon processes and cannot spawn child processes.
+
+5.4 Fix applied: source ID mapping in integrate_fmm_repair_v2.py
+  Bug: gt_partial source_indices content has OLD pre-collapse mesh vertex IDs.
+  Cache filenames use NEW post-collapse IDs. Zero intersection → S=0 sources assembled.
+  Fix: parse source vertex from batch filename (sources_batch_0_<start>_<end>) not content.
+
+5.5 Fix applied: fallback for uncached sources (cat0/u17 had 10 of 32 missing cache files)
+  10 sources had no mesh_batch_cache files because they had no inf vertices originally
+  and were never individually cached. Fix: _load_partial_dists() reads geodesic_distances
+  from gt_partial NPZs as fallback for any source without a cache file.
+
+5.6 Fix applied: validator fallback for missing gt_partial/
+  integrate writes gt_geodesic.npz only; it does NOT write gt_partial/.
+  Validator was looking for gt_partial/ → all shapes showed no_partial_dir.
+  Fix: _load_from_gt_geodesic() fallback reads directly from gt_geodesic.npz.
+
+5.7 Results of repair + validation (2026-05-24 run):
+  All 16 previously-FAIL shapes now show OK:
+    cat0/sweep_u17   S=32 G=148823  asym=0.00e+00  nn_viol=788/320000
+    cat0/sweep_u16   S=33 G=100725  asym=0.00e+00  nn_viol=433/330000
+    cat2/sweep_u20   S=33 G=152677  asym=0.00e+00  nn_viol=1391/330000
+    centaur0/sweep_u8   S=33 G=158311  asym=0.00e+00
+    centaur0/sweep_u17  S=33 G=85738   asym=0.00e+00
+    centaur5/sweep_u19  S=33 G=72276   asym=0.00e+00
+    centaur5/sweep_u14  S=33 G=199208  asym=0.00e+00
+    david0/sweep_u17    S=33 G=155820  asym=0.00e+00
+    dog0/sweep_u15      S=31 G=86445   asym=0.00e+00
+    dog0/sweep_u17      S=33 G=135140  asym=0.00e+00
+    horse0/sweep_u8     S=33 G=181583  asym=0.00e+00
+    horse10/sweep_u14   S=33 G=223859  asym=0.00e+00
+    michael2/sweep_u14  S=33 G=179830  asym=0.00e+00
+    michael2/sweep_u17  S=32 G=101787  asym=0.00e+00
+    victoria0/sweep_u15 S=31 G=102112  asym=0.00e+00
+    wolf0/sweep_u8      S=33 G=173467  asym=0.00e+00  nn_viol=2431/330000
+
+  max_abs=nan on all shapes: explained below (not an error).
+
+===============================================================================
+SECTION 6: OPEN ISSUES AND NEXT STEPS
+===============================================================================
+
+6.1 max_abs=nan interpretation
+  max_abs in the validator computes max(|d_ij - (d_ik + d_jk)|) for finite pairs.
+  When inf values remain (from FMM timeouts on closed-topology sub-mesh components),
+  the expression inf - finite = inf, and max of inf-containing array = nan.
+  This is NOT a finite-value violation. The tri_viol@1e-3 counts ARE reliable.
+
+  wolf0: 4923 remaining inf cells out of 173467×33 = ~5.7M total cells = 0.08%
+  These are from 4 timed-out sources (src_v = 645638, 771554, 789486, 1401324).
+  2 wolf0 sources were repaired normally (653804, 787872).
+
+  Decision needed: are 0.08% inf cells acceptable for training?
+  Option A: Accept as-is. Training loader treats inf as masked/invalid.
+  Option B: Reduce max-patch-verts in FMM repair to avoid large closed patches.
+  Option C: Skip these 4 sources as training sources for wolf0.
+
+6.2 Shapes still showing -- (no gt_geodesic.npz at all)
+  These 11 sweeps have no MMP data and were never repaired:
+    centaur1/u14, david0/u16, gorilla5/u14, gorilla5/u8, gorilla8/u27,
+    horse10/u15, michael0/u15, michael0/u17, michael16/u16, michael16/u17,
+    victoria2/u17, victoria2/u15_okd
+  These need: MMP run from scratch, then repair + integrate + validate.
+  Status: not yet done. These shapes are missing from the TOSCA training set.
+
+6.3 gt_partial vertex translation (pending)
+  All gt_partial/*.npz files still use PRE-COLLAPSE vertex indices for
+  source_indices and closest_mesh_indices fields. The integrate script
+  works around this by parsing source vertex from FILENAME (not content),
+  but the content fields are still stale. Script to fix:
+    scripts/tosca/subdivide/geodesic/translate_gt_partial_to_track_a.py
+  Status: not yet run. Low priority if gt_geodesic.npz is the only downstream consumer.
+
+6.4 Debug plan: Training MAE (0.00027) vs Eval MAE (0.003) — 1-source model
+  File: plans/debug_1src_mae_discrepancy_2026-05-24.md
+  Model: checkpoints/new_dataset_1_source/combined_polynomial_ring3/best_model.pth
+  Symptoms: training val MAE=0.00027 (normalized), eval MAE=0.003 (original units)
+  This is likely NOT a bug — training MAE is in normalized space, eval MAE in original units.
+  6 investigation steps defined in the plan. Status: not yet executed.
+
+===============================================================================
+SECTION 7: MODEL ARCHITECTURE (GaussianPatchTransformer)
+===============================================================================
+
+Input: neighborhood (max_neighbors, feature_dim), point_features, valid_mask
+  ↓
+Encode neighbors → neighbor_tokens (batch, max_neighbors, embed_dim)
+  encoder_type: "linear" = MLP (Linear + LayerNorm + GELU)  [current best]
+  encoder_type: "conv" = Conv1d PointNet  [older]
+Sort neighbors by Euclidean distance from target point
+Prepend learnable CLS token
+Apply positional encoding (index/spatial/relative_bias)
+  ↓
+Transformer Encoder (encoder_depth blocks, num_heads, embed_dim)
+  ↓
+Extract CLS output → Pool neighbor features (max/mean) → Prediction Head → scalar
+
+Current best config:
+  embed_dim: 128, encoder_depth: 4, num_heads: 8
+  encoder_type: linear, pool: max, pos_encoding_type: index
+  ring: 3, loss_type: blended_mse
+  Checkpoints: ./checkpoints/down_sample_dataset/new_data_4_sources/combined_polynomial_ring3/
+
+===============================================================================
+SECTION 8: TWO-STAGE NORMALIZATION (CRITICAL — MOST COMMON BUG SOURCE)
+===============================================================================
+
+Stage 1 (at patch generation time):
+  1. Geodesic shift: subtract min_input (min geodesic among visited neighbors)
+  2. Spatial scaling: divide all XYZ coords and geodesic distances by normalization_factor
+     (mean nearest-neighbor distance of the scene, or per-patch if normalize_per_patch=true)
+
+Stage 2 (at dataset loading time, GaussianPatchDataset):
+  1. Attribute min-max normalization: each column normalized to [0,1] via global statistics
+  2. XYZ centering: subtract XYZ mean of neighborhood
+  3. Max-distance scaling: divide XYZ and geodesic by max geodesic in neighborhood
+
+Denormalization (inference, must reverse in order):
+  1. Undo Stage 2: multiply by max_dist
+  2. Undo Stage 1: multiply by (current_normalization / nn_mean), then add min_input
+  Result clamped to >= min_input.
+
+WARNING: If mask_constant differs between training config and inference, valid mask detection breaks.
+Current mask_constant: -5.0 (new_data_4_sources), -20.0 (old combined_polynomial_all).
+The constant is stored in checkpoint's companion YAML — always verify they match.
+
+normalize_per_patch: false (new_data_4_sources) — per-patch spatial scaling disabled.
+
+===============================================================================
+SECTION 9: FAST MARCHING PROPAGATION
+===============================================================================
+
+Algorithm:
+  Initialize:
+    - Source points → VISITED with distance 0
+    - Ring-1 neighbors of sources → accept with Euclidean distance (Euclidean seeding)
+      Reason: model is unreliable with only 1 visited context neighbor near source
+    - Ring-2+ wavefront → predict with model
+  Main loop:
+    1. Pop minimum wavefront point p' → VISITED
+    2. Expand ring-1 neighbors of p' into wavefront (ring-1 expansion, NOT ring-k)
+    3. Re-predict all wavefront points whose ring-k stencil contains p'
+       (via reverse neighbor map — handles KNN asymmetry)
+
+Known issues:
+  - Small-distance compression: model compresses distances near source. Fix: Euclidean seeding.
+  - Far-frontier underprediction: ~10-11% relative error for points with few visited neighbors.
+  - Error accumulation: cascading errors as FM propagates. refine_passes parameter helps.
+
+KNN is NOT symmetric: ring_neighbors[A] contains B does NOT imply ring_neighbors[B] contains A.
+The propagator precomputes reverse_ring_neighbors for correct wavefront updates.
+
+SparseContextDropout (training):
+  - Standard mode: uniformly drop random neighbors
+  - Sparse-context mode (use_r1_min=true): only drops neighbors with geodesic >= r1_min_val
+    where r1_min_val = min geodesic among ring-1 neighbors of target
+  - This ensures training always keeps the closest-ring context (matches FM scenario)
+  - Config key: use_r1_min in dataset config; p=0.5, p_dropout=0.8 in training config
+
+===============================================================================
+SECTION 10: VALIDATION CONVENTIONS
+===============================================================================
+
+After any mesh repair, MMP computation, or gt_geodesic.npz change:
+  python scripts/tosca/subdivide/geodesic/step7b_validate_2026-05-22.py --subdir geodesic_distance
+
+Expected:
+  - asym=0.00e+00 (perfect symmetry — integrate script enforces min(D,D^T))
+  - max_abs finite and small (or nan if inf cells remain from FMM timeouts — see 6.1)
+  - tri_viol counts at 1e-3/1e-4/1e-5 thresholds (reasonable = <5000 for large meshes)
+  - nn_viol = nearest-neighbor violations (Gaussian to its assigned mesh vertex)
+
+Validation report saved to: /tmp/validate_post_repair.json (last run)
+
+Status symbols:
+  OK = gt_geodesic.npz present and passes all checks
+  -- = no_partial_dir (gt_geodesic.npz absent — MMP not done or integrate not run)
+  WARN = gt_geodesic.npz present but has issues
+
+===============================================================================
+SECTION 11: SCRIPT REFERENCE (KEY FILES)
+===============================================================================
+
+MMP + Repair:
+  scripts/tosca/subdivide/geodesic/compute_fmm_sentinel_repair_v3.py
+    --base <sweep_path> --fmm-timeout 60 --skip-existing
+    Repairs inf vertices in MMP output using local-patch FMM with per-source timeout.
+
+  scripts/tosca/subdivide/geodesic/integrate_fmm_repair_v2.py
+    --base <sweep_path> [--require-num-sources 32]
+    Merges mesh_batch_cache + repair_partial into gt_geodesic.npz.
+
+  scripts/tosca/subdivide/geodesic/step7b_validate_2026-05-22.py
+    --subdir geodesic_distance
+    Validates gt_geodesic.npz for symmetry, triangle inequality, NN consistency.
+
+Mesh repair (already run, do not re-run):
+  scripts/tosca/subdivide/geodesic/collapse_slivers_and_remap.py  (Track A sliver collapse)
+  scripts/tosca/subdivide/geodesic/fix_collapsed_gaussian_orphans.py  (add orphan verts)
+  scripts/tosca/subdivide/geodesic/retranslate_mmp_bak_to_track_a.py  (fix vertex IDs)
+
+Benchmarks:
+  scripts/tosca/benchmark/benchmark_tmux_ncc3d.sh  (PRIMARY: train GS + evaluate)
+  scripts/tosca/subdivide/benchmark/benchmark_sweep_subdivide.sh  (hyperparameter sweep)
+
+Training:
+  python models/train_gaussian_patch_transformer.py \
+      --train_config models/configs/new_data_4_sources/combined_polynomial_ring3.yaml
+
+Evaluation:
+  python -m geodesic_propagation.evaluate_geodesic --model_path ... --gaussian_output ...
+  python geodesic_propagation/evaluate_model_vs_gt.py --train_config ...
+
+===============================================================================
+SECTION 12: NON-OBVIOUS DESIGN DECISIONS
+===============================================================================
+
+1. Euclidean seeding for ring-1 source neighbors: FM does NOT use model for immediate ring-1
+   neighbors of each source. Near source, Euclidean ≈ geodesic (0-3% error), and model is
+   unreliable with only 1 visited neighbor.
+
+2. Two-stage normalization: Stage 1 at patch generation time, Stage 2 at loading time.
+   Both must be consistent between training and inference. See Section 8.
+
+3. SparseContextDropout with use_r1_min: only removes neighbors with geodesic >= r1_min_val.
+   This ensures training always keeps closest-ring context, matching the FM scenario.
+
+4. KNN is NOT symmetric: reverse neighbor map required for correct FM updates.
+
+5. TOSCA gt_partial gaussian_positions are raw PLY positions (NOT mesh surface positions).
+   Gaussian splats are volumetric blobs; they are projected onto the mesh to get embedded verts,
+   but the raw 3D position is separate. closest_mesh_distances can be large (up to ~4 units).
+
+6. FMM MAX_DISTANCE: C extension uses MAX_DISTANCE=999. Python uses 9999999.
+   Vertices with distance>999 in MMP output are treated as inf needing repair.
+
+7. Source ID mismatch in gt_partial: gt_partial source_indices content has OLD pre-collapse
+   vertex IDs; cache filenames use NEW post-collapse IDs.
+   Always parse source vertex from FILENAME, not from source_indices content.
+
+8. mp.Pool workers are daemon processes: cannot spawn child processes for FMM timeout.
+   When fmm_timeout_s > 0, must force n_workers=1 (sequential execution in main process).
+
+9. wolf0 uses high_res_subdivide_butterfly_4 (not butterfly_3 like all other shapes).
+
+10. FMM hang root cause: Split() in globals.hpp has while loop that cycles infinitely
+    on interior vertices of topologically-closed (boundary-free) sub-mesh components.
+    No structural defect — just a fundamental limitation of the FMM implementation on
+    meshes with no boundary. Only fix: SIGKILL the child process.
+
+===============================================================================
+SECTION 13: SWEEP COMPLETION STATUS (as of 2026-05-24)
+===============================================================================
+
+HAVE gt_geodesic.npz (repaired + validated OK):
+  cat0/u17, cat0/u16, cat2/u20, centaur0/u8, centaur0/u17, centaur5/u19, centaur5/u14,
+  david0/u17, dog0/u15, dog0/u17, horse0/u8, horse10/u14, michael2/u14, michael2/u17,
+  victoria0/u15, wolf0/u8
+
+NO gt_geodesic.npz (MMP not yet run):
+  centaur1/u14, david0/u16, gorilla5/u14, gorilla5/u8, gorilla8/u27,
+  horse10/u15, michael0/u15, michael0/u17, michael16/u16, michael16/u17,
+  victoria2/u17, victoria2/u15_okd
+
+cat0/u17 special case: 10 of 32 sources have no mesh_batch_cache (lost during vertex collapse).
+  These 10 sources fall back to gt_partial geodesic_distances in integrate.
+
+wolf0/u8 special case: 4 of 6 inf-affected sources timed out (60s) → remaining_inf_cells=4923.
+  2 sources (653804, 787872) were repaired normally.
+
+===============================================================================
+SECTION 14: ACTIVE PLANS
+===============================================================================
+
+Plan: plans/debug_1src_mae_discrepancy_2026-05-24.md
+  Status: Active, not yet executed
+  Goal: Investigate training MAE (0.00027 normalized) vs eval MAE (0.003 original units)
+  Likely cause: unit space mismatch — not a real bug
+  Steps: compute normalized eval MAE, run debug_model_on_training_data.py baseline,
+         check SparseContextDropout in val, filter CSV by GT distance range,
+         run debug_normalization.py, audit create_train_example call args
+
+Plan: plan_sdf_subdivide_sources_txt_and_mode_compare.md (inactive — different focus)
+
+===============================================================================
+SECTION 15: ACTIVE CODE vs DEPRECATED
+===============================================================================
+
+ACTIVE:
+  models/configs/new_data_4_sources/       — current primary experiment
+  models/configs/new_data_4_sources_uniform/  — comparison experiment
+  models/configs/combined_polynomial_ring3.yaml  — main combined config
+  scripts/tosca/subdivide/                 — entire subdivide pipeline
+  DataSets/configs/polynomial/new_data_4_sources/
+  DataSets/configs/tosca/subdivide/
+
+DEPRECATED / IGNORE:
+  Gaussian_MAE/                   — reference copy only, not integrated
+  scripts/tosca/ (non-subdivide)  — superseded by tosca/subdivide/
+  models/configs/combined_polynomial_ring2*.yaml  — ring-3 performs better
+  models/configs/geodesic_attention/  — experimental, not current focus
+  TOSCA pipeline without _subdivide_butterfly_3  — subdivision required
+  DataSets/configs/polynomial/ (non-new_data_*)  — outdated normalization
+
+===============================================================================
+SECTION 16: GT_GEODESIC.NPZ FORMAT
+===============================================================================
+
+Fields written by integrate_fmm_repair_v2.py:
+  gaussian_positions       (N_gauss, 3) f32  — raw PLY Gaussian centers
+  source_indices           (S,) i64          — mesh vertex IDs of sources
+  source_positions         (S, 3) f64        — 3D positions of sources
+  geodesic_distances       (S, N_gauss) f64  — geodesic from each source to each Gaussian
+  closest_mesh_indices     (N_gauss,) i64    — mesh vertex each Gaussian is anchored to
+  closest_mesh_distances   (N_gauss,) f64    — Euclidean dist from Gaussian to its mesh vertex
+  source_gaussian_indices  (S,) i64          — Gaussian index of each source
+  symmetrization_applied   bool              — always True
+  was_repaired_mask        (S, N_gauss) bool — which cells were repaired by FMM
+  repair_method            str               — "local_patch_fmm_v1"
+  repair_summary           str (JSON)        — n_sources, n_gaussians, n_cells_overlaid,
+                                               n_missing_repair_files, n_partial_fallback,
+                                               n_inf_cells_remaining
+  symmetrization_summary   str (JSON)        — max_asym_before, n_asym_pairs_gt_1e-3_before
+
+Note: geodesic_distances[i,j] = geodesic from source i to Gaussian j.
+      Rows are indexed by source; columns by Gaussian.

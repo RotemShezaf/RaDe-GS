@@ -1119,6 +1119,109 @@ class TestSplitEmbeddingEncoderDecoder:
             pred = model(nb, pf, mask)
             assert pred.shape == (2, 1)
 
+    # ── New tests: positional encoding and xyz masking ─────────────────
 
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
+    def test_pos_encoding_index_default(self):
+        """Default model has pos_embed and runs forward without error."""
+        model = SplitEmbeddingEncoderDecoderTransformer(
+            attributes=["xyz"], max_neighbors=6,
+            embed_dim=64, encoder_depth=1, decoder_depth=1, num_heads=4,
+        )
+        assert hasattr(model, "pos_embed"), "Model should have pos_embed"
+        assert model.pos_encoding_type == "index"
+        assert model.spatial_pos_embed is None
+        assert model.rel_pos_bias is None
+        nb, pf, mask = self._make_data(["xyz"], 6, 2)
+        pred = model(nb, pf, mask)
+        assert pred.shape == (2, 1)
+        assert torch.all(torch.isfinite(pred))
+
+    def test_pos_encoding_spatial(self):
+        """spatial pos encoding instantiates correctly and forward passes."""
+        model = SplitEmbeddingEncoderDecoderTransformer(
+            attributes=["xyz"], max_neighbors=6,
+            embed_dim=64, encoder_depth=1, decoder_depth=1, num_heads=4,
+            pos_encoding_type="spatial",
+        )
+        assert model.spatial_pos_embed is not None
+        nb, pf, mask = self._make_data(["xyz"], 6, 2)
+        pred = model(nb, pf, mask)
+        assert pred.shape == (2, 1)
+        assert torch.all(torch.isfinite(pred))
+
+    def test_pos_encoding_relative_bias(self):
+        """relative_bias pos encoding instantiates correctly and forward passes."""
+        model = SplitEmbeddingEncoderDecoderTransformer(
+            attributes=["xyz"], max_neighbors=6,
+            embed_dim=64, encoder_depth=1, decoder_depth=1, num_heads=4,
+            pos_encoding_type="relative_bias",
+        )
+        assert model.rel_pos_bias is not None
+        nb, pf, mask = self._make_data(["xyz"], 6, 2)
+        pred = model(nb, pf, mask)
+        assert pred.shape == (2, 1)
+        assert torch.all(torch.isfinite(pred))
+
+    def test_invalid_pe_type_raises(self):
+        """Unknown pos_encoding_type raises ValueError at init."""
+        with pytest.raises(ValueError, match="pos_encoding_type"):
+            SplitEmbeddingEncoderDecoderTransformer(
+                attributes=["xyz"], max_neighbors=6,
+                embed_dim=64, encoder_depth=1, decoder_depth=1, num_heads=4,
+                pos_encoding_type="bogus",
+            )
+
+    def test_spatial_pe_requires_xyz(self):
+        """spatial/relative_bias PE without xyz raises ValueError."""
+        with pytest.raises(ValueError):
+            SplitEmbeddingEncoderDecoderTransformer(
+                attributes=["opacity"], max_neighbors=6,
+                embed_dim=64, encoder_depth=1, decoder_depth=1, num_heads=4,
+                pos_encoding_type="spatial",
+            )
+
+    def test_xyz_valid_mask_applied(self):
+        """Padded slots with xyz==mask_constant are handled correctly (no NaN/inf)."""
+        attributes = ["xyz"]
+        max_neighbors = 8
+        batch_size = 2
+        mask_constant = -10.0
+        model = SplitEmbeddingEncoderDecoderTransformer(
+            attributes=attributes, max_neighbors=max_neighbors,
+            embed_dim=64, encoder_depth=1, decoder_depth=1, num_heads=4,
+            mask_constant=mask_constant,
+        )
+        nb, pf, valid_mask = self._make_data(attributes, max_neighbors, batch_size)
+        # Mark last 3 slots as padded: set xyz and geodesic to mask_constant
+        nb[:, -3:, :3] = mask_constant   # xyz columns → sentinel
+        nb[:, -3:, -1] = mask_constant   # geodesic column → sentinel
+        valid_mask[:, -3:] = False
+        pred = model(nb, pf, valid_mask)
+        assert pred.shape == (batch_size, 1)
+        assert torch.all(torch.isfinite(pred)), "NaN/inf in output with padded slots"
+
+    def test_mask_constant_attribute_stored(self):
+        """mask_constant default is -10.0 and is stored on the model."""
+        model = SplitEmbeddingEncoderDecoderTransformer(
+            attributes=["xyz"], max_neighbors=6,
+            embed_dim=64, encoder_depth=1, decoder_depth=1, num_heads=4,
+        )
+        assert model.mask_constant == -10.0
+
+    def test_pos_encoding_all_types_gradient_flow(self):
+        """Gradient flows through encoder PE for all pos_encoding_type values."""
+        for pe_type in ["index", "spatial", "relative_bias"]:
+            model = SplitEmbeddingEncoderDecoderTransformer(
+                attributes=["xyz"], max_neighbors=6,
+                embed_dim=64, encoder_depth=1, decoder_depth=1, num_heads=4,
+                pos_encoding_type=pe_type,
+            )
+            model.train()
+            nb, pf, mask = self._make_data(["xyz"], 6, 2)
+            targets = torch.rand(2, 1)
+            pred = model(nb, pf, mask)
+            loss = model.get_loss(pred, targets)
+            loss.backward()
+            for block in model.encoder_blocks:
+                for name, p in block.named_parameters():
+                    assert p.grad is not None, f"[{pe_type}] No grad for encoder.{name}"

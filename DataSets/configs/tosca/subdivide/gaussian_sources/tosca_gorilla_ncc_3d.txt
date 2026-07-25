@@ -1,0 +1,5 @@
+# Gaussian output paths for TOSCA gorilla - ncc_3d_texture, butterfly ω=0.4-subdivide
+# 2 shape(s): gorilla5, gorilla8  |  3 output(s)
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/gorilla5/high_res_subdivide_butterfly_3/light_0/sweep_u14
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/gorilla5/high_res_subdivide_butterfly_3/light_0/sweep_u8
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/gorilla8/high_res_subdivide_butterfly_3/light_0/sweep_u27

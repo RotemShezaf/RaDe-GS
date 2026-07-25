@@ -1,0 +1,4 @@
+# Gaussian output paths for TOSCA cat - blue_texture, butterfly ω=0.4-subdivide, light_0
+# 2 pose(s) available in high_res
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/cat0/high_res_subdivide_butterfly_3/light_0/sweep_u16
+

@@ -25,7 +25,7 @@ set -e
 
 NODE="gipdeep10"
 CPUS=1
-GPUS=2
+GPUS=3
 TIME="24:00:00"
 SESSION_NAME="tosca_render"
 CONDA_ENV="geo_splat"

@@ -1,0 +1,10 @@
+# tosca_mm_clrf_v2_84_mmp per-shape selector — michael11 (9 levels)
+michael11/level_1_v217600
+michael11/level_2_v108800
+michael11/level_3_v54400
+michael11/level_4_v27200
+michael11/level_5_v13600
+michael11/level_6_v6800
+michael11/level_7_v3400
+michael11/level_ex3_v870400
+michael11/level_ex4_v435200

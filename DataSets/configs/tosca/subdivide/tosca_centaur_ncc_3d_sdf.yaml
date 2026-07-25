@@ -1,0 +1,53 @@
+# TOSCA centaur - ncc_3d_texture, butterfly ω=0.4-subdivide, SDF variant
+#
+# 4-source dataset with xyz+sdf features.
+# centaur1 excluded: no repair_partial geodesic data and no SDF file.
+#
+# Usage:
+#   python DataSets/create_tosca_training_patches.py \
+#       --config DataSets/configs/tosca/subdivide/tosca_centaur_ncc_3d_sdf.yaml
+
+dataset_class: GaussianPatchDataset
+
+gaussian_output: "DataSets/configs/tosca/subdivide/gaussian_sources/tosca_centaur_ncc_3d_sdf.txt"
+geodesic_data: null
+output_dir: "TrainData/datasets/gaussian_patches/tosca_centaur_ncc_3d_subdivide_sdf"
+iteration: null
+
+num_iterations: 1000
+num_sources: 4
+num_train_points: 150
+seed: 42
+
+use_mahalanobis: false
+n_neighbors: 10
+adaptive_target_ring: 3
+adaptive_target_neighbors: 128
+adaptive_k_boost: 4
+adaptive_max_mean_cut: 0.00
+adaptive_max_steps: 10
+disable_outlier_filtering: true
+normalize_per_patch: false
+
+rings: [2, 3]
+
+ring_size_mapping:
+  euclidean:
+    2: 64
+    3: 192
+    4: 512
+
+attributes:
+  - xyz
+  - sdf
+
+sdf_ply_filename: centers_sdf_mode_a_k2_rec.ply
+
+nn_mean: 1
+use_r1_min_val: true
+mask_constant: -10.0
+
+dataset:
+  name: "TOSCA centaur (centaur0+centaur5, ncc_3d butterfly ω=0.4-subdivide, SDF)"
+  type: "TOSCA"
+  description: "Training examples from TOSCA centaur mesh (centaur0, centaur5), ncc_3d_texture, butterfly ω=0.4-subdivide, xyz+sdf features"

@@ -1,0 +1,5 @@
+# Gaussian output paths for TOSCA cat - ncc_3d_texture, butterfly ω=0.4-subdivide
+# 2 shape(s): cat0, cat2  |  3 output(s)
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/cat0/high_res_subdivide_butterfly_3/light_0/sweep_u17
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/cat0/high_res_subdivide_butterfly_3/light_0/sweep_u16
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/cat2/high_res_subdivide_butterfly_3/light_0/sweep_u20

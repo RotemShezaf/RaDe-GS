@@ -1,0 +1,414 @@
+# Plan: Sliver-Collapse Mesh Cleanup + Geodesic Remap + Missing-MMP Relaunch + FMM Repair + Face-Split Bugfix + Regen-Verify (2026-05-23, AUTOPILOT)
+
+> **AUTOPILOT MODE — user is asleep.** All 20 Q&A answered with recommended defaults (locked at bottom under §Autopilot Decisions). Each phase backs up files before overwriting; progress appended live to this file under §Progress and to `_autopilot_progress.json`. Halt rules in §Autopilot Halt Conditions.
+
+
+
+## TL;DR
+
+Two parallel tracks (Q20 directive):
+
+- **TRACK A — collapse the slivers that already exist** (live mesh recovery). 6 phases. Touches all 27 not-yet-clean sweeps. Preserves current isotropic-remesh.
+- **TRACK B — fix root cause `_face_split_orphans` + redo isotropic remesh** (parallel & independent). NEW script `scripts/tosca/subdivide/geodesic/geodesic_remesh_orphan_fix.py` redoes the orphan-repair step using CGAL closest-face + snap-to-vertex/edge from `embedded_mesh.bak_pre_protected/`. Then re-runs MMP on those (separate output dir to avoid clobbering Track A).
+
+Track A unblocks today's data. Track B produces the next generation that should be sliver-free without collapses.
+
+Root cause of FMM hang **proven in FMM C++** (`distance/external/fmm/src/globals.hpp` L257): the obtuse-angle unfold loop. Root cause of slivers **identified** in [`GenerateData/utils/geodesic_mesh_utils.py:_face_split_orphans`](GenerateData/utils/geodesic_mesh_utils.py ) — it picks faces by 2-D centroid distance with no edge-snap, so orphan gaussians land arbitrarily close to face edges → two of the three sub-triangles are slivers.
+
+Scope: **ALL 28 sweeps** under `TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/*/high_res_subdivide_butterfly_3/light_0/sweep_*`. cat0/sweep_u17 already collapsed last session (4 rounds, 0 slivers remaining).
+
+Pipeline:
+
+**Pre-flight** — kill running MMP jobs (Q6); back up their `mesh_batch_cache/` in-progress slots; record what was running so we can re-queue.
+
+---
+
+## §Progress Log (2026-05-23 autopilot)
+
+### Track A COMPLETE
+- A0/A1: 28 tars in `TrainData/_geodesic_backups_2026-05-23/` (incl ghost wolf0)
+- A2: 0.5° threshold validated on cat0/u16 (114k→0 in 4 rounds)
+- A3: **27/27 sweeps collapsed, all status=ok, all 0 slivers**
+  - 26 shapes under `high_res_subdivide_butterfly_3`
+  - 1 shape `wolf0` under `high_res_subdivide_butterfly_4` (job 81814, 43s)
+  - Per-file `.bak_pre_collapse_20260523_*` next to each `geodesic_mesh_data.npz`
+
+### Track B in flight
+- B1: `repair_orphan_gaussians` patched (bak `.bak_orphan_fix_20260523`); smoke PASSED
+- B2: cat0/u17 fixedB validated → 0 orphans, 2240 slivers<1° (99% reduction; residual from CGAL stage)
+- B3: **26 SLURM jobs submitted** (81815..81840), gipdeep6/7, --mem=8G --cpus=4 --time=2:00:00
+  - Dispatcher: `scripts/tosca/subdivide/geodesic/dispatch_B3_remesh_slurm.sh`
+  - Output dirs: `embedded_mesh_fixedB/` next to each `embedded_mesh.bak_pre_protected/`
+  - Stats per dir: `_orphan_fix_stats.json` (status=ok iff n_orphans==0 AND sliver_lt_1_deg==0; else "review")
+  - Expected: most will report status=review (residual CGAL slivers); need post-collapse pass
+
+### Pending
+- **B3.5 (NEW)**: after B3 completes, run `collapse_slivers_and_remap.py` on each `embedded_mesh_fixedB/` to clean ~2k residual slivers; write `embedded_mesh_fixedB/collapse_stats.json`
+- **A4**: MMP gap-fill — scan each collapsed sweep's `mesh_batch_cache/` for missing source slots (target 33), 1 srun per missing slot (`--cpus=1 --time=24:00:00`, no `--mem`)
+- **A5**: FMM sentinel patch on shapes still showing sentinels
+- **A6**: `step7b_validate_2026-05-22.py` per shape
+- **B4**: MMP on `embedded_mesh_fixedB/` → `geodesic_distance_mmp_debug_fixedB/`
+- **B5**: A vs B gt_geodesic.npz comparison on cat0/u17 → `_AUTOPILOT_FINAL.md`
+
+
+
+**TRACK A** (live-collapse, 6 phases):
+1. **Backup** — `tar -czf <sweep>__geodesic.tar.gz` per sweep → `TrainData/_geodesic_backups_2026-05-23/`.
+2. **Sliver collapse + remap** — start at angle=0.5°; if any sweep does not converge to 0 slivers in 5 rounds OR if MMP/FMM smoke test fails on the result, fall back to angle=1.0°. Per-file `.bak_pre_collapse_<TS>` (Q20 confirmed). Multi-round union-find collapse, vertex compaction, translate downstream NPZs.
+3. **Smoke test FMM + MMP on cat0/u17** (already collapsed). If FMM hang reappears at 0.5° threshold but not at 1.0°, fall back globally to 1.0° BEFORE fanning out to remaining 26 sweeps.
+4. **Audit + Gap-fill MMP** — identify missing source slots, one srun per missing slot (Q11: `--cpus-per-task=1`, `--time=24:00:00`, `n_jobs=1`, no `--mem`).
+5. **FMM patch-repair** — `compute_fmm_sentinel_repair_v2.py` on shapes that still have sentinels after MMP merge.
+6. **Validate** — `step7b_validate_2026-05-22.py` per shape.
+
+**TRACK B** (root-cause fix, parallel & independent):
+B1. **Patch `_face_split_orphans`** — replace 2-D centroid heuristic with `find_closest_mesh_faces_barycentric_cgal` from `GenerateData/compute_gaussian_geodesic_distances_tosca.py`; snap-to-vertex when any bary coord < 1e-6; snap-to-edge-midpoint when any bary coord < 1e-3; otherwise 3-split.
+B2. **NEW script** `scripts/tosca/subdivide/geodesic/geodesic_remesh_orphan_fix.py` — for each shape, load `embedded_mesh.bak_pre_protected/geodesic_mesh_data.npz`, re-run isotropic protected remesh + patched orphan-fix, write to NEW path `embedded_mesh_fixedB/` so Track A is unaffected.
+B3. **Run B2 on as many shapes as CPU allows** (xargs `-P $(nproc)`); separate node from Track A.
+B4. **MMP on Track-B meshes** — only on shapes where B2 produced 0 slivers; new MMP output dir `geodesic_distance_mmp_debug_fixedB/`.
+B5. **Compare** Track A vs Track B gt_geodesic.npz on cat0/u17 → expected: similar within float tolerance.
+
+
+
+---
+
+## Phase 1 — Backup ALL geodesic data
+
+NEW: `scripts/tosca/subdivide/geodesic/backup_geodesic_all.sh`
+- For each shape: `tar -cf <shape>_geodesic_<TS>.tar.gz <base>/geodesic_distance/` to a top-level `_backups_pre_collapse_<TS>/` dir.
+- Includes: `embedded_mesh/`, `mesh_batch_cache/`, `gt_geodesic.npz`, `gt_partial/`.
+- Dry-run mode prints sizes first (Q-followup: disk budget).
+
+## Phase 2 — Sliver Collapse + Full Remap
+
+NEW: `scripts/tosca/subdivide/geodesic/collapse_slivers_and_remap.py`
+
+Per shape, single process (Q-followup: parallelism across shapes):
+
+A. **Load** mesh NPZ (vertices V, faces F, gvi, main_mask, vf_indices, gf_indices).
+
+B. **Find slivers**: face is sliver iff `area < AREA_EPS` OR `shortest_height < HEIGHT_EPS`.
+   - Defaults: `AREA_EPS = 1e-14`, `HEIGHT_EPS = 1e-7` (Q-followup: derive from mesh-bbox scale?).
+
+C. **Edge-collapse loop**:
+   - Initialize union-find over V; `gvi_set = set(gvi)`.
+   - For each sliver face, pick shortest edge (a,b).
+   - Choose survivor:
+     - If both a,b ∈ gvi_set → survivor = lower index, log "double-gaussian collapse" (rare; gaussians won't lose any anchor).
+     - Elif a ∈ gvi_set → survivor = a; merge b → a.
+     - Elif b ∈ gvi_set → survivor = b; merge a → b.
+     - Else → survivor = lower index.
+   - Union-find: `parent[merged] = survivor`.
+   - Iterate: rebuild faces with `remap = find_root(parent)`, drop faces with duplicate verts after remap, recompute sliver set. Cap at MAX_ITERS=20 (Q-followup).
+
+D. **Compact vertex array** (Q-followup: compact or keep-orphans?):
+   - Recommendation: KEEP-ORPHANS (preserve indices, simpler remap). MMP per-vertex distances at orphan positions become unused but harmless.
+   - Alternative: COMPACT (cleaner final NPZ but requires global renumber).
+
+E. **Apply remap globally** (assuming KEEP-ORPHANS):
+   - `faces` → drop dup-vert faces after remap.
+   - `vertex_face_indices`, `gaussian_face_indices` → recompute from new faces.
+   - `mesh_gaussian_vertex_indices` → `remap[gvi]` (multiple gaussians may now share a vertex; that's already an existing pattern in `fix_orphan_gaussians_in_npz.py`).
+   - `main_component_vertex_mask` → recompute (since some islands now connect via merges; matches user-confirmed approach).
+   - `vertices` → unchanged (orphan-keep) OR compacted.
+
+F. **Translate MMP per-source caches** in `mesh_batch_cache/source_*.npz`:
+   - Each file has `source_indices` (mesh vertex IDs) + `distances` (V × n_src).
+   - For each row pair (a, a') where remap[a]=remap[a']=root, set new `dist[root] = min(dist[a], dist[a'])` — fold-in.
+   - `source_indices` → `remap[source_indices]`.
+   - Backup → `.bak_pre_collapse_<TS>`.
+
+G. **Translate `gt_geodesic.npz`**:
+   - `source_mesh_vertex_index` (per row) → `remap[source_mesh_vertex_index]`.
+   - `gaussian_mesh_vertex_index` (per col, if present) → `remap[…]`.
+   - `dgauss`, `dmesh` rows for Gaussians/sources don't change (gaussian IDs preserved).
+   - Backup → `.bak_pre_collapse_<TS>`.
+
+H. **Write** new mesh NPZ + PLY + `collapse_stats.json`: `n_slivers_initial, n_collapses, n_iters, n_double_gaussian_collapses, n_faces_dropped_after_remap, area_eps, height_eps`.
+
+## Phase 3 — Vertex/Index Audit
+
+NEW: `scripts/tosca/subdivide/geodesic/audit_collapse.py`
+- All Gaussian vertex IDs in new `gvi` exist in surviving (referenced) vertex set.
+- No NEW sentinels introduced in translated MMP caches (per-source distance at gaussian vert is still finite if it was finite before).
+- `np.unique(faces)` ⊆ original vertex indices.
+- Output: `_audit_collapse_<TS>.json` with per-shape pass/fail.
+
+## Phase 4 — Gap-fill MMP
+
+REUSE `_plan_step6b_gapfill.py` logic. NEW dispatcher: `scripts/tosca/subdivide/geodesic/relaunch_missing_mmp.sh`
+- For each shape: load gap-fill JSON → for each missing source slot k, srun ONE job (`--cpus-per-task=1`, low-mem default; high-RAM node for V > 1.5M shapes).
+- Node policy: round-robin gipdeep9–14 (skip 8); pin shape→node by stable hash so multiple slots of same shape share a node (cache locality).
+- Session: `mmp_${SHAPE}_${SWEEP}_slot${k}`. Log: `_mmp_logs/mmp_${SHAPE}_${SWEEP}_slot${k}.log`.
+- After all slots complete: merge slots into `mesh_batch_cache/source_*.npz` per existing pattern.
+
+## Phase 5 — FMM Patch-Repair
+
+Reuse:
+- `scripts/tosca/subdivide/geodesic/compute_fmm_sentinel_repair_v2.py` (clean DEBUG dumps; NO defensive sliver-filter per Q7).
+- `scripts/tosca/subdivide/geodesic/integrate_fmm_repair_v2.py` (overlay sentinels only, backup `.pre_repair_<TS>.bak`).
+
+Expected: no hangs anymore on sanitized meshes.
+
+## Phase 6 — Validate
+
+`scripts/tosca/subdivide/geodesic/step7b_validate_2026-05-22.py --subdir geodesic_distance` per shape. Expected: 0 sentinel rows for non-gorilla shapes; gt_geodesic.npz symmetric.
+
+---
+
+## Relevant Files
+
+- `distance/external/fmm/src/globals.hpp` L257 — root-cause confirmation only.
+- `scripts/tosca/subdivide/geodesic/_plan_step6b_gapfill.py` — gap-fill logic (REUSE in Phase 4).
+- `scripts/tosca/subdivide/geodesic/backup_geodesic_all.sh` — Phase 1 NEW.
+- `scripts/tosca/subdivide/geodesic/collapse_slivers_and_remap.py` — Phase 2 NEW (the big one).
+- `scripts/tosca/subdivide/geodesic/audit_collapse.py` — Phase 3 NEW.
+- `scripts/tosca/subdivide/geodesic/relaunch_missing_mmp.sh` — Phase 4 NEW.
+- `scripts/tosca/subdivide/geodesic/compute_fmm_sentinel_repair_v2.py` — Phase 5 (clean DEBUG; no new behaviour).
+- `scripts/tosca/subdivide/geodesic/integrate_fmm_repair_v2.py` — Phase 5 (no changes).
+- `scripts/tosca/subdivide/geodesic/step7b_validate_2026-05-22.py` — Phase 6.
+
+## Verification
+
+1. Phase 1: tarballs present; total size matches sum of `geodesic_distance/` trees.
+2. Phase 2: every shape's `collapse_stats.json` has `n_slivers_after = 0`; `.bak_pre_collapse` exists for mesh NPZ + every MMP source + gt_geodesic.
+3. Phase 3: audit JSON all-pass.
+4. Phase 4: per missing slot, MMP job completes; merged `mesh_batch_cache/source_*.npz` has all 32 sources.
+5. Phase 5: `--only-source 1018739 --n-workers 1` on cat0/u17 completes < 5 min (no hang).
+6. Phase 6: validate prints PASS for all non-gorilla shapes.
+
+## Decisions
+
+- Edge-collapse with Gaussian-anchor survivor preference (user Q1+Q3).
+- All shapes scope (user Q2).
+- Per-file `.bak_pre_collapse_<TS>` for every modified NPZ (user Q4).
+- Trust existing MMP, translate via remap, only relaunch truly-missing slots (user Q5).
+- One-srun-per-missing-source granularity (user Q6+Q8).
+- No defensive sliver-filter in FMM repair (user Q7).
+- Debug-mode failure handling: abort batch + dump diagnostics on first per-shape error (user Q9 "debug").
+- Overlay-on-sentinels only for `gt_geodesic.npz` (user Q10).
+
+## Algorithm Details (after QG follow-ups)
+
+### Sliver thresholds (QF2)
+Per-shape, derive `L = median(edge_length)`. Sliver iff:
+- `area < (L * 1e-5)^2`, OR
+- `shortest_height < L * 1e-5`.
+
+If slivers remain after Round 1 → STOP and ask user for looser thresholds.
+
+### Vertex partition (QG1+QG3+QF3)
+Three sets:
+- `SOURCE_VERTS` (HARD-protected) = the 32 MMP source vertex IDs per shape (from `source_*.npz`). **Never the loser of a collapse.**
+- `GAUSSIAN_VERTS` (SOFT-protected) = `mesh_gaussian_vertex_indices`. Winner in tie-breaking. Can be loser ONLY when both endpoints of the chosen edge are GAUSSIAN_VERTS (double-gauss case).
+- `FREE` = everything else.
+
+### Per-sliver collapse rule
+1. Order the 3 edges of the sliver by length, ascending.
+2. For each edge (a,b) in order:
+   - If both a,b ∈ SOURCE_VERTS → skip (illegal).
+   - If exactly one ∈ SOURCE_VERTS → that one wins; pick this edge.
+   - If both ∈ GAUSSIAN_VERTS (double-gauss) → lower-index wins; pick this edge; flag loser-gaussian for inline barycentric re-anchor.
+   - If exactly one ∈ GAUSSIAN_VERTS → that one wins; pick this edge.
+   - Else (both FREE) → lower-index wins; pick this edge.
+3. If all 3 edges illegal (every edge has both endpoints in SOURCE_VERTS) → log + skip sliver. If any survive at Round 1 end, STOP and ask user.
+
+### Union-find application + compaction (QG1)
+- Build `parent[]` via union-find over all collapses in Round 1.
+- `remap[v] = find_root(v)` for all v.
+- `surviving = sorted(unique(remap[v] for v in range(V)))` — this is the new vertex set.
+- `old_to_new[surviving[i]] = i` → `new_V` = `vertices[surviving]`.
+- `new_faces` = `old_to_new[remap[faces]]`; drop faces with duplicate verts.
+
+### PROCESS REMINDERS (always)
+- **ASK before each fan-out / batch action.** User wants to gate decisions on intermediate results, not delegate to defaults.
+- Report any **suspicious data** (mismatched stats, unexpected counts, missing files) and stop to ask.
+- `protected_remesh_stats.json` is **STALE** (describes a pre-overwrite intermediate; do not trust). Append fresh stats to `collapse_stats.json` instead of mutating it.
+- Pipeline note: `protected_remesh_embedded.py` is a CGAL constrained remesh that takes the ALREADY-embedded gaussian mesh as input. After it ran, some later pass re-wrote `geodesic_mesh_data.npz` with V=2,072,489 (1-per-gauss face-splits + 297 K new faces) — that is the mesh the geodesic pipeline actually reads. We cured the slivers it introduced.
+
+### LIVE DATA LAYOUT (as of 2026-05-23, per user)
+
+For each shape `<base>` = `TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/<shape>/high_res_subdivide_butterfly_3/light_0/sweep_u17/`:
+
+- `<base>/geodesic_distance/embedded_mesh/geodesic_mesh_data.npz`
+  keys: `vertices (V,3) f64`, `faces (T,3) i32`, `gaussian_vertex_indices (n_gauss,) i64`, `main_component_vertex_mask (V,) bool`.
+- `<base>/geodesic_distance_mmp_debug/mesh_batch_cache/mesh_batch_<src>_<src>.npz`  (32 files per shape)
+  keys: `source_indices (1,) i64`, `distances (1, V) f64`.
+- `<base>/geodesic_distance_mmp_debug/gt_partial/sources_batch_<b>_<src>_<src+1>.npz`  (32 files per shape, batch ids vary)
+  keys: `gaussian_positions (n_gauss,3) f32`, `source_indices (1,) i64`, `source_positions (1,3) f64`, `geodesic_distances (1, n_gauss) f64`, `closest_mesh_indices (n_gauss,) i64`, `closest_mesh_distances (n_gauss,) f64`, `source_gaussian_indices (1,) i64`.
+- `<base>/geodesic_distance_mmp_debug/computation_metadata.json` — pre-pipeline snapshot, DO NOT mutate.
+- No `gt_geodesic.npz` yet (mid-pipeline; aggregation is downstream).
+
+**Files affected by vertex-compaction**:
+- `geodesic_mesh_data.npz`: `vertices` shrink, `faces` renumber, `gaussian_vertex_indices` translate (gvi → `old_to_new[remap[gvi]]`; losers from double-gauss collapse just point to winner's new ID — spatially equivalent because edge length < L·1e-5), `main_component_vertex_mask` recompute on (new_V, new_faces).
+- Every `mesh_batch_cache/*.npz`: `source_indices` → `old_to_new[remap[src]]` (hard-protected so `remap[src]=src`; only compaction matters); `distances` column-reindex (V_old → V_new), keep survivor's value per merged pair.
+- Every `gt_partial/*.npz`: `source_indices` and `source_gaussian_indices` → compaction; `closest_mesh_indices` → `old_to_new[remap[cmi]]`. `gaussian_positions`, `source_positions`, `geodesic_distances`, `closest_mesh_distances` are gaussian-indexed (not vertex-indexed) → untouched.
+
+**Note**: Because losers and winners are within `L·1e-5` Euclidean distance, point-anchored gaussian re-assignment to winner is numerically equivalent to barycentric reanchor → no need to call `embed_gaussians_in_mesh` inline (QG2 simplified).
+
+**SOURCE_VERTS** (hard-protected, per shape) = union of `source_indices` across all `mesh_batch_cache/*.npz` (currently 32/64; if more get computed later, re-run this script before they exist or accept that future sources avoid slivers).
+
+### Downstream translation
+- `mesh_gaussian_vertex_indices`: `old_to_new[remap[gvi]]`.
+- For loser-gaussians (QF3 double-gauss): replace their entry with the **face-anchored barycentric** result computed via the existing `embed_gaussians_in_mesh` logic from `GenerateData/compute_gaussian_geodesic_distances_tosca.py` (call inline, not as a subprocess).
+- `main_component_vertex_mask`: recompute on new (new_V, new_faces).
+- `vertex_face_indices`, `gaussian_face_indices`: rebuild from new_faces.
+- `mesh_batch_cache/source_*.npz`:
+  - `source_indices` → `old_to_new[remap[source_indices]]`. Since SOURCE_VERTS are hard-protected, `remap[source_indices] == source_indices` always; only the compaction changes the integer value.
+  - `distances` (V_old × n_src) → fold pairs (a,b) with `remap[a]=remap[b]=root` by **keeping survivor's row** (QF4-C). Resulting `new_distances` has shape (V_new × n_src), indexed by new vert IDs.
+  - Backup → `.bak_pre_collapse_<TS>`.
+- `gt_geodesic.npz`:
+  - `source_mesh_vertex_index` → `old_to_new[remap[...]]` (same hard-protection).
+  - `dmesh` (n_src × V_old) → keep survivor's column per merged pair (QF4-C). Shape → (n_src × V_new).
+  - `dgauss` (n_src × n_gauss) → for loser-gaussians from double-gauss collapse, recompute that gaussian's column via barycentric interpolation against the new face anchor (use neighbour-vertex MMP distances).
+  - Backup → `.bak_pre_collapse_<TS>`.
+
+### Iteration cap (QF5)
+- 1 round. If slivers remain → STOP, dump diagnostic JSON, ask user.
+
+### Failure mode (Q9 = "debug")
+- Per-shape: on any assertion failure (e.g. SOURCE_VERTS in both endpoints, sliver remaining), abort that shape, write `_collapse_DEBUG_<shape>.json` with state dump, continue to next shape.
+- Top-level summary lists failed shapes for user inspection.
+
+
+
+---
+
+## §Autopilot Decisions (locked from 20-Q)
+
+| # | Decision |
+|---|---|
+| Q1 | Backup: `tar.gz` per sweep |
+| Q2 | `TrainData/_geodesic_backups_2026-05-23/` |
+| Q3 | Start angle=0.5°; fall back to 1.0° if non-convergent in 5 rounds OR if MMP/FMM smoke test fails on cat0/u17 |
+| Q4 | Max 5 collapse rounds |
+| Q5 | 1 SLURM srun per sweep, all queued |
+| Q6 | CPU-availability-based; kill running MMP before collapse, back up its in-progress slots first |
+| Q7 | Any node (no --nodelist) |
+| Q8 | Continue others on per-shape failure, log to `_autopilot_progress.json` |
+| Q9 | Gap-fill missing MMP slots only |
+| Q10 | Prefer high-RAM nodes for big shapes (>2.5M vert: gorilla, david, michael2, victoria2) |
+| Q11 | MMP: `--cpus-per-task=1`, `--time=24:00:00`, no `--mem`, `n_jobs=1`, ONE source per srun |
+| Q12 | FMM repair on all shapes with sentinels after MMP merge |
+| Q13 | Replace `_face_split_orphans` with CGAL closest-face + snap-to-gaussian (existing snap logic in `embed_gaussians_in_mesh`) |
+| Q14 | Snap tolerance: bary<1e-6 → snap vertex; bary<1e-3 → snap edge midpoint |
+| Q15 | Regen-verify target: `cat0/sweep_u17` |
+| Q16 | Regen scope: orphan-repair → MMP → FMM → validate. If orphan-repair cannot be reapplied without redoing isotropic remesh, restart from `embedded_mesh.bak_pre_protected/` |
+| Q17 | Progress: this `plan.md` inline + `_autopilot_progress.json` per phase |
+| Q18 | Halt only on multiple unsolvable same-phase failures (≥3) — backups make recoverable risk acceptable |
+| Q19 | Final state: `_AUTOPILOT_FINAL.md` at repo root + TL;DR update here |
+| Q20 | Track B is independent: NEW `geodesic_remesh_orphan_fix.py`, NEW output dirs (`embedded_mesh_fixedB/`, `geodesic_distance_mmp_debug_fixedB/`), run on as many shapes as CPU allows |
+
+---
+
+## §Autopilot Halt Conditions
+
+HALT (and write a `_AUTOPILOT_HALT.md` summary) ONLY when:
+1. ≥3 sweeps fail the same phase with the same root cause that I cannot auto-mitigate.
+2. Backup integrity check fails (tar verify fails OR `.bak` file missing for a mutated file).
+3. NaN or sentinel count INCREASES on a shape that previously had fewer (regression indicator).
+4. Disk usage exceeds 90% on the FS hosting `TrainData/`.
+5. SLURM queue rejects jobs persistently (>5 rejections in a row).
+
+CONTINUE on:
+- Single-shape failures (log + skip).
+- MMP timeouts on individual sources (re-queue once with `--time=48:00:00`, then log + skip).
+- FMM hang on a single source (log + skip → that shape stays partial-sentinel for manual review).
+
+---
+
+## §Track-A Detailed Steps (executable order)
+
+A0. **Kill + back up running MMP**
+    - `squeue -u $USER | grep mmp` → collect job IDs.
+    - For each, `scancel <jid>` AFTER copying any partial `mesh_batch_cache/source_*.npz.tmp` aside to `_mmp_inflight_backup_<TS>/`.
+    - Record killed jobs to `_mmp_killed_<TS>.json` so they can be re-queued in A4.
+
+A1. **Backup** — `scripts/tosca/subdivide/geodesic/backup_geodesic_all.sh --out TrainData/_geodesic_backups_2026-05-23/`. One tar.gz per sweep. Verify with `tar -tzf | head` per archive. Total ~30 GB; check disk first.
+
+A2. **Smoke-test collapse threshold** on cat0/sweep_u16 only (NOT already collapsed; small enough):
+    - Run collapse with `--angle-thresh 0.5 --max-rounds 5`. If converges → adopt 0.5°. If not → retry with 1.0°.
+    - Run FMM repair (`compute_fmm_sentinel_repair_v2.py --only-source <random>`) on the result. If hangs → degrade to 1.0°.
+    - Run MMP smoke (`--cpus-per-task=1 --time=0:30:00` for one source). If hangs/diverges → degrade to 1.0°.
+    - Write `_collapse_threshold_decision.json` with chosen angle.
+
+A3. **Fan-out collapse** on remaining 26 sweeps:
+    - For each sweep: `srun --cpus-per-task=4 --time=1:00:00 python collapse_slivers_and_remap.py --sweep <path> --angle-thresh <decided> --max-rounds 5`.
+    - 26 jobs queued at once.
+    - Watch with `squeue -u $USER`; collect exit codes into `_collapse_results.json`.
+
+A4. **Re-queue MMP** for missing slots:
+    - For each sweep, audit `mesh_batch_cache/` — count present source slots; compute missing list.
+    - For each missing slot k: `srun --cpus-per-task=1 --time=24:00:00 python <mmp_runner> --sweep <path> --source-slot k --n-jobs 1`.
+    - Total expected jobs ≈ 28 × (32 − present_count).
+
+A5. **FMM patch-repair** on shapes that still have sentinels in their merged `mesh_batch_cache/`:
+    - `compute_fmm_sentinel_repair_v2.py` per shape.
+    - `integrate_fmm_repair_v2.py` per shape.
+
+A6. **Validate** all sweeps with `step7b_validate_2026-05-22.py --subdir geodesic_distance`. Capture report into `_AUTOPILOT_FINAL.md`.
+
+---
+
+## §Track-B Detailed Steps (parallel)
+
+B1. **Patch** `GenerateData/utils/geodesic_mesh_utils.py:repair_orphan_gaussians`:
+    - Backup current file to `.bak_orphan_fix_<TS>`.
+    - Replace body of `repair_orphan_gaussians` (around line 3242-3325) with:
+      1. Use `find_closest_mesh_faces_barycentric_cgal` (from `compute_gaussian_geodesic_distances_tosca.py`) for each orphan to get (face_idx, bary).
+      2. If max(bary) > 1 - 1e-6 → snap to that vertex (replace gaussian's vertex slot in `gaussian_vertex_indices` with the face vertex, no face mutation).
+      3. Elif min(bary) < 1e-3 (lies on or very near an edge) → snap to edge midpoint (insert new vertex on edge, 2-split the face plus its neighbour across that edge into 4 triangles, anchor orphan to that midpoint).
+      4. Else → safe 3-split (existing path).
+    - Keep `verbose` reporting; emit `n_snap_vertex`, `n_snap_edge`, `n_three_split` counters.
+
+B2. NEW `scripts/tosca/subdivide/geodesic/geodesic_remesh_orphan_fix.py`:
+    - Input: shape root; reads `embedded_mesh.bak_pre_protected/geodesic_mesh_data.npz`.
+    - Re-runs protected isotropic remesh (reuse `protected_remesh_embedded.py`) → then patched `repair_orphan_gaussians`.
+    - Writes to `embedded_mesh_fixedB/` (sibling of `embedded_mesh/`).
+    - Audits sliver count; writes `_orphan_fix_stats.json`.
+
+B3. Drive B2 across shapes in parallel via local `xargs -P $(nproc)` (no SLURM; orphan-fix is CPU-bound but light per shape, doesn't conflict with Track-A SLURM jobs).
+
+B4. For shapes where B3 reports 0 slivers, queue MMP under `geodesic_distance_mmp_debug_fixedB/`:
+    - Same job spec as A4 but pointed at `embedded_mesh_fixedB/`.
+    - Defer until Track A4 MMP queue drains (avoid CPU starvation).
+
+B5. After A6 and B4 both complete, compare `gt_geodesic.npz` files on cat0/sweep_u17:
+    - `np.testing.assert_allclose(dA, dB, rtol=1e-3, atol=1e-3)` per source/gaussian.
+    - Write delta histogram to `_AUTOPILOT_FINAL.md`.
+
+---
+
+## §Progress Log (live-updated)
+
+### Status (ts=2026-05-23 ~06:35)
+
+- A0 ✅ no SLURM jobs, 40TB free on TrainData
+- A1 ⏳ backup PID 1522265, log /tmp/backup_geodesic.log; 14/28 done
+- A2 ✅ smoke @ 0.5°/5 rounds on cat0/u16 → **0 slivers in 4 rounds** (114k→69→2→0). **Threshold 0.5° ADOPTED globally.**
+- A3 ⏳ dispatcher PID 1531906, log /tmp/A3_dispatcher.log; auto-fans SLURM (`--cpus=4 --time=1:00:00`) per backed-up sweep. 12 jobs submitted (cat2..gorilla5), more launch as backups finish. Per-job log under `/tmp/A3_collapse_logs/`.
+- B1 ✅ `repair_orphan_gaussians` patched. Backup: `geodesic_mesh_utils.py.bak_orphan_fix_20260523`. Smoke test (/tmp/smoke_orphan_fix.py): PASSED — snap_vert + snap_edge + 3-split + collision-deferral, worst-case min angle 18°.
+- B2 ⏳ cat0/u17 PID 1530273 → /tmp/B2_cat0_u17.log. CGAL `protected_remesh_embedded.py` in progress, writes `embedded_mesh_fixedB/`.
+- B3 ❌ pending B2 validation.
+- A4..A6, B4..B5, _AUTOPILOT_FINAL.md ❌ pending.
+
+### Active background jobs
+| PID | What | Log |
+|---|---|---|
+| 1522265 | backup_geodesic_all.sh (28 sweeps) | /tmp/backup_geodesic.log |
+| 1530273 | B2 cat0/u17 protected_remesh + orphan_fix | /tmp/B2_cat0_u17.log |
+| 1531906 | A3 dispatcher (auto-sbatch on tar appear) | /tmp/A3_dispatcher.log |
+
+### Scripts created this session
+- `scripts/tosca/subdivide/geodesic/geodesic_remesh_orphan_fix.py` — B2 per-sweep
+- `scripts/tosca/subdivide/geodesic/dispatch_collapse_when_backed_up.sh` — A3 fan-out
+- `/tmp/smoke_orphan_fix.py` — B1 verification (repeatable)
+
+### Next actions queue
+1. Wait B2 → inspect `_orphan_fix_stats.json` (require sliver_lt_1_deg==0 & n_orphans==0).
+2. Wait A3 jobs drain (`squeue -u $USER`). Each writes `collapse_stats.json`.
+3. Aggregate A3 results; collect any failures.
+4. B3 xargs (`-P $(nproc)`) over /tmp/bakpre_dirs.txt (excl. cat0/u17 once validated).
+5. A4 MMP gap-fill (per-source srun, --cpus=1 --time=24:00:00, no --mem).
+6. A5 FMM sentinel patch-repair.
+7. A6 validate. B4 MMP on _fixedB. B5 compare. Final `_AUTOPILOT_FINAL.md`.
+

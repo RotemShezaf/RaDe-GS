@@ -44,10 +44,14 @@ class TestGetAttributeDim:
     def test_single_sh(self):
         assert get_attribute_dim(["sh"]) == 3
     
+    def test_single_sdf(self):
+        assert get_attribute_dim(["sdf"]) == 1
+
     def test_multiple_attributes(self):
         assert get_attribute_dim(["xyz", "opacity"]) == 4
         assert get_attribute_dim(["xyz", "scale", "rotation"]) == 10
         assert get_attribute_dim(["xyz", "opacity", "scale", "rotation", "sh"]) == 14
+        assert get_attribute_dim(["xyz", "sdf"]) == 4
     
     def test_unknown_attribute(self):
         """Unknown attributes are ignored (not contributing to dimension)."""

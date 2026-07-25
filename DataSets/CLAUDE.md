@@ -1,0 +1,484 @@
+# DataSets/ — Training Patch Generation and Loading
+
+Creates training examples for the geodesic transformer: each example is a target Gaussian, its ring-k neighborhood, and the GT geodesic distance from a source.
+
+## Active Dataset Variants
+
+| Dataset | Config dir | Patches dir | Status |
+|---------|-----------|-------------|--------|
+| `new_data_4_sources` (current, 4 sources/patch) | `configs/polynomial/new_data_4_sources/` | `TrainData/datasets/gaussian_patches/new_data_4_sources/` | **Active** |
+| `new_data_4_sources_uniform` (4 sources, uniform) | `configs/polynomial/new_data_4_sources_uniform/` | `TrainData/datasets/gaussian_patches/new_data_4_sources_uniform/` | **Active** |
+| `new_dataset_1_source` (1 source/patch) | `configs/polynomial/…_one_source/` | `TrainData/datasets/gaussian_patches/new_dataset_1_source/` | Older, kept for comparison |
+| `combined_polynomial_all` (old, FPS downsampled) | `configs/polynomial/combined_polynomial_all.yaml` | `TrainData/datasets/gaussian_patches/combined_polynomial_all/` | **Outdated** |
+
+### Key Differences: new_data_4_sources vs old
+
+| Setting | Old (`combined_polynomial_all`) | New (`new_data_4_sources`) |
+|---------|--------------------------------|---------------------------|
+| `normalize_per_patch` | `true` | **`false`** |
+| `mask_constant` | `-20.0` | **`-5.0`** |
+| FPS downsampling | Yes (`fps_downsample_pct`) | **No** |
+| Sources per example | 4 | 4 |
+
+`normalize_per_patch: false` means Stage-2 normalization does NOT normalize each patch independently — check the `GaussianPatchDataset` code for the exact behavior difference before comparing old and new results.
+
+---
+
+## Key Scripts
+
+| Script | Purpose |
+|--------|---------|
+| `create_gaussian_training_patches.py` | Generate patches for polynomial surfaces |
+| `create_tosca_training_patches.py` | Generate patches for TOSCA (area-weighted source sampling) |
+| `gaussian_dataset.py` | PyTorch datasets: `GaussianPatchDataset`, `CombinedGaussianPatchDataset`, `GaussianPatchSubsetDataset` |
+| `data_transformation.py` | Data augmentation transforms |
+| `analyze_geodesic_valid_neighbors.py` | Analysis of valid neighbor statistics |
+| `analyze_outlier_filtering.py` | Analysis of outlier filtering behavior |
+
+---
+
+## Two-Stage Normalization
+
+**Critical**: Both stages must be applied identically in training AND inference (FM propagation). Mismatch → garbage predictions.
+
+### Stage 1 (at patch generation time, in `utils/training_patches_helpers.py`)
+1. **Geodesic shift**: subtract `min_input` (minimum geodesic among visited neighbors) from all neighbor geodesics. This shifts the reference so the closest visited neighbor has geodesic 0.
+2. **Spatial scaling**: divide all XYZ coords and geodesic distances by `normalization_factor` (mean nearest-neighbor distance of the scene, or per-patch if `normalize_per_patch: true`).
+
+### Stage 2 (at dataset loading time, in `GaussianPatchDataset`)
+1. **Attribute min-max normalization**: each attribute column normalized to [0,1] using global statistics.
+2. **XYZ centering**: subtract XYZ mean of the neighborhood.
+3. **Max-distance scaling**: divide XYZ and geodesic by the max geodesic in the neighborhood.
+
+### Denormalization (inference)
+Must reverse both stages in order:
+1. Undo Stage 2: multiply by `max_dist`
+2. Undo Stage 1: multiply by `current_normalization / nn_mean`, then add `min_input`
+Result is clamped to ≥ `min_input`.
+
+**Mesh track verified (2026-06-25):** for `input_type: mesh` the Stage-1 scale is
+the per-vertex `mean_edge_length_per_vertex` (global mean when
+`normalize_per_patch: false`, as in the mesh configs). The whole two-stage forward
++ inverse was empirically confirmed against a real eval by
+`scripts/tosca/subdivide_mesh/debug_mesh_normalization.py` (denorm reproduces the
+logged `pred_dist` to ~1e-14; round-trips ~1e-6; the edge-length factor matches an
+independent reimpl exactly). No mesh-specific normalization bug.
+
+---
+
+## SparseContextDropout
+
+Two modes (check `data_transformation.py:SparseContextDropout`):
+1. **Standard**: uniformly drop random neighbors.
+2. **Sparse-context** (`use_r1_min: true`): only drops neighbors with `geodesic >= r1_min_val` where `r1_min_val` = minimum geodesic among ring-1 neighbors of the target. This preserves the closest context, mimicking the FM scenario where nearby neighbors are visited first.
+
+Config key: `min_valid` sets the minimum number of valid (non-dropped) neighbors retained.
+
+### Saved-vs-model neighbour caps (opt-in, 2026-07-14)
+
+Two neighbour caps can be decoupled (plan_pipeline_bias_fixes_2026-07-14; absent ⇒
+single-cap, byte-identical):
+- **`patch_max_neighbors: {euclidean: {ring: N}}`** — the SAVED/on-disk width
+  (generation saves up to this absolute max; takes precedence over `ring_size_mapping`
+  for the save width; the force-keep-geo-min-anchor is inert since nothing is culled).
+- **`model_ring_size_mapping: {euclidean: {ring: M}}`** — the MODEL cap (transformer
+  seq-len), `M ≤ N`.
+- **`cap_drop_policy: farthest` (default) | `random`**.
+- **(2026-07-15 fix)** `training_patches_helpers` now propagates `model_ring_size_mapping` +
+  `cap_drop_policy` into the MERGED `config.yaml` too (previously only `patch_max_neighbors`
+  was, so the generated config recorded `model_ring_size_mapping: null` and anything reading
+  it back — loader / FM inference — silently reverted the model cap to the SAVED cap).
+
+The dataset (`GaussianPatchDataset`) resolves `self.saved_max_neighbors` (disk width,
+used only by the index/reshape layout) and `self.max_neighbors` (= model cap, its
+meaning everywhere else). `__getitem__` order: **`reshape(saved) → dropout → GEO-CAP
+to model_max → normalize → pad(model_max)`**. The geo-cap (`_model_cap_indices`) keeps
+the **closest `model_max` by geodesic-from-center** (`geodesic_center` column, else
+euclidean-from-center) among the post-dropout survivors — so the geo-min anchor +
+ring-1 survive automatically; `random` keeps a random valid subset (training
+augmentation). **Inference** (`get_item_from_raw`) runs the geo-cap **deterministically**
+(closest, no dropout), so live neighbourhoods match training. SparseContextDropout is
+**unchanged** (mask-only). New keys reach combined-dataset sub-datasets via
+`SHARED_CONFIG_KEYS`. Tests: `DataSets/tests/test_model_cap.py`.
+
+> **FIXED (verified 2026-07-17):** `GaussianPatchDataset._denormalize_results` now
+> uses a dim map **including `"xyz":3`** (both the `xyz_offset` and the
+> `geodesic_center` `gc_off` loops), so `geodesic_center` denormalizes at its true
+> column (offset 3 for `[xyz, geodesic_center]`) and the y-column is untouched.
+> Round-trip normalize→denormalize on the `sphere_mm_80` config: geodesic_center err
+> ~6e-8, y-column err ~1e-7 (float32 noise). Forward `_normalize_patches` was always
+> correct (uses the `attr_offsets` dict). The old bug (dim map missing `"xyz":3`,
+> collapsing `geodesic_center`'s offset onto the y-column) no longer applies. NOTE: the
+> stale inline comment at `gaussian_dataset.py:211-213` still calls
+> `_denormalize_results` "buggy" — that comment is out of date.
+
+---
+
+## Ring Neighborhoods
+
+- **Ring-1**: Direct k-NN neighbors (k = `n_neighbors`, typically 14)
+- **Ring-2**: Ring-1 of ring-1, excluding ring-1 and self. Typical size: ~48–87
+- **Ring-3**: Ring-2 of ring-1, excluding ring-2, ring-1, and self. Typical size: ~100–192
+
+Adaptive kNN: binary search on k to reach `adaptive_target_neighbors` in ring `adaptive_target_ring`. Parameters: `n_neighbors` (base k), `adaptive_k_boost` (max extra k), `adaptive_max_steps`.
+
+### Recursive KNN (paper KNNᵢ,ₖ — opt-in)
+
+With `use_recursive_knn: true`, ring-1 uses a **fixed small k** (`recursive_k`,
+default 6) and higher rings come from the existing recursive union — reproducing
+the recursive local support from the geodesic-solver paper (Huberman, Bracha &
+Kimmel, arXiv:2602.22275v1, §5.3 Eq 15):
+
+```
+KNN_{1,k}(p)   = KNN_k(p)
+KNN_{i+1,k}(p) = KNN_{i,k}(p) ∪ ( ∪_{p_j ∈ KNN_{i,k}(p)} KNN_{1,k}(p_j) )
+```
+
+- **Works with Euclidean and Mahalanobis** (`use_mahalanobis: true` makes ring-1
+  the two-stage symmetric Mahalanobis selection, then recurses on that graph).
+- **`rings` drives the recursion depth** `i`: a ring-3 patch is exactly KNN₃,₆.
+  `recursive_levels` (default 3) is a documented cap/default, not an override of
+  `rings`. `ring_size_mapping` padding caps still apply.
+- **Precedence**: `use_recursive_knn` takes precedence over the adaptive binary
+  search; `symmetrize_neighbors` is honored.
+- **Strictly opt-in**: absent keys ⇒ unchanged behavior. The implementation is
+  thin reuse — it only sets ring-1's k to `recursive_k` (the
+  `get_neighborhood_by_ring` recursion already equals Eq 15). Both patch
+  generation **and** FM inference (`geodesic_propagation/input_builder.py`) read
+  these keys, so train/inference neighborhoods stay consistent.
+
+### Mahalanobis neighborhoods (two-stage)
+
+With `use_mahalanobis: true`, ring-1 KNN uses a **two-stage** rule (see
+`GenerateData/utils/data_generation_utils.py:_compute_knn_mahalanobis`):
+1. **Euclidean candidate selection** — a Euclidean KNN gathers a large pool of
+   `mahalanobis_candidate_factor × n_neighbors` candidates per point (default 8×).
+2. **Symmetric-Mahalanobis re-rank** — candidates are re-ranked by the symmetric
+   distance `d_sym(A,B) = ½(d_M(μ_B|μ_A,Σ_A) + d_M(μ_A|μ_B,Σ_B))` and the best
+   `n_neighbors` are kept.
+
+The Stage-1 spatial-normalization scale (`per_point_nn_dist`) is the **Euclidean**
+nearest-neighbor distance (dimensionally correct for XYZ), not the Mahalanobis one.
+
+`symmetrize_neighbors: true` makes the ring-1 graph undirected (adds reverse
+edges). Default `false` — the KNN graph stays directed (see CLAUDE.md "KNN is
+NOT symmetric"). Symmetric distances make this optional, not automatic.
+
+---
+
+## Outlier Filtering
+
+A neighbor is an outlier if `geodesic_dist / euclidean_dist > max(5 × median_ratio, 2)`. Outlier neighbors are masked (set to `mask_constant`) during patch generation. This handles non-smooth surfaces where the graph neighborhood crosses geodesic shortcuts.
+
+---
+
+## Bad-Gaussian Handling (TOSCA)
+
+Two separate mechanisms — do not confuse them:
+
+### `bad_gaussian_indices` — triangle-inequality violators
+Loaded from `gt_geodesic_bad_mask.npz` (auto-resolved, or `--bad_mask_path`). These Gaussians are **excluded as training targets** (`create_train_example` returns `None` for them). They can still appear as *neighbors* in other points' patches, where their geodesic distance is set to `inf` so the model treats them as beyond the wavefront.
+
+### Non-finite SDF points (`inf`/`nan` in `centers_sdf_mode_a_k2_rec.ply`)
+~1–3% of TOSCA Gaussians have `inf` SDF (failed estimation or outside the implicit surface). These are **NOT excluded as training targets**. Instead, wherever a non-finite SDF appears (target point or neighbor), its SDF feature value is replaced with `mask_constant` in `create_train_example()`. The point's geodesic label and all other features remain unchanged.
+
+**Training vs evaluation asymmetry:**
+- **Training**: bad-SDF points participate as examples with SDF feature masked to `mask_constant`
+- **Evaluation** (`run_eval_propagation.py`): bad-SDF points' predicted distances are overwritten to `inf` after FM completes, then excluded from all metrics/plots/CSV
+
+This is intentional: at training time the geodesic label is still valid; at eval time the model's prediction for a point whose SDF was `inf` during training may be unreliable, so it's excluded from the report.
+
+---
+
+## Mesh Input Track (`input_type: mesh`)
+
+A dataset-config switch selects the input domain:
+
+- **`input_type: point_cloud`** (default): points are Gaussian centers;
+  neighborhoods come from **Euclidean/Mahalanobis KNN** (existing behavior).
+- **`input_type: mesh`**: points are **mesh vertices**; neighborhoods come from
+  **MESH TOPOLOGY** — ring-1 = 1-ring (edge-adjacent) neighbors, ring-k = k-hop
+  BFS. **No KNN, no Mahalanobis.** Default `attributes: [xyz]` (cotangent
+  normals stored per level can be added via `attributes: [xyz, normals]`).
+
+### Geodesic neighbors (opt-in `use_geodesic_neighbors`, mesh track) — 2026-06-30
+With `use_geodesic_neighbors: true` (+ `geodesic_center` in `attributes`), the
+mesh-track ring neighborhoods carry a per-neighbor **geodesic-from-center**
+distance (each vertex is its own single-source FMM origin), and patch generation
+**sorts & culls neighbors by geodesic-from-center instead of Euclidean** (still
+force-keeping the source-geo-min anchor; the FM-wavefront valid/beyond test is
+unchanged). Ring **membership** is the SAME BFS set as the topology path —
+geodesic only re-ranks/culls. The distance is computed by the C++
+`local_geodesic` FMM solver (`distance/external/local_geodesic/`, build with
+`bash build.sh`) via
+`GenerateData/utils/data_generation_utils.py:compute_mesh_geodesic_neighbors`.
+The `geodesic_center` column is normalized like `euclidean_distances` (Stage-1
+spatial scale, **no** geodesic shift; Stage-2 max_dist scaling). Config keys:
+`use_geodesic_neighbors`, `geodesic_margin` (accuracy buffer / submesh halo, default 2),
+`geodesic_n_threads`, and **`geodesic_method: fmm (default) | mmp | vtp`** (2026-07-14):
+`mmp` = **EXACT** geodesic-from-center (== full-mesh gdist, 0 unreachable, and faster than
+FMM at fine levels — **recommended for bias-free geodesics**); `vtp` = exact but unreliable
+on bounded submeshes (use `mmp`). Strictly opt-in (absent ⇒ unchanged). Pairs with the
+transformer `pos_encoding_type: geodesic_center` (see models/CLAUDE.md). Smoke
+configs under `DataSets/configs/tosca/subdivide_mesh/geodesic_neighbors/`; tests
+in `DataSets/tests/test_geodesic_neighbors.py`. Plan/report:
+`plans/{plan,report}_local_geodesic_neighbors_2026-06-30.md`.
+
+Implementation:
+- `GenerateData/utils/data_generation_utils.py`: `mesh_topology_ring1`,
+  `get_all_points_nbrs_single_ring_mesh`, `mean_edge_length_per_vertex`
+  (the per-vertex Stage-1 normalization scale, analogous to mean NN distance).
+- `create_tosca_training_patches.py`: `process_single_mesh_level()` loads
+  `mesh.ply` / `normals.npz` / `gt_geodesic.npz` from
+  `TrainData/TOSCA/mesh_multilevel/<shape>/level_<N>_v<count>/`, builds topology
+  rings, and feeds the **same** `create_train_example` / `generate_training_examples`
+  path — the patch `.npy` format is identical to the point-cloud track.
+- `GaussianPatchDataset` stores `self.input_type`; loading/normalization are
+  unchanged (patch format identical).
+- Dataset selector: `DataSets/configs/tosca/subdivide_mesh/gaussian_sources/tosca_all_mesh.txt`
+  (lines `<shape>/level_<N>`). Example configs:
+  `DataSets/configs/tosca/subdivide_mesh/combined_tosca_mesh.yaml` and
+  `models/configs/subdivide_mesh/combined_tosca_mesh_ring3.yaml`.
+
+Generate mesh patches:
+```bash
+python DataSets/create_tosca_training_patches.py \
+    --config DataSets/configs/tosca/subdivide_mesh/combined_tosca_mesh.yaml
+```
+(Prereq: build meshes + geodesics via `scripts/tosca/subdivide_mesh/`.)
+
+### `tosca_mesh_multilevel_87` — 87-shape, no-positional-encoding dataset (2026-06-21)
+
+A larger mesh-track dataset for the **`pos_encoding_type: none`** ablation
+(permutation-invariant set transformer, no point token, xyz-only).
+
+> **UPDATED 2026-06-27 — `mesh_root` now points at the topology-fixed
+> `TrainData/TOSCA/mesh_multilevel_subset_cascade_ladder_rf/`** (cascade-ladder + per-level
+> ratio-floor rebuild; see `GenerateData/CLAUDE.md` → "`--scheme cascade_ladder_rf`" +
+> `plans/report_cascade_ladder_rf_compare_2026-06-27.md`). **82 shapes** (david3 +
+> horse9/12/13/16 dropped), **7 uniform levels** `level_1..7` (217600,108800,54400,27200,
+> 13600,6800,3400) — the `gaussian_sources/*.txt` selectors are regenerated to `level_1..7`
+> and the combined-config david/horse weights to 1/7, 1/9. **Patches below are STALE** (old
+> butterfly levels) → regenerate on the new `mesh_root` before retraining.
+
+- (history) The ORIGINAL build: **all 87 shapes**, levels **2-6** (8 shapes — david3,
+  horse8/9/12/13/16, shark0, victoria19 — had only 2-5; selectors included whatever existed).
+- **~8.54M examples** (ring2 4,269,482 / ring3 4,269,684), ~14 GB float64.
+- `num_sources: 4`, `num_iterations: 500`, `num_train_points: 20`,
+  `ring_size_mapping: {2: 40, 3: 62}` (sized to the **max visited-neighbor count**),
+  `attributes: [xyz]`, **`use_r1_min_val: false`** (no r1_min column),
+  `mask_constant: -10.0`. (7/4.27M ring-3 patches hit the 62 cap — negligible,
+  geo-min always preserved.)
+- Configs: `DataSets/configs/tosca/subdivide_mesh/mesh_multilevel/`
+  (`combined_tosca_mesh_multilevel.yaml` = `CombinedGaussianPatchDataset` over 10
+  per-animal sources with **weight = 1/num_shapes** for equal-per-animal sampling;
+  `<animal>.yaml`; `_base.yaml`; `gaussian_sources/`).
+- Model config: `models/configs/subdivide_mesh/combined_tosca_mesh_multilevel_none_ring3.yaml`.
+- Patches: `TrainData/datasets/gaussian_patches/tosca_mesh_multilevel_87/`
+  (see its `CLAUDE.md`).
+- Generate (parallel per-shape srun + merge):
+  `scripts/tosca/subdivide_mesh/mesh_multilevel/generate_patches_parallel.sh`.
+
+> **`pos_encoding_type: none`** (in `models/GaussianPatchTransformer.py`): adds NO
+> positional encoding. If a point token exists it adds only a length-2 segment marker
+> (special-vs-neighbor); with `point_attributes: []` nothing is added (pure set).
+
+### `tosca_mm_clrf_81_tight` — tight geodesic-neighbor dataset (2026-07-01)
+
+Tight-cap variant with **`use_geodesic_neighbors: true`** (geodesic-from-center
+sort/cull + `geodesic_center` PE column, C++ `local_geodesic` solver), **81 shapes
+(shark dropped)**, **no per-animal weights** (proportional), **`normalize_from_center:
+true`**, `attributes: [xyz, geodesic_center]`. Caps auto-measured tight:
+`{2:22, 3:60, 4:80}` (+ `_r3q` `{3:46}` for the 2-layer). Per-neighbor entry is 5-wide
+(xyz+geodesic_center+source_geo); the `geodesic_center` column is **zeroed at the model**
+(PE/sort-only). ring2/3/4 ≈ **5.67M** each (35 GB); `_r3q` ring3 5.67M (10 GB); NaN/Inf 0.
+Configs: `DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf_tight/`
+(`_base_geo*.yaml`, `combined_tosca_mm_clrf_81_tight{,_r3q}.yaml`). Gen/train scripts:
+`scripts/tosca/subdivide_mesh/mesh_multilevel_clrf_tight/` (CPU gen, 4 GPU models).
+Report: `plans/report_clrf81_geodesic_pe_2026-06-30.md`.
+
+### `tosca_mm_clrf_v2_84_mmp` — v2 geometry + EXACT mmp PE + saved/model cap split (2026-07-15) — CURRENT
+
+Successor to `tosca_mm_clrf_81_tight`. **84 shapes** (all v2 minus shark0 + horse5/michael5;
+validation-gated), **9 levels/shape** (`level_1..7` **plus the two coarsest EXCLUDED levels**
+`v870400`, `v435200`), `geodesic_method: **mmp**` (EXACT, was fmm), `attributes: [xyz,
+geodesic_center]`, `normalize_from_center: true`. **~7.56 M examples/ring** (ring4 = 84x9x500x20
+exactly), 108 GB. mesh_root = `TrainData/TOSCA/mesh_multilevel_subset_cascade_ladder_rf_v2`.
+
+**The point of this dataset — generation no longer culls.** Exact ring-size stats over ALL
+149,416,400 vertices showed the old tight caps were truncating patches AT GENERATION:
+ring2@22 = **9.3 %**, ring4@80 = **7.7 %** (ring3@60 = 0.2 %). True maxima are **59 / 119 / 200**
+(with shark0: 60/137/228 — `shark0/level_2` is the global extreme). So:
+- `patch_max_neighbors: {2:59, 3:119, 4:200}` = the ABSOLUTE max ⇒ **saved = full ring, 0 culling**
+  (verified: on-disk row width == `saved*5+5`, e.g. ring4 = 1005).
+- `model_ring_size_mapping: {2:24, 3:48, 4:83}` (~p95) = the tight cap, applied at LOAD time
+  **after dropout, before normalization**, `cap_drop_policy: farthest` ⇒ truncates only
+  1.7/3.1/~2.8 % and is a reversible model-side choice.
+- **A 9-shape SAMPLE under-estimated the max badly (38/81/146)** — always scan all vertices
+  (`scripts/tosca/subdivide_mesh/_ring_size_{exact,aggregate}_v2.py`, sparse k-hop reachability,
+  verified == per-vertex BFS). The 2 added excluded levels do NOT raise the max (they are finer
+  AND smoother: ring-4 max 151/145 vs level_2's 200).
+
+Configs `DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf_v2_mmp/`
+(`_base_geo.yaml`, `combined_tosca_mm_clrf_v2_84_mmp.yaml`, `gaussian_sources/`);
+model `models/configs/subdivide_mesh/v2_mmp/combined_tosca_mm_clrf_v2_84_mmp_geo_ring4.yaml`
+(seq-len 1 CLS + 83); scripts + README `scripts/tosca/subdivide_mesh/mesh_multilevel_clrf_v2_mmp/`.
+Plan/report: `plans/{plan,report}_clrf_v2_84_mmp_dataset_2026-07-15.md`.
+
+> **Selector gotcha:** the two excluded levels exist in 87/87 shapes but their `ex` INDEX
+> varies (14 shapes have 2 excluded levels, 39 have 3, 34 have 4) while the vertex COUNT is
+> universal ⇒ selectors MUST list the fully-resolved dir (`cat0/level_ex3_v435200`).
+> `make_selectors.py` does this; a bare `level_ex3` token would resolve to the wrong level.
+
+### `tosca_mm_clrf_v2_84_mmp_r1min` — v2_84_mmp + r1_min dropout protection (2026-07-16) — CURRENT
+
+SIBLING of `tosca_mm_clrf_v2_84_mmp` with ONE data change: **`use_r1_min_val: true`**. The
+appended `r1_min_val` column lets `SparseContextDropout` protect the closest-visited
+(geo-min) neighbour so it is never dropped — matching FM inference (nearest visited first).
+Same v2 geometry / 84 shapes / 9 levels / mmp `geodesic_center` PE / caps 59/119/200 saved
+→ 16/32/64 model / `geo_center_mode: drop`. Model config `use_r1_min: true` + dropout
+`p:0.5, max_dropout_ratio:1.0, p_dropout:1`. Configs
+`DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf_v2_mmp_r1min/`, model
+`models/configs/subdivide_mesh/v2_mmp_r1min/`, scripts+README
+`scripts/tosca/subdivide_mesh/mesh_multilevel_clrf_v2_mmp_r1min/`.
+Plan: `plans/plan_clrf_v2_84_mmp_r1min_2026-07-16.md`. **~7.56 M examples/ring, 108 GB.**
+
+- **r1_min is DROPOUT-ONLY, never a model feature.** `feature_size = examples.shape[1] - 2`
+  when `use_r1_min` (subtracts r1_min AND target); `__getitem__` extracts it and passes it
+  ONLY to `_pre_norm_transform` (the dropout). Model item stays `(cap, 5)` whether the flag
+  is on or off — the flag only toggles whether the dropout USES it (spy-verified all rings).
+- **On-disk width +1** (r1_min is ONE scalar per EXAMPLE): ring4 1005 → **1006** (= saved*5 + 6).
+- **MMP cost is UNCHANGED** vs v2_84_mmp (r1_min derives from the ring-1 geodesic-from-SOURCE
+  already in gt_geodesic). Regeneration was faster only from the per-(shape,level) fan-out.
+
+---
+
+### `sphere_mm_80` - sphere mesh-vertex track (2026-07-16; PATCHES 2026-07-17)
+
+Same `input_type: mesh` + `use_geodesic_neighbors` pipeline over the SPHERE track
+(`mesh_root: TrainData/Sphere/mesh_multilevel`; see root CLAUDE.md): 80 noisy unit
+spheres x 10 independent pyacvd levels, ANALYTIC great-circle GT, 128 sources/level.
+Configs: `DataSets/configs/sphere/mesh_multilevel/` (`_base_geo.yaml`,
+`combined_sphere_mm_80.yaml` **GENERATED from the base by
+`scripts/sphere_mesh/patches/make_combined_config.py`** — never hand-edit the combined,
+`gaussian_sources/spheres_all.txt` = ONE selector for all 80 shapes, fully-resolved
+`sphere<i>/level_<N>_v<count>` lines from `scripts/sphere_mesh/make_selectors.py`).
+Mirrors `mesh_multilevel_clrf_v2_mmp_r1min` (EXACT **mmp** geodesic_center PE,
+`normalize_from_center`, saved/model cap split, `cap_drop_policy: farthest`,
+**`use_r1_min_val: true`**).
+
+- **Saved cap** `patch_max_neighbors`/`ring_size_mapping` = the EXACT dataset-wide ring
+  maxima **{2:38, 3:71, 4:108}** (r1=14; full scan of all vertices × 800 levels,
+  `_validation_summary.json.exact_ring_size_max`) ⇒ saved width = full ring, **0 culling**.
+- **Model cap** `model_ring_size_mapping` = **{2:16, 3:34, 4:58}** (~p99.9 of the measured
+  VALID-neighbour distribution — `scripts/sphere_mesh/patches/_valid_count_topo.py`, 11.5 M
+  patches: valid = `dvert[src,nbr] ≤ dvert[src,pt]`; ring2/3/4 valid mean 9.4/19.4/33.1,
+  max 26/52/84). The geo-cap only drops a VALID neighbour when valid_count>cap ⇒ truncates
+  ~0.05/0.09/0.12% of patches. Applied at LOAD, AFTER dropout, keeps closest by
+  geodesic_center. **Changing it needs NO regeneration** (load-time).
+- Row layout with `use_r1_min_val: true`: per-neighbour ENTRY=5 (xyz3+geo_center1+
+  source_geo1), trailing=6 (p_features4 + r1_min1 + target1) ⇒ width `cap×5+6` = 196/361/546.
+- **~8.0 M examples/ring** (80 × 10 × 500 × 20), **float32** on disk (~35 GB), ONE merged
+  `all/gaussian_examples_ring{2,3,4}_n*.npy` (the loader reads exactly one file per ring).
+- Models: `models/configs/sphere/mesh_multilevel/combined_sphere_mm_80_geo_ring{3,4}.yaml`.
+  Scripts + README: `scripts/sphere_mesh/patches/` (gen) + `scripts/sphere_mesh/train/`.
+- Levels are NOT nested and have no bary_map.npz; the geodesic label is exact by construction.
+  Plan: `plans/plan_sphere_patches_2026-07-17.md`.
+
+### `tosca_mm_clrf_v2_84_mmp_r1min` — r1_min dropout protection (2026-07-16)
+
+SIBLING of `tosca_mm_clrf_v2_84_mmp` with ONE change: **`use_r1_min_val: true`**. Appends the
+`r1_min_val` column so `SparseContextDropout` protects the closest-visited (geo-min) neighbour
+(only neighbours with geo > r1_min are droppable), matching FM inference. **r1_min is used for
+the DROPOUT ONLY, never a model feature** — `feature_size` subtracts it, the loader routes it to
+`_pre_norm_transform`, model item stays `(cap,5)`; the model `use_r1_min` flag only toggles
+whether the dropout USES it. On-disk width +1 (ring4 1005→1006 = saved*5+6). Same 84 shapes / 9
+levels / rings 2,3,4 / mmp / caps 59/119/200 saved → 16/32/64 model; dropout p0.5/ratio1.0.
+Configs `DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf_v2_mmp_r1min/`; model
+`models/configs/subdivide_mesh/v2_mmp_r1min/` (`geo_center_mode: drop`); scripts+README
+`scripts/tosca/subdivide_mesh/mesh_multilevel_clrf_v2_mmp_r1min/` (per-(shape,level) fan-out gen).
+Plan: `plans/plan_clrf_v2_84_mmp_r1min_2026-07-16.md`.
+
+## Dataset Config Structure
+
+```yaml
+dataset_class: GaussianPatchDataset | CombinedGaussianPatchDataset
+gaussian_output: "TrainData/…/output"   # where the .ply and geodesic_distance/ live
+num_sources: 4                           # sources sampled per training example
+num_train_points: 15                     # target Gaussians per source
+n_neighbors: 14                          # ring-1 kNN k
+adaptive_target_ring: 3
+adaptive_target_neighbors: 128
+adaptive_k_boost: 22
+adaptive_max_mean_cut: 0.00
+adaptive_max_steps: 8
+use_mahalanobis: false
+symmetrize_neighbors: false              # add reverse edges → undirected ring-1 graph (default false)
+mahalanobis_candidate_factor: 8          # Euclidean candidate pool = factor × n_neighbors (Maha only)
+use_recursive_knn: false                 # opt-in paper KNNᵢ,ₖ (Eq 15); precedence over adaptive
+recursive_k: 6                           # fixed small ring-1 k recursively expanded (paper: 6)
+recursive_levels: 3                      # depth cap/default; `rings` drives the actual depths
+normalize_per_patch: false               # NEW: per-patch spatial scaling disabled
+rings: [2, 3]                            # which ring levels to generate patches for
+attributes: [xyz]                        # neighbor feature attributes
+mask_constant: -5.0                      # sentinel for padded/invalid neighbors
+nn_mean: 1                              # global mean NN distance (overridden at load time)
+```
+
+---
+
+## GaussianPatchDataset Key API
+
+```python
+from DataSets.gaussian_dataset import GaussianPatchDataset, CombinedGaussianPatchDataset
+
+# Load single-surface dataset
+ds = GaussianPatchDataset(
+    config="DataSets/configs/polynomial/new_data_4_sources/paraboloid_all.yaml",
+    ring=3,
+    attributes=["xyz", "opacity", "scale", "rotation"],
+)
+
+# Each sample: (neighborhood, point_features, valid_mask, target_geodesic)
+neighborhood, point_features, valid_mask, target = ds[0]
+# neighborhood: (max_neighbors, feature_dim)
+# valid_mask: (max_neighbors,) bool — False for padded entries
+
+# Inference-only (no loading patches from disk):
+result = ds.get_item_from_raw(neighborhood_raw, point_features_raw, valid_mask_raw)
+```
+
+---
+
+## Generating Patches (Typical Workflow)
+
+```bash
+# Polynomial (one surface at a time, then combined config loads all)
+python DataSets/create_gaussian_training_patches.py \
+    --config DataSets/configs/polynomial/new_data_4_sources/paraboloid_all.yaml
+python DataSets/create_gaussian_training_patches.py \
+    --config DataSets/configs/polynomial/new_data_4_sources/saddle_all.yaml
+python DataSets/create_gaussian_training_patches.py \
+    --config DataSets/configs/polynomial/new_data_4_sources/hyperbolic_paraboloid_all.yaml
+
+# OR via bash script
+bash scripts/polynomial/new_data_4_sources/patches/generate_polynomial_training_patches.sh
+
+# TOSCA (area-weighted source sampling for irregular meshes)
+python DataSets/create_tosca_training_patches.py \
+    --config DataSets/configs/tosca/subdivide/…
+```
+
+---
+
+## TOSCA-Specific: Area-Weighted Source Sampling
+
+TOSCA shapes have irregular mesh density. To avoid over-representing densely tessellated regions, sources are drawn with probability proportional to the barycentric area of their mesh vertex. This is implemented in `create_tosca_training_patches.py`.
+
+---
+
+## Non-Obvious Details
+
+- **`mask_constant` must match between training config and inference**: if a model was trained with `mask_constant: -5.0` but inference uses `-20.0`, the valid mask detection breaks. The constant is stored in the checkpoint's companion YAML.
+- **Patches directory layout**: one `.npz` file per source per surface. The `CombinedGaussianPatchDataset` concatenates them during loading with optional per-source weights.
+- **`use_r1_min` in dataset config vs model config**: the dataset config controls patch generation; the model training config controls dropout augmentation during training. Both need to be consistent.

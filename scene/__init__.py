@@ -99,17 +99,34 @@ class Scene:
                 tmp = torch.sum(center_rays[:, None] * center_rays[None], dim=-1)
                 angles_torch = torch.arccos(tmp) * 180 / 3.14159
                 angles_np = angles_torch.detach().cpu().numpy()
+                # Resolve effective inter-camera distance bounds.
+                # When *_factor > 0 it scales cameras_extent and overrides the
+                # absolute world-unit bound. Default factors (0.005, 0.5) make
+                # the multi-view neighbour search work on synthetic scenes
+                # whose cameras_extent is hundreds of units (TOSCA) — the
+                # legacy absolute defaults (0.01, 5) silently produced an
+                # empty neighbour set there.
+                eff_min_dis = (args.multi_view_min_dis_factor * self.cameras_extent
+                               if getattr(args, "multi_view_min_dis_factor", 0.0) > 0.0
+                               else getattr(args, "multi_view_min_dis", 0.01))
+                eff_max_dis = (args.multi_view_max_dis_factor * self.cameras_extent
+                               if getattr(args, "multi_view_max_dis_factor", 0.0) > 0.0
+                               else getattr(args, "multi_view_max_dis", 5.0))
+                _multi_view_max_angle = getattr(args, "multi_view_max_angle", 30)
+                print(f"multi_view neighbour search: angle<{_multi_view_max_angle}deg, "
+                      f"{eff_min_dis:.3f} < dist < {eff_max_dis:.3f}  "
+                      f"(cameras_extent={self.cameras_extent:.3f})")
                 with open(os.path.join(self.model_path, "multi_view.json"), "w") as file:
                     for id, cur_cam in enumerate(self.train_cameras[resolution_scale]):
                         sorted_indices = np.lexsort((angles_np[id], diss[id]))
                         # sorted_indices = np.lexsort((diss[id], angles[id]))
                         mask = (
-                            (angles_np[id][sorted_indices] < args.multi_view_max_angle)
-                            & (diss[id][sorted_indices] > args.multi_view_min_dis)
-                            & (diss[id][sorted_indices] < args.multi_view_max_dis)
+                            (angles_np[id][sorted_indices] < _multi_view_max_angle)
+                            & (diss[id][sorted_indices] > eff_min_dis)
+                            & (diss[id][sorted_indices] < eff_max_dis)
                         )
                         sorted_indices = sorted_indices[mask]
-                        multi_view_num = min(args.multi_view_num, len(sorted_indices))
+                        multi_view_num = min(getattr(args, "multi_view_num", 8), len(sorted_indices))
                         json_d = {"ref_name": cur_cam.image_name, "nearest_name": []}
                         for index in sorted_indices[:multi_view_num]:
                             cur_cam.nearest_id.append(index)

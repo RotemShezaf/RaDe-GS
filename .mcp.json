@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "notebooklm": {
+      "command": "/home/rotem.shezaf/miniconda3/bin/notebooklm-mcp",
+      "args": []
+    },
+    "filesystem": {
+      "command": "/home/rotem.shezaf/miniconda3/bin/node",
+      "args": ["/home/rotem.shezaf/miniconda3/lib/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js", "/home/rotem.shezaf"]
+    },
+    "git": {
+      "command": "/home/rotem.shezaf/miniconda3/bin/python",
+      "args": ["-m", "mcp_server_git", "--repository", "/home/rotem.shezaf/RaDe-GS"]
+    }
+  }
+}

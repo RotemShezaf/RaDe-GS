@@ -56,3 +56,6 @@ normalize_all_neighbors: true
 nn_mean: 1
 use_r1_min_val: true
 mask_constant: -10.0
+
+# Use old normalization: max_dist from the predicted point (origin)
+normalize_from_center: false

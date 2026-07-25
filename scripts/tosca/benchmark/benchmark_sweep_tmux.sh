@@ -30,20 +30,20 @@
 
 set -e
 
-NODE="gipdeep8"
-GPUS=3
-CPUS=38
+NODE="gipdeep12"
+GPUS=4
+CPUS=30
 CPUS_EVAL=31
 TIME="48:00:00"
 SESSION_NAME="tosca_sweep"
 CONDA_ENV="geo_splat"
 SHAPES=""
 ANIMALS=""
-MAX_PARALLEL=3
+MAX_PARALLEL=1
 
 
 MAX_PARALLEL_CPU=37
-SKIP_EXISTING="--skip_existing" #"--skip_existing"
+SKIP_EXISTING="" #"--skip_existing" #"--skip_existing"
 EVALUATE_ONLY="" #--evaluate_only"
 NO_WANDB="--no_wandb"
 EXTRA=""
@@ -85,7 +85,7 @@ ANIMAL_ARG=""
 INNER_CMD="cd $SCRIPT_DIR && \
 source \$(conda info --base)/etc/profile.d/conda.sh && \
 conda activate $CONDA_ENV && \
-bash scripts/tosca/benchmark/benchmark_sweep_r11.sh \
+bash scripts/tosca/benchmark/benchmark_sweep_r12.sh \
     $SHAPE_ARG $ANIMAL_ARG \
     --max_parallel $MAX_PARALLEL \
     --max_parallel_cpu $MAX_PARALLEL_CPU \
@@ -121,6 +121,10 @@ fi
 
 if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
     echo "tmux session '$SESSION_NAME' exists – sending command..."
+    tmux send-keys -t "$SESSION_NAME" "" C-c
+    sleep 0.2
+    tmux send-keys -t "$SESSION_NAME" "" C-u
+    sleep 0.2
     tmux send-keys -t "$SESSION_NAME" "$SRUN_CMD" Enter
 else
     echo "Creating tmux session '$SESSION_NAME'..."

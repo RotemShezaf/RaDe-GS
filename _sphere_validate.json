@@ -1,0 +1,84 @@
+{
+ "combined": "DataSets/configs/sphere/mesh_multilevel/combined_sphere_mm_80.yaml",
+ "all_dir": "TrainData/datasets/gaussian_patches/sphere_mm_80/all",
+ "ENTRY": 5,
+ "TRAILING": 6,
+ "use_r1_min_val": true,
+ "expected_total": 8000000,
+ "rings": {
+  "2": {
+   "saved_cap": 38,
+   "model_cap": 16,
+   "expected_cols": 196,
+   "file": "gaussian_examples_ring2_n8000000.npy",
+   "n": 8000000,
+   "cols": 196,
+   "dtype": "float32",
+   "n_nan": 0,
+   "n_inf": 0,
+   "label_min": 0.3534228205680847,
+   "label_max": 3.6995177268981934,
+   "label_neg": 0,
+   "loader": {
+    "item_rows": 16,
+    "expected_rows": 16,
+    "rows_ok": true,
+    "n_valid": 7,
+    "len": 8000000,
+    "nan": false,
+    "inf": false,
+    "geo_cap_monotonic": true
+   }
+  },
+  "3": {
+   "saved_cap": 71,
+   "model_cap": 34,
+   "expected_cols": 361,
+   "file": "gaussian_examples_ring3_n8000000.npy",
+   "n": 8000000,
+   "cols": 361,
+   "dtype": "float32",
+   "n_nan": 0,
+   "n_inf": 0,
+   "label_min": 0.5908910036087036,
+   "label_max": 5.396569728851318,
+   "label_neg": 0,
+   "loader": {
+    "item_rows": 34,
+    "expected_rows": 34,
+    "rows_ok": true,
+    "n_valid": 16,
+    "len": 8000000,
+    "nan": false,
+    "inf": false,
+    "geo_cap_monotonic": true
+   }
+  },
+  "4": {
+   "saved_cap": 108,
+   "model_cap": 62,
+   "expected_cols": 546,
+   "file": "gaussian_examples_ring4_n8000000.npy",
+   "n": 8000000,
+   "cols": 546,
+   "dtype": "float32",
+   "n_nan": 0,
+   "n_inf": 0,
+   "label_min": 0.6065050363540649,
+   "label_max": 6.675001621246338,
+   "label_neg": 0,
+   "loader": {
+    "item_rows": 62,
+    "expected_rows": 62,
+    "rows_ok": true,
+    "n_valid": 26,
+    "len": 8000000,
+    "nan": false,
+    "inf": false,
+    "geo_cap_monotonic": true
+   }
+  }
+ },
+ "problems": [],
+ "overall": "PASS"
+}

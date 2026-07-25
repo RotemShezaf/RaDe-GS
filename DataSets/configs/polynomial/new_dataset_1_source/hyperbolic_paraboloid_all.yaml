@@ -1,0 +1,61 @@
+# Configuration for HyperbolicParaboloid surface - ALL levels and lighting conditions (new_dataset_1_source)
+
+dataset_class: GaussianPatchDataset
+
+gaussian_output: "DataSets/configs/polynomial/gaussian_sources/hyperbolic_paraboloid_blue_all.txt"
+geodesic_data: null
+output_dir: "TrainData/datasets/gaussian_patches/new_dataset_1_source/hyperbolic_paraboloid_all"
+
+iteration: null
+
+num_iterations: 1000
+num_sources: 1
+num_train_points: 50
+seed: 42
+
+use_mahalanobis: false
+n_neighbors: 14
+adaptive_target_ring: 3
+adaptive_target_neighbors: 128
+adaptive_k_boost: 24
+adaptive_max_mean_cut: 0.00
+adaptive_max_steps: 10
+normalize_per_patch: true
+
+rings: [ 3]
+
+ring_size_mapping:
+  euclidean:
+    2: 48
+    3: 128
+    4: 512
+  mahalanobis:
+    2: 90
+    3: 250
+    4: 600
+
+attributes:
+  - xyz
+
+add_reverse_ring1_neighbors: true
+normalize_all_neighbors: false
+# Outlier filtering disabled
+disable_outlier_filtering: true
+outlier_max_removal_fraction: 0.3
+outlier_without_pu_r1_clean_multiplier: 4.0
+outlier_without_pu_r1_clean_floor: 3.0
+outlier_without_pu_geo_euc_hard_cap: 50.0
+outlier_without_pu_grad_multiplier: 5.0
+outlier_without_pu_grad_floor: 10.0
+outlier_without_pu_grad_cap: 20.0
+outlier_without_pu_fallback_hard_cap: 20.0
+
+nn_mean: 1
+use_r1_min_val: true
+mask_constant: -20.0
+
+source_threshold: 0.0172    # p95 of all HyperbolicParaboloid source distances
+
+dataset:
+  name: "HyperbolicParaboloid (all levels & lights) – new_dataset_1_source"
+  type: "Polynomial"

@@ -1,0 +1,61 @@
+# Gaussian output paths for TOSCA shapes (butterfly subdivide, ncc_3d_texture)
+# Valid = has geodesic_distance_mmp_debug/repair_partial AND point_cloud/iteration_45000/point_cloud.ply
+# 16 valid shapes across 9 animals.  Invalid shapes commented out (no repair_partial geodesic data).
+
+# --- cat ---
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/cat0/high_res_subdivide_butterfly_3/light_0/sweep_u17
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/cat0/high_res_subdivide_butterfly_3/light_0/sweep_u16
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/cat2/high_res_subdivide_butterfly_3/light_0/sweep_u20
+
+# --- centaur ---
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/centaur0/high_res_subdivide_butterfly_3/light_0/sweep_u8
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/centaur0/high_res_subdivide_butterfly_3/light_0/sweep_u17
+# centaur1/sweep_u14 — no repair_partial geodesic data
+# /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/centaur1/high_res_subdivide_butterfly_3/light_0/sweep_u14
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/centaur5/high_res_subdivide_butterfly_3/light_0/sweep_u19
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/centaur5/high_res_subdivide_butterfly_3/light_0/sweep_u14
+
+# --- david ---
+# david0/sweep_u16 — no repair_partial geodesic data
+# /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/david0/high_res_subdivide_butterfly_3/light_0/sweep_u16
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/david0/high_res_subdivide_butterfly_3/light_0/sweep_u17
+
+# --- dog ---
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/dog0/high_res_subdivide_butterfly_3/light_0/sweep_u15
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/dog0/high_res_subdivide_butterfly_3/light_0/sweep_u17
+
+# --- gorilla (all invalid — no repair_partial) ---
+# gorilla5/sweep_u14 — no repair_partial
+# /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/gorilla5/high_res_subdivide_butterfly_3/light_0/sweep_u14
+# gorilla5/sweep_u8 — no repair_partial
+# /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/gorilla5/high_res_subdivide_butterfly_3/light_0/sweep_u8
+# gorilla8/sweep_u27 — no repair_partial
+# /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/gorilla8/high_res_subdivide_butterfly_3/light_0/sweep_u27
+
+# --- horse ---
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/horse0/high_res_subdivide_butterfly_3/light_0/sweep_u8
+# horse10/sweep_u15 — no repair_partial
+# /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/horse10/high_res_subdivide_butterfly_3/light_0/sweep_u15
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/horse10/high_res_subdivide_butterfly_3/light_0/sweep_u14
+
+# --- michael ---
+# michael0/sweep_u15 — no repair_partial
+# /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael0/high_res_subdivide_butterfly_3/light_0/sweep_u15
+# michael0/sweep_u17 — no repair_partial
+# /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael0/high_res_subdivide_butterfly_3/light_0/sweep_u17
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael2/high_res_subdivide_butterfly_3/light_0/sweep_u14
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael2/high_res_subdivide_butterfly_3/light_0/sweep_u17
+# michael16/sweep_u16 — no repair_partial
+# /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael16/high_res_subdivide_butterfly_3/light_0/sweep_u16
+# michael16/sweep_u17 — no repair_partial
+# /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/michael16/high_res_subdivide_butterfly_3/light_0/sweep_u17
+
+# --- victoria ---
+# victoria2/sweep_u17 — no repair_partial
+# /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria2/high_res_subdivide_butterfly_3/light_0/sweep_u17
+# victoria2/sweep_u15_okd — no repair_partial
+# /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria2/high_res_subdivide_butterfly_3/light_0/sweep_u15_okd
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria0/high_res_subdivide_butterfly_3/light_0/sweep_u15
+
+# --- wolf (butterfly_4 subdivision) ---
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/wolf0/high_res_subdivide_butterfly_4/light_0/sweep_u8

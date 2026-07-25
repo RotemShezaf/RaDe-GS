@@ -1,0 +1,13 @@
+{
+  "surface_type": "Saddle",
+  "mesh_path": null,
+  "side_override": "all_cameras",
+  "tau": 0.5,
+  "n_gaussians": 500,
+  "n_points": 1000,
+  "t_range": 4.0,
+  "seed": 0,
+  "source_path": "/home/rotem.shezaf/RaDe-GS/TrainData/Polynomial/SyntheticColmapData_04/02/blue_texture/Saddle/level_03",
+  "model_path": "/home/rotem.shezaf/RaDe-GS/TrainData/Polynomial/SyntheticColmapData_04/02/blue_texture/Saddle/level_03/output",
+  "iteration": 30000
+}

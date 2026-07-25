@@ -1,0 +1,75 @@
+# Training config: TOSCA mesh-multilevel CASCADE_LADDER_RF (82 shapes) — Ring 4 — INDEX positional encoding
+#
+# Dataset: tosca_mm_clrf_82 (cascade_ladder_rf, 82 shapes, levels 1-7, mesh-topology
+# rings, xyz-only). RING-4 twin of combined_tosca_mm_clrf_82_index_ring3.yaml — IDENTICAL
+# in every hyperparameter EXCEPT `ring` (4 here vs 3 there), so the only variable is the
+# ring depth. `index` = sinusoidal encoding of the sorted-by-distance neighbor order.
+# point_attributes stays [] (no point token).
+#
+# Usage:
+#   python models/train_gaussian_patch_transformer.py \
+#       --train_config models/configs/subdivide_mesh/combined_tosca_mm_clrf_82_index_ring4.yaml
+
+# ── Dataset ────────────────────────────────────────────────────────────
+dataset:
+  dataset_config: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf/combined_tosca_mm_clrf_82.yaml
+  ring: 4
+  train_split: 0.8
+  use_r1_min: false            # dataset patches carry no r1_min column (use_r1_min_val: false)
+  transforms:
+    - name: GaussianPatchCanonicalRotate
+    - name: SparseContextDropout
+      min_valid: 1
+      max_valid_ratio: 1.00
+      p: 0.3
+      p_dropout: 1
+      max_dropout_ratio: 0.9
+  subset_seed: 42
+  max_examples: null
+
+# ── Model ──────────────────────────────────────────────────────────────
+model:
+  embed_dim: 128
+  encoder_depth: 4
+  num_heads: 8
+  mlp_ratio: 4.0
+  dropout: 0.0001
+  attn_dropout: 0.0001
+  drop_path_rate: 0.0001
+  point_attributes: []         # [] = NO point token
+  pool: max
+  pos_encoding_type: index
+  encoder_type: linear
+
+# ── Training ───────────────────────────────────────────────────────────
+training:
+  num_epochs: 100
+  warmup_epochs: 3             # short linear LR warmup -> stabilizes high-LR early epochs (from-scratch only)
+  batch_size: 512
+  learning_rate: 3.0e-4
+  min_learning_rate: 1.0e-6
+  weight_decay: 5.0e-5
+  loss_type: mse
+  blended_mse_lambda: 1
+  huber_delta: 1.0
+  gradient_clip_norm: 1.0
+  seed: 42
+
+# ── Early stopping ─────────────────────────────────────────────────────
+early_stopping_cfg:
+  early_stopping: true
+  patience: 16
+  min_delta: 0.0
+
+# ── Infrastructure ─────────────────────────────────────────────────────
+infrastructure:
+  save_dir: ./checkpoints/subdivide_mesh/tosca_mm_clrf_82_index_ring4
+  save_every: 10
+  num_workers: 6
+
+# ── Logging ────────────────────────────────────────────────────────────
+logging:
+  use_wandb: true
+  wandb_project: gaussian-patch-transformer
+  wandb_run_name: tosca-mm-clrf-82-index-ring4
+  log_file: ./checkpoints/subdivide_mesh/tosca_mm_clrf_82_index_ring4/train.log

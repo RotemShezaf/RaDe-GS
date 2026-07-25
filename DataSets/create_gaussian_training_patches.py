@@ -62,6 +62,8 @@ from DataSets.utils.training_patches_helpers import (
     compute_scale_stats,
     GaussianData,
     PatchConfig,
+    load_sdf_values,
+    apply_surface_thresholds,
 )
 
 from GenerateData.utils.data_generation_utils import (
@@ -138,6 +140,26 @@ def parse_args():
         ),
     )
     parser.add_argument(
+        "--uniform_wavefront_sampling",
+        action="store_true",
+        help=(
+            "Sample training points uniformly across geodesic-distance strata "
+            "(equal count per distance bucket). Ensures every wavefront distance "
+            "is equally represented regardless of point density. "
+            "Mutually exclusive with --near_source_oversample."
+        ),
+    )
+    parser.add_argument(
+        "--add_reverse_ring1_neighbors",
+        action="store_true",
+        help=(
+            "When a training point has no valid ring-k neighbors (geodesic ≤ p_u), "
+            "inject its inverse ring-1 neighbors (points that have it in their "
+            "ring-1) whose geodesic ≤ p_u as valid neighbors instead of discarding "
+            "the example. Helps recover near-source training examples."
+        ),
+    )
+    parser.add_argument(
         "--use_mahalanobis",
         action="store_true",
         help="Use Mahalanobis distance for neighborhood computation"
@@ -184,6 +206,50 @@ def parse_args():
         help="Maximum number of binary-search steps in adaptive kNN mode"
     )
     parser.add_argument(
+        "--symmetrize_neighbors",
+        action="store_true",
+        help=(
+            "Make the ring-1 neighbor graph undirected: for every edge u→v add "
+            "the reverse edge v→u. Useful with symmetric Mahalanobis distances. "
+            "Default off (KNN graph stays directed)."
+        ),
+    )
+    parser.add_argument(
+        "--mahalanobis_candidate_factor",
+        type=int,
+        default=8,
+        help=(
+            "Euclidean candidate-pool multiplier for the two-stage Mahalanobis "
+            "neighbor selection (pool size = factor × n_neighbors). Only used "
+            "when --use_mahalanobis is set."
+        ),
+    )
+    parser.add_argument(
+        "--use_recursive_knn",
+        action="store_true",
+        help=(
+            "Use the paper's recursive KNN_{i,k} neighborhood (Eq 15, "
+            "arXiv:2602.22275v1 §5.3): ring-1 = KNN with the small fixed "
+            "--recursive_k (Euclidean or Mahalanobis), higher rings via the "
+            "recursive union. Takes precedence over adaptive kNN. Default off."
+        ),
+    )
+    parser.add_argument(
+        "--recursive_k",
+        type=int,
+        default=6,
+        help="Fixed small ring-1 k for recursive KNN (paper value: 6).",
+    )
+    parser.add_argument(
+        "--recursive_levels",
+        type=int,
+        default=3,
+        help=(
+            "Recursion-depth cap/default for recursive KNN (paper value: 3). "
+            "The --rings list drives the actual depths; this is informational."
+        ),
+    )
+    parser.add_argument(
         "--rings",
         type=int,
         nargs="+",
@@ -195,7 +261,7 @@ def parse_args():
         type=str,
         nargs="+",
         default=["xyz"],
-        choices=["xyz", "scale", "opacity", "rotation", "sh", "normals", "euclidean_distances"],
+        choices=["xyz", "scale", "opacity", "rotation", "sh", "normals", "euclidean_distances", "sdf"],
         help="Attributes to include for each neighbor (in order). Options: xyz, opacity, rotation, sh, normals, euclidean_distances"
     )
     parser.add_argument(
@@ -223,7 +289,7 @@ def parse_args():
         type=str,
         nargs="+",
         default=[],
-        choices=["xyz", "opacity", "rotation", "scale", "sh", "normals", "euclidean_distances", "geodesic_distance"],
+        choices=["xyz", "opacity", "rotation", "scale", "sh", "normals", "euclidean_distances", "geodesic_distance", "sdf"],
         help="Attributes to mask for invalid neighbors (where neighbor distance > point distance)"
     )
     parser.add_argument(
@@ -254,6 +320,14 @@ def parse_args():
              "computing neighborhoods and generating patches. 0 = no downsampling."
     )
     parser.add_argument(
+        "--fps_downsample_pct",
+        type=float,
+        default=None,
+        help="Percentage of Gaussians to retain via FPS (0-100). "
+             "E.g. 90 keeps 90%% of Gaussians. Overrides --fps_target when set. "
+             "Original Gaussian source indices are saved alongside the output.",
+    )
+    parser.add_argument(
         "--fps_attributes",
         type=str,
         nargs="+",
@@ -262,7 +336,39 @@ def parse_args():
         help="Attributes to use for FPS distance metric (default: xyz only). "
              "Use multiple attributes for Gaussian-aware FPS."
     )
-    
+    parser.add_argument(
+        "--source_threshold",
+        type=float,
+        default=None,
+        help=(
+            "Exclude training sources whose seed Gaussian is further than this "
+            "Euclidean distance from the polynomial surface. Computed analytically "
+            "via project_gaussians_to_surface(). Only supported for polynomial "
+            "surfaces (Paraboloid, Saddle, HyperbolicParaboloid)."
+        ),
+    )
+    parser.add_argument(
+        "--gaussian_threshold",
+        type=float,
+        default=None,
+        help=(
+            "Set geodesic distance to inf for Gaussians whose Euclidean distance "
+            "from the polynomial surface exceeds this threshold. These Gaussians "
+            "will not appear as reachable targets in training. Computed analytically "
+            "via project_gaussians_to_surface(). Only supported for polynomial surfaces."
+        ),
+    )
+    parser.add_argument(
+        "--sdf_ply_filename",
+        type=str,
+        default="centers_sdf.ply",
+        help=(
+            "Filename of the SDF PLY file inside point_cloud/iteration_*/. "
+            "Default: centers_sdf.ply. Use centers_sdf_mode_a_k2_rec.ply for "
+            "the canonical TOSCA SDF variant."
+        ),
+    )
+
     return parser.parse_args()
 
 
@@ -315,7 +421,9 @@ def save_metadata(
             'num_sources_per_iteration': args.num_sources,
             'num_train_points_per_iteration': args.num_train_points,
             'rings': args.rings,
-            'seed': args.seed
+            'seed': args.seed,
+            'source_threshold': getattr(args, 'source_threshold', None),
+            'gaussian_threshold': getattr(args, 'gaussian_threshold', None),
         },
         'neighborhood': {
             'method': 'Mahalanobis' if args.use_mahalanobis else 'Euclidean',
@@ -461,6 +569,18 @@ def process_single_gaussian_output(
         sh_features = gaussian_data.get_features()
         if sh_features is not None:
             sh_features = sh_features.reshape(sh_features.shape[0], -1)
+
+    # Load SDF values if needed
+    sdfs = None
+    if "sdf" in args.attributes:
+        print("  Loading SDF values...")
+        _sdf_filename = getattr(args, 'sdf_ply_filename', 'centers_sdf.ply') or 'centers_sdf.ply'
+        sdfs = load_sdf_values(gaussian_output, iteration, filename=_sdf_filename)
+        if len(sdfs) != len(positions):
+            raise ValueError(
+                f"SDF count ({len(sdfs)}) does not match Gaussian count "
+                f"({len(positions)}) for {gaussian_output}"
+            )
     
     # Resolve geodesic data path
     geodesic_path = resolve_geodesic_data_path(gaussian_output, geodesic_data_path)
@@ -470,6 +590,13 @@ def process_single_gaussian_output(
     
     # ── Optional FPS downsampling ───────────────────────────────────
     fps_target = getattr(args, 'fps_target', 0) or 0
+    fps_downsample_pct = getattr(args, 'fps_downsample_pct', None)
+    if fps_downsample_pct is not None:
+        if not (0 < fps_downsample_pct <= 100):
+            raise ValueError(
+                f"fps_downsample_pct must be in (0, 100], got {fps_downsample_pct}"
+            )
+        fps_target = max(1, int(np.ceil(len(positions) * fps_downsample_pct / 100.0)))
     if fps_target > 0 and fps_target < len(positions):
         fps_attrs = getattr(args, 'fps_attributes', ['xyz'])
         # Protect source Gaussian indices so they are never dropped by FPS
@@ -508,10 +635,26 @@ def process_single_gaussian_output(
             normals = normals[fps_idx]
         if sh_features is not None:
             sh_features = sh_features[fps_idx]
+        if sdfs is not None:
+            sdfs = sdfs[fps_idx]
         print(f"  After FPS: {len(positions)} Gaussians, {len(geo_dists)} GT sources (all kept)")
+        # Save original Gaussian source indices for traceability
+        fps_save_path = Path(gaussian_output) / "fps_gaussian_source_indices.npz"
+        np.savez(str(fps_save_path), fps_gaussian_source_indices=fps_idx)
+        print(f"  FPS source indices saved to: {fps_save_path}")
     elif fps_target > 0:
         print(f"  FPS target {fps_target} >= cloud size {len(positions)}, skipping")
-    
+
+    # ── Surface distance thresholding ──────────────────────────────
+    src_thr = getattr(args, 'source_threshold', None)
+    gau_thr = getattr(args, 'gaussian_threshold', None)
+    if src_thr is not None or gau_thr is not None:
+        print(f"\nApplying surface thresholds "
+              f"(source={src_thr}, gaussian={gau_thr}) for surface '{surface_name}'...")
+        geodesic_data = apply_surface_thresholds(
+            geodesic_data, positions, surface_name, src_thr, gau_thr
+        )
+
     # Collect scale statistics
     scale_stats = {
         'mean': float(scales.mean()),
@@ -523,9 +666,12 @@ def process_single_gaussian_output(
     # Compute neighborhood rings
     print(f"\nComputing neighborhood rings...")
     print(f"  Method: {'Mahalanobis' if args.use_mahalanobis else 'Euclidean'}")
-    if getattr(args, 'adaptive_target_ring', None) is not None:
+    if getattr(args, 'use_recursive_knn', False):
+        print(f"  Recursive KNN: KNN_{{i,k}} (Eq 15), recursive_k={getattr(args, 'recursive_k', 6)}, "
+              f"rings={getattr(args, 'rings', [2, 3])} (recursive_levels={getattr(args, 'recursive_levels', 3)})")
+    elif getattr(args, 'adaptive_target_ring', None) is not None:
         print(f"  Adaptive kNN: target ring-{args.adaptive_target_ring} ≥ {args.adaptive_target_neighbors}, k_boost={args.adaptive_k_boost}")
-    
+
     ring1_nbrs, ring2_nbrs, ring3_nbrs, ring4_nbrs, \
     mean_dist, per_point_dist = get_all_points_nbrs_all_rings(
         positions,
@@ -538,13 +684,18 @@ def process_single_gaussian_output(
         adaptive_k_boost=getattr(args, 'adaptive_k_boost', 20),
         adaptive_max_mean_cut=getattr(args, 'adaptive_max_mean_cut', 5.0),
         adaptive_max_steps=getattr(args, 'adaptive_max_steps', 5),
+        symmetrize=getattr(args, 'symmetrize_neighbors', False),
+        candidate_factor=getattr(args, 'mahalanobis_candidate_factor', 8),
+        use_recursive_knn=getattr(args, 'use_recursive_knn', False),
+        recursive_k=getattr(args, 'recursive_k', 6),
+        recursive_levels=getattr(args, 'recursive_levels', 3),
     )
-    
+
     ring_nbrs_dict = {1: ring1_nbrs, 2: ring2_nbrs, 3: ring3_nbrs, 4: ring4_nbrs}
     
     return (geodesic_data, positions, scales, rotations, opacities, normals,
             sh_features, ring_nbrs_dict, ring1_nbrs, mean_dist, per_point_dist,
-            surface_name, texture, scale_stats)
+            surface_name, texture, scale_stats, sdfs)
 
 
 def _process_output_worker(worker_args):
@@ -575,7 +726,7 @@ def _process_output_worker(worker_args):
     # Heavy step: load Gaussian data + compute Mahalanobis/Euclidean KNN
     (geodesic_data, positions, scales, rotations, opacities, normals,
      sh_features, ring_nbrs_dict, ring1_nbrs, normalization_factor, per_point_dist,
-     surface_name, texture, scale_stats) = process_single_gaussian_output(
+     surface_name, texture, scale_stats, sdfs) = process_single_gaussian_output(
         gout_path, args, geodesic_data_path, iteration
     )
 
@@ -585,6 +736,7 @@ def _process_output_worker(worker_args):
         positions=positions, scales=scales, rotations=rotations,
         opacities=opacities, normals=normals, sh_features=sh_features,
         per_point_nn_distances=per_point_dist,
+        sdfs=sdfs,
     )
     examples_per_ring = {}
     for ring in rings:
@@ -605,7 +757,17 @@ def _process_output_worker(worker_args):
             outlier_fallback_multiplier=getattr(args, 'outlier_fallback_multiplier', 5.0),
             outlier_fallback_floor=getattr(args, 'outlier_fallback_floor', 3.0),
             outlier_max_removal_fraction=getattr(args, 'outlier_max_removal_fraction', None),
+            outlier_without_pu_r1_clean_multiplier=getattr(args, 'outlier_without_pu_r1_clean_multiplier', 4.0),
+            outlier_without_pu_r1_clean_floor=getattr(args, 'outlier_without_pu_r1_clean_floor', 3.0),
+            outlier_without_pu_geo_euc_hard_cap=getattr(args, 'outlier_without_pu_geo_euc_hard_cap', 50.0),
+            outlier_without_pu_grad_multiplier=getattr(args, 'outlier_without_pu_grad_multiplier', 5.0),
+            outlier_without_pu_grad_floor=getattr(args, 'outlier_without_pu_grad_floor', 10.0),
+            outlier_without_pu_grad_cap=getattr(args, 'outlier_without_pu_grad_cap', 20.0),
+            outlier_without_pu_fallback_hard_cap=getattr(args, 'outlier_without_pu_fallback_hard_cap', 20.0),
             mask_outliers_only=getattr(args, 'mask_outliers_only', False),
+            uniform_wavefront_sampling=getattr(args, 'uniform_wavefront_sampling', False),
+            add_reverse_ring1_neighbors=getattr(args, 'add_reverse_ring1_neighbors', False),
+            truncate_ring_priority=getattr(args, 'truncate_ring_priority', False),
         )
         examples = generate_training_examples(
             geodesic_data, ring_nbrs_dict, ring1_nbrs,
@@ -721,7 +883,7 @@ def process_single_source(
             # Load and process this Gaussian output
             (geodesic_data, positions, scales, rotations, opacities, normals,
              sh_features, ring_nbrs_dict, ring1_nbrs, normalization_factor, per_point_dist,
-             surface_name, texture, scale_stats) = process_single_gaussian_output(
+             surface_name, texture, scale_stats, sdfs) = process_single_gaussian_output(
                 gout_path, args, geodesic_data_path, iteration
             )
             
@@ -736,6 +898,7 @@ def process_single_source(
                 positions=positions, scales=scales, rotations=rotations,
                 opacities=opacities, normals=normals, sh_features=sh_features,
                 per_point_nn_distances=per_point_dist,
+                sdfs=sdfs,
             )
             for ring in args.rings:
                 print(f"\n  Ring {ring}:")
@@ -755,7 +918,17 @@ def process_single_source(
                     outlier_fallback_multiplier=getattr(args, 'outlier_fallback_multiplier', 5.0),
                     outlier_fallback_floor=getattr(args, 'outlier_fallback_floor', 3.0),
                     outlier_max_removal_fraction=getattr(args, 'outlier_max_removal_fraction', None),
+                    outlier_without_pu_r1_clean_multiplier=getattr(args, 'outlier_without_pu_r1_clean_multiplier', 4.0),
+                    outlier_without_pu_r1_clean_floor=getattr(args, 'outlier_without_pu_r1_clean_floor', 3.0),
+                    outlier_without_pu_geo_euc_hard_cap=getattr(args, 'outlier_without_pu_geo_euc_hard_cap', 50.0),
+                    outlier_without_pu_grad_multiplier=getattr(args, 'outlier_without_pu_grad_multiplier', 5.0),
+                    outlier_without_pu_grad_floor=getattr(args, 'outlier_without_pu_grad_floor', 10.0),
+                    outlier_without_pu_grad_cap=getattr(args, 'outlier_without_pu_grad_cap', 20.0),
+                    outlier_without_pu_fallback_hard_cap=getattr(args, 'outlier_without_pu_fallback_hard_cap', 20.0),
                     mask_outliers_only=getattr(args, 'mask_outliers_only', False),
+                    uniform_wavefront_sampling=getattr(args, 'uniform_wavefront_sampling', False),
+                    add_reverse_ring1_neighbors=getattr(args, 'add_reverse_ring1_neighbors', False),
+                    truncate_ring_priority=getattr(args, 'truncate_ring_priority', False),
                 )
                 examples = generate_training_examples(
                     geodesic_data, ring_nbrs_dict, ring1_nbrs,

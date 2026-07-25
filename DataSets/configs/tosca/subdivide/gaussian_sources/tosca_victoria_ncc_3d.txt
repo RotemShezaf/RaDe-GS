@@ -1,0 +1,5 @@
+# Gaussian output paths for TOSCA victoria - ncc_3d_texture, butterfly ω=0.4-subdivide
+# 2 shape(s): victoria0, victoria2  |  3 output(s)
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria0/high_res_subdivide_butterfly_3/light_0/sweep_u15
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria2/high_res_subdivide_butterfly_3/light_0/sweep_u17
+/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/victoria2/high_res_subdivide_butterfly_3/light_0/sweep_u15_okd

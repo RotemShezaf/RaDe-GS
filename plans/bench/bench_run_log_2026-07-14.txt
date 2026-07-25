@@ -1,0 +1,100 @@
+
+=== cat0 level_1: V=217600 F=435086 (time on 2000, acc on 12) ===
+  fmm :   2.22s/2000  ~  241.2s/level  unreach=0.000%  medRel=nan% maxRel=nan% rho=nan
+  mmp :   0.55s/2000  ~   60.2s/level  unreach=0.000%  medRel=nan% maxRel=nan% rho=nan
+  vtp :   0.52s/2000  ~   56.7s/level  unreach=0.000%  medRel=nan% maxRel=nan% rho=nan
+
+=== cat0 level_2: V=108800 F=217520 (time on 2000, acc on 12) ===
+  fmm :   1.31s/2000  ~   71.3s/level  unreach=0.000%  medRel=nan% maxRel=nan% rho=nan
+  mmp :   0.32s/2000  ~   17.5s/level  unreach=0.000%  medRel=nan% maxRel=nan% rho=nan
+  vtp :   0.33s/2000  ~   18.2s/level  unreach=0.000%  medRel=nan% maxRel=nan% rho=nan
+
+=== cat0 level_3: V=54400 F=108746 (time on 2000, acc on 12) ===
+  fmm :   0.61s/2000  ~   16.6s/level  unreach=0.000%  medRel=2.70% maxRel=20.28% rho=0.9910
+  mmp :   0.24s/2000  ~    6.6s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+  vtp :   0.25s/2000  ~    6.8s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+
+=== cat0 level_4: V=27200 F=54360 (time on 2000, acc on 12) ===
+  fmm :   0.27s/2000  ~    3.6s/level  unreach=0.000%  medRel=2.21% maxRel=20.50% rho=0.9925
+  mmp :   0.19s/2000  ~    2.6s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+  vtp :   0.22s/2000  ~    2.9s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+
+=== cat0 level_5: V=13600 F=27170 (time on 2000, acc on 12) ===
+  fmm :   0.12s/2000  ~    0.8s/level  unreach=0.000%  medRel=2.31% maxRel=20.12% rho=0.9941
+  mmp :   0.20s/2000  ~    1.3s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+  vtp :   0.18s/2000  ~    1.2s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+
+=== cat0 level_6: V=6800 F=13579 (time on 2000, acc on 12) ===
+  fmm :   0.12s/2000  ~    0.4s/level  unreach=0.000%  medRel=2.66% maxRel=22.81% rho=0.9893
+  mmp :   0.19s/2000  ~    0.6s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+  vtp :   0.19s/2000  ~    0.7s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+
+=== cat0 level_7: V=3400 F=6787 (time on 2000, acc on 12) ===
+  fmm :   0.06s/2000  ~    0.1s/level  unreach=0.000%  medRel=2.65% maxRel=18.91% rho=0.9930
+  mmp :   0.18s/2000  ~    0.3s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+  vtp :   0.17s/2000  ~    0.3s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+
+=== horse0 level_1: V=217600 F=435196 (time on 2000, acc on 12) ===
+  fmm :   2.13s/2000  ~  231.4s/level  unreach=0.000%  medRel=nan% maxRel=nan% rho=nan
+  mmp :   0.56s/2000  ~   60.5s/level  unreach=0.000%  medRel=nan% maxRel=nan% rho=nan
+  vtp :   0.54s/2000  ~   58.2s/level  unreach=0.000%  medRel=nan% maxRel=nan% rho=nan
+
+=== horse0 level_2: V=108800 F=217596 (time on 2000, acc on 12) ===
+  fmm :   1.04s/2000  ~   56.6s/level  unreach=0.000%  medRel=nan% maxRel=nan% rho=nan
+  mmp :   0.37s/2000  ~   20.3s/level  unreach=0.000%  medRel=nan% maxRel=nan% rho=nan
+  vtp :   0.33s/2000  ~   17.9s/level  unreach=0.000%  medRel=nan% maxRel=nan% rho=nan
+
+=== horse0 level_3: V=54400 F=108796 (time on 2000, acc on 12) ===
+  fmm :   0.55s/2000  ~   14.9s/level  unreach=0.000%  medRel=2.74% maxRel=23.30% rho=0.9937
+  mmp :   0.26s/2000  ~    7.1s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+  vtp :   0.33s/2000  ~    9.0s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+
+=== horse0 level_4: V=27200 F=54396 (time on 2000, acc on 12) ===
+  fmm :   0.30s/2000  ~    4.0s/level  unreach=0.000%  medRel=2.64% maxRel=22.25% rho=0.9924
+  mmp :   0.20s/2000  ~    2.7s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+  vtp :   0.21s/2000  ~    2.9s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+
+=== horse0 level_5: V=13600 F=27196 (time on 2000, acc on 12) ===
+  fmm :   0.22s/2000  ~    1.5s/level  unreach=0.000%  medRel=2.63% maxRel=23.91% rho=0.9913
+  mmp :   0.18s/2000  ~    1.2s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+  vtp :   0.19s/2000  ~    1.3s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+
+=== horse0 level_6: V=6800 F=13596 (time on 2000, acc on 12) ===
+  fmm :   0.07s/2000  ~    0.2s/level  unreach=0.000%  medRel=2.27% maxRel=18.75% rho=0.9942
+  mmp :   0.21s/2000  ~    0.7s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+  vtp :   0.20s/2000  ~    0.7s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+
+=== horse0 level_7: V=3400 F=6796 (time on 2000, acc on 12) ===
+  fmm :   0.05s/2000  ~    0.1s/level  unreach=0.000%  medRel=2.17% maxRel=21.76% rho=0.9917
+  mmp :   0.20s/2000  ~    0.3s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+  vtp :   0.21s/2000  ~    0.4s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+
+=== michael0 level_1: V=217600 F=435129 (time on 2000, acc on 12) ===
+  fmm :   2.12s/2000  ~  231.0s/level  unreach=0.000%  medRel=nan% maxRel=nan% rho=nan
+  mmp :   0.57s/2000  ~   62.0s/level  unreach=0.000%  medRel=nan% maxRel=nan% rho=nan
+  vtp :   0.56s/2000  ~   60.6s/level  unreach=0.000%  medRel=nan% maxRel=nan% rho=nan
+
+=== michael0 level_2: V=108800 F=217548 (time on 2000, acc on 12) ===
+  fmm :   1.10s/2000  ~   59.6s/level  unreach=0.000%  medRel=nan% maxRel=nan% rho=nan
+  mmp :   0.36s/2000  ~   19.4s/level  unreach=0.000%  medRel=nan% maxRel=nan% rho=nan
+  vtp :   0.32s/2000  ~   17.6s/level  unreach=0.000%  medRel=nan% maxRel=nan% rho=nan
+
+=== michael0 level_3: V=54400 F=108767 (time on 2000, acc on 12) ===
+  fmm :   0.52s/2000  ~   14.0s/level  unreach=0.000%  medRel=2.41% maxRel=21.08% rho=0.9916
+  mmp :   0.26s/2000  ~    7.2s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+  vtp :   0.25s/2000  ~    6.8s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+
+=== michael0 level_4: V=27200 F=54380 (time on 2000, acc on 12) ===
+  fmm :   0.26s/2000  ~    3.5s/level  unreach=0.000%  medRel=2.04% maxRel=18.22% rho=0.9947
+  mmp :   0.20s/2000  ~    2.7s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+  vtp :   0.21s/2000  ~    2.8s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+
+=== michael0 level_5: V=13600 F=27185 (time on 2000, acc on 12) ===
+  fmm :   0.14s/2000  ~    1.0s/level  unreach=0.000%  medRel=3.08% maxRel=18.29% rho=0.9902
+  mmp :   0.21s/2000  ~    1.4s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+  vtp :   0.21s/2000  ~    1.4s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+
+=== michael0 level_6: V=6800 F=13586 (time on 2000, acc on 12) ===
+  fmm :   0.13s/2000  ~    0.5s/level  unreach=0.000%  medRel=2.38% maxRel=17.47% rho=0.9930
+  mmp :   0.18s/2000  ~    0.6s/level  unreach=0.000%  medRel=0.00% maxRel=0.00% rho=1.0000
+list link error

@@ -118,3 +118,6 @@ dataset:
     - "HyperbolicParaboloid: mixed curvature (15 outputs)"
     - "45 total Gaussian outputs"
     - "Weighted sampling for balanced training"
+
+# Use old normalization: max_dist from the predicted point (origin)
+normalize_from_center: false

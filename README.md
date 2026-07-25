@@ -1,6 +1,8 @@
 # RaDe-GS: Rasterizing Depth in Gaussian Splatting
 
-### RaDe-GS: Rasterizing Depth in Gaussian Splatting
+> **Research Extension**: This fork adds a geodesic distance prediction pipeline on top of RaDe-GS Gaussian splatting. New modules: `GenerateData/` (synthetic datasets + GT geodesics), `DataSets/` (training patch generation), `models/` (GaussianPatchTransformer), `geodesic_propagation/` (Fast Marching inference). See [CLAUDE.md](CLAUDE.md) for full pipeline overview. Conda env: `geo_splat`.
+
+### RaDe-GS: Rasterizing Depth in Gaussian Splatting (original paper)
 Baowen Zhang, Chuan Fang, Rakesh Shrestha, Yixun Liang, Xiaoxiao Long, Ping Tan
 
 [Project page](https://baowenz.github.io/radegs/)

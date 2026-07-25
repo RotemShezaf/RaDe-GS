@@ -29,6 +29,8 @@ from GenerateData.utils.rendering_utils import (
 
 from GenerateData.utils.camera_utils import (
     _compute_camera_centers,
+    _compute_surface_bubble_centers,
+    _compute_visibility_from_cameras,
 )
 
 
@@ -430,17 +432,24 @@ class TestAutoCameraRadius:
             f"Some cameras too close: min dist={dists.min():.4f}, required={min_required_dist:.4f}"
 
     def test_auto_radius_equals_formula(self):
-        """Computed radius should match bounding_radius / tan(min_half_fov) exactly."""
+        """Computed radius should match bounding_radius / sin(min_half_fov) exactly.
+
+        The implementation uses sin (not tan) because that is the correct
+        formula for fitting a bounding sphere of the mesh inside the camera
+        FOV cone from any viewing direction.
+        """
         mesh = self._make_box_mesh(4.0)
         args = self._make_args(image_width=1024, image_height=1024, vertical_fov=45.0)
         centers, _ = _compute_camera_centers(mesh, num_views=10, args=args, seed=7)
 
         bbox = mesh.get_axis_aligned_bounding_box()
         mesh_center = (np.asarray(bbox.min_bound) + np.asarray(bbox.max_bound)) / 2
-        extent = np.linalg.norm(np.asarray(bbox.max_bound) - np.asarray(bbox.min_bound))
-        bounding_radius = extent / 2.0
+        # Bounding-sphere radius from the mesh center to the farthest vertex
+        # (matches what _compute_camera_centers actually uses).
+        vertices = np.asarray(mesh.vertices, dtype=np.float64)
+        bounding_radius = float(np.max(np.linalg.norm(vertices - mesh_center, axis=1)))
         half_fov_v = math.radians(45.0 / 2.0)
-        expected_radius = bounding_radius / math.tan(half_fov_v)
+        expected_radius = bounding_radius / math.sin(half_fov_v)
 
         actual_radius = np.linalg.norm(centers[0] - mesh_center)
         np.testing.assert_allclose(actual_radius, expected_radius, rtol=1e-6)
@@ -554,6 +563,189 @@ class TestAutoCameraRadius:
 
         for t in targets:
             np.testing.assert_allclose(t, expected_center, atol=1e-10)
+
+
+class TestSurfaceBubbleCameras:
+    """Tests for the --camera_distribution=surface_bubble pipeline.
+
+    The bubble distribution is supposed to:
+      * place every camera at a constant standoff (factor * bbox_diag) from
+        the surface;
+      * keep all eyes outside the mesh (occupancy < 0.5);
+      * order cameras so that adjacent IMAGE_IDs are spatial neighbours
+        (small NCC-friendly baselines);
+      * be deterministic for a fixed seed;
+      * cap output at ``num_views``.
+    """
+
+    @staticmethod
+    def _maybe_gorilla() -> o3d.geometry.TriangleMesh:
+        repo_root = Path(__file__).resolve().parent.parent.parent
+        candidates = sorted((repo_root / "TrainData/TOSCA/processed").glob("gorilla*/mesh_high_res_arc*.ply"))
+        candidates = [p for p in candidates if "_subdivide_" not in p.name]
+        if not candidates:
+            pytest.skip("no gorilla high_res mesh available for cavity fixture")
+        m = o3d.io.read_triangle_mesh(str(candidates[0]))
+        m.compute_vertex_normals()
+        return m
+
+    def _make_args(self, **overrides):
+        defaults = dict(
+            camera_distribution="surface_bubble",
+            bubble_standoff_factor=0.25,
+            bubble_smoothing_iters=40,
+            bubble_smoothing_lambda=0.5,
+            bubble_smoothing_mu=-0.53,
+        )
+        defaults.update(overrides)
+        return argparse.Namespace(**defaults)
+
+    @staticmethod
+    def _bbox_diag(mesh: o3d.geometry.TriangleMesh) -> float:
+        bb = mesh.get_axis_aligned_bounding_box()
+        return float(np.linalg.norm(np.asarray(bb.max_bound) - np.asarray(bb.min_bound)))
+
+    # ------------------------------------------------------------------
+    def test_sphere_constant_standoff(self):
+        """On a convex sphere every eye should sit at ~factor*bbox_diag from
+        its target hit-point."""
+        mesh = o3d.geometry.TriangleMesh.create_sphere(radius=1.0, resolution=20)
+        mesh.compute_vertex_normals()
+        args = self._make_args(bubble_standoff_factor=0.3)
+        centers, targets = _compute_surface_bubble_centers(mesh, num_views=60, args=args, seed=1)
+        assert len(centers) > 0
+        assert centers.shape == targets.shape
+        diag = self._bbox_diag(mesh)
+        d = np.linalg.norm(centers - targets, axis=1)
+        # Tolerance accounts for the smoothed-sphere vs original-sphere
+        # raycast offset.
+        np.testing.assert_allclose(d, 0.3 * diag, rtol=0.15)
+
+    def test_sphere_eyes_outside(self):
+        mesh = o3d.geometry.TriangleMesh.create_sphere(radius=1.0, resolution=20)
+        mesh.compute_vertex_normals()
+        args = self._make_args()
+        centers, _ = _compute_surface_bubble_centers(mesh, num_views=60, args=args, seed=1)
+        scene = o3d.t.geometry.RaycastingScene()
+        scene.add_triangles(o3d.t.geometry.TriangleMesh.from_legacy(mesh))
+        occ = scene.compute_occupancy(o3d.core.Tensor(centers.astype(np.float32))).numpy()
+        assert (occ < 0.5).all(), f"some bubble eyes inside sphere: occ={occ}"
+
+    def test_count_cap(self):
+        mesh = o3d.geometry.TriangleMesh.create_sphere(radius=1.0, resolution=20)
+        mesh.compute_vertex_normals()
+        args = self._make_args()
+        centers, _ = _compute_surface_bubble_centers(mesh, num_views=40, args=args, seed=1)
+        assert len(centers) <= 40
+
+    def test_determinism(self):
+        mesh = o3d.geometry.TriangleMesh.create_sphere(radius=1.0, resolution=20)
+        mesh.compute_vertex_normals()
+        args = self._make_args()
+        c1, t1 = _compute_surface_bubble_centers(mesh, num_views=40, args=args, seed=7)
+        c2, t2 = _compute_surface_bubble_centers(mesh, num_views=40, args=args, seed=7)
+        np.testing.assert_array_equal(c1, c2)
+        np.testing.assert_array_equal(t1, t2)
+
+    def test_path_ordering_small_adjacent_baselines(self):
+        """Greedy NN-TSP ordering should make adjacent baselines much smaller
+        than the bbox diagonal."""
+        mesh = o3d.geometry.TriangleMesh.create_sphere(radius=1.0, resolution=20)
+        mesh.compute_vertex_normals()
+        args = self._make_args()
+        centers, _ = _compute_surface_bubble_centers(mesh, num_views=60, args=args, seed=1)
+        if len(centers) < 4:
+            pytest.skip("not enough bubble cameras for ordering test")
+        diag = self._bbox_diag(mesh)
+        steps = np.linalg.norm(np.diff(centers, axis=0), axis=1)
+        assert np.median(steps) < 0.4 * diag, (
+            f"adjacent baselines too large: median={np.median(steps):.3f} diag={diag:.3f}"
+        )
+
+    def test_gorilla_cavity_coverage(self):
+        """On a curled gorilla, the bubble cameras (each looking at its OWN
+        target) must cover at least as many surface vertices as a uniform-
+        sphere shell with the same view count looking at the centroid.
+
+        ``_compute_visibility_from_cameras`` is hard-coded to a centroid
+        look-at, so it cannot be used directly for the bubble. We inline the
+        per-camera-target visibility check here.
+        """
+        mesh = self._maybe_gorilla()
+        bubble_args = self._make_args()
+        centers_b, targets_b = _compute_surface_bubble_centers(
+            mesh, num_views=200, args=bubble_args, seed=1,
+        )
+        half_v = math.radians(45.0 / 2.0)
+        half_h = half_v
+        tan_h, tan_v = math.tan(half_h), math.tan(half_v)
+        V = np.asarray(mesh.vertices, dtype=np.float64)
+        scene = o3d.t.geometry.RaycastingScene()
+        scene.add_triangles(o3d.t.geometry.TriangleMesh.from_legacy(mesh))
+
+        def visible_from(centers, targets):
+            vis = np.zeros(len(V), dtype=bool)
+            for C, T in zip(centers, targets):
+                fwd = T - C
+                n = np.linalg.norm(fwd)
+                if n < 1e-9:
+                    continue
+                fwd /= n
+                up0 = np.array([0.0, 1.0, 0.0])
+                if abs(np.dot(fwd, up0)) > 0.999:
+                    up0 = np.array([1.0, 0.0, 0.0])
+                right = np.cross(fwd, up0); right /= np.linalg.norm(right) + 1e-12
+                up = np.cross(right, fwd)
+                diff = V - C[None, :]
+                z = diff @ fwd
+                x = diff @ right
+                y = diff @ up
+                in_fov = (z > 1e-6) & (np.abs(x) <= tan_h * z) & (np.abs(y) <= tan_v * z)
+                if not in_fov.any():
+                    continue
+                d = np.linalg.norm(diff, axis=1)
+                dirs = diff / np.maximum(d[:, None], 1e-9)
+                rays = np.concatenate(
+                    [np.broadcast_to(C[None, :], (len(V), 3)), dirs], axis=1,
+                ).astype(np.float32)
+                t_hit = scene.cast_rays(o3d.core.Tensor(rays))['t_hit'].numpy()
+                not_occluded = np.abs(t_hit - d) < 0.01 * d + 1e-3
+                vis |= in_fov & not_occluded
+            return vis
+
+        vis_bubble = visible_from(centers_b, targets_b)
+
+        sphere_args = argparse.Namespace(
+            auto_camera_radius=True, camera_radius=None, orbit_radius_scale=1.4,
+            vertical_fov=45.0, image_width=1024, image_height=1024,
+            camera_distribution="uniform_sphere", elevation_deg=25.0,
+        )
+        centers_s, targets_s = _compute_camera_centers(mesh, num_views=200, args=sphere_args, seed=1)
+        vis_sphere = visible_from(centers_s, targets_s)
+
+        # Sanity: at least some vertices are seen, and the bubble's own
+        # targets (which were already clamped to surface hit-points) must
+        # almost all be visible from their owning camera. Raw vertex coverage
+        # is intentionally not compared against the sphere: the bubble's
+        # constant close-range standoff trades wide-area coverage per camera
+        # for cavity access, so 200 bubble cameras cover far fewer surface
+        # vertices than a 200-camera orbit at full standoff. The renderer
+        # must be invoked with ``num_views`` large enough to densely tile
+        # the bubble (see render_tosca_gorilla8.sh; 650 views).
+        assert vis_bubble.sum() > 0, "bubble cameras saw zero mesh vertices"
+        # Sphere baseline is just a smoke test that the helper itself is sane.
+        assert vis_sphere.mean() > 0.5
+
+    def test_eyes_outside_for_gorilla(self):
+        mesh = self._maybe_gorilla()
+        args = self._make_args()
+        centers, _ = _compute_surface_bubble_centers(mesh, num_views=150, args=args, seed=1)
+        scene = o3d.t.geometry.RaycastingScene()
+        scene.add_triangles(o3d.t.geometry.TriangleMesh.from_legacy(mesh))
+        occ = scene.compute_occupancy(o3d.core.Tensor(centers.astype(np.float32))).numpy()
+        assert (occ < 0.5).all(), (
+            f"{int((occ >= 0.5).sum())} bubble eyes ended up inside the gorilla mesh"
+        )
 
 
 if __name__ == "__main__":

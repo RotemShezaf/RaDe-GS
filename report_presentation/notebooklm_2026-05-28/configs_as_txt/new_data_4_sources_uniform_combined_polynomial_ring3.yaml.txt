@@ -1,0 +1,82 @@
+# Training config: Combined Polynomial Surfaces – Ring 3 (new_data_4_sources_uniform)
+#
+# Based on: models/configs/new_data_4_sources/combined_polynomial_ring3.yaml
+#
+# Changes:
+#   - dataset_config: new_data_4_sources_uniform variant (uniform_wavefront_sampling, add_reverse_ring1_neighbors)
+#   - save_dir / wandb_run_name / log_file updated
+#
+# Prerequisites – generate patches first:
+#   bash scripts/polynomial/new_data_4_sources_uniform/patches/generate_polynomial_training_patches.sh
+#
+# Usage:
+#   python models/train_gaussian_patch_transformer.py \
+#       --train_config models/configs/new_data_4_sources_uniform/combined_polynomial_ring3.yaml
+
+# ── Dataset ────────────────────────────────────────────────────────────
+dataset:
+  dataset_config: DataSets/configs/polynomial/new_data_4_sources_uniform/combined_polynomial_all.yaml
+  ring: 3
+  train_split: 0.8
+  use_r1_min: true
+  transforms:
+    - name: GaussianPatchCanonicalRotate
+    - name: SparseContextDropout
+      min_valid: 1
+      max_valid_ratio: 1.00
+      p: 0.5
+      p_dropout: 1
+      max_dropout_ratio: 1
+  max_examples: null
+  subset_seed: 42
+
+# ── Model ──────────────────────────────────────────────────────────────
+model:
+  embed_dim: 128
+  encoder_depth: 4
+  num_heads: 8
+  mlp_ratio: 4.0
+  dropout: 0.00001
+  attn_dropout: 0.00001
+  drop_path_rate: 0.00001
+  point_attributes: []
+  pool: max
+  pos_encoding_type: index
+  encoder_type: linear
+  normalize_all_neighbors: False
+
+# ── Training ───────────────────────────────────────────────────────────
+training:
+  num_epochs: 200
+  batch_size: 512
+  learning_rate: 9.0e-4
+  warmup_epochs: 15
+  min_learning_rate: 1.0e-6
+  weight_decay: 5e-6
+  loss_type: huber
+  huber_delta: 0.2
+  blended_mse_lambda: 0.9
+  seed: 42
+
+# ── Early stopping ──────────────────────────────────────────────────────
+early_stopping_cfg:
+  early_stopping: true
+  patience: 40
+  min_delta: 0.0
+
+# ── Infrastructure ─────────────────────────────────────────────────────
+infrastructure:
+  save_dir: ./checkpoints/down_sample_dataset/new_data_4_sources_uniform/combined_polynomial_ring3
+  save_every: 10
+  # 4 workers chosen for the 15 GB RAM box: parent holds ~6.5 GB of float32
+  # tensors, each forked worker breaks COW on a fraction of those pages.
+  # 4 keeps total RSS comfortably under RAM while still overlapping I/O
+  # and transforms with the GPU step. See /memories/repo/lr_resume_and_disk_thrash.md
+  num_workers: 4
+
+# ── Logging ────────────────────────────────────────────────────────────
+logging:
+  use_wandb: true
+  wandb_project: gaussian-patch-transformer
+  wandb_run_name: new-data-4-sources-uniform-combined-polynomial-ring3
+  log_file: ./checkpoints/down_sample_dataset/new_data_4_sources_uniform/combined_polynomial_ring3/train.log

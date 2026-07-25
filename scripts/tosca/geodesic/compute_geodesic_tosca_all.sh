@@ -80,6 +80,7 @@ SEQUENTIAL=false
 USE_MAHALANOBIS=""
 VERBOSE="" #--mesh_type
 MESH_TYPE="reconstructed"
+SUBDIVIDE=false  # When true, resolves resolutions to <res>_subdivide_<N> per shape
 # ============================================================================
 # Parse arguments
 # ============================================================================
@@ -147,6 +148,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --verbose)
             VERBOSE="--verbose"
+            shift
+            ;;
+        --subdivide)
+            SUBDIVIDE=true
             shift
             ;;
         --help|-h)
@@ -310,16 +315,30 @@ for shape in "${SHAPE_ARRAY[@]}"; do
         for resolution in "${RESOLUTION_ARRAY[@]}"; do
             for light_id in "${LIGHT_ID_ARRAY[@]}"; do
                 for output_name in "${OUTPUT_ARRAY[@]}"; do
-                    # Construct paths
-                    if [ "$USE_DECOUPLED_APPEARANCE" = true ]; then
-                        GAUSSIAN_OUTPUT="$SYNTH_DATA_BASE/${texture}_texture/$shape/$resolution/decoupled_appearance/$output_name"
-                    elif [ -n "$light_id" ] && [ "$light_id" != "__decoupled__" ]; then
-                        GAUSSIAN_OUTPUT="$SYNTH_DATA_BASE/${texture}_texture/$shape/$resolution/light_${light_id}/$output_name"
-                    else
-                        GAUSSIAN_OUTPUT="$SYNTH_DATA_BASE/${texture}_texture/$shape/$resolution/default_light/$output_name"
+                    # When --subdivide is set, swap '<res>' for the actual
+                    # '<res>_subdivide_<N>' directory present on disk for this
+                    # (texture, shape). Step count varies per shape.
+                    effective_resolution="$resolution"
+                    if [ "$SUBDIVIDE" = true ]; then
+                        shape_lighting_glob_root="$SYNTH_DATA_BASE/${texture}_texture/$shape"
+                        sub_dir=$(ls -d "$shape_lighting_glob_root/${resolution}_subdivide_"* 2>/dev/null | head -n 1)
+                        if [ -z "$sub_dir" ]; then
+                            SKIPPED=$((SKIPPED + 1))
+                            continue
+                        fi
+                        effective_resolution=$(basename "$sub_dir")
                     fi
 
-                    LABEL="$texture/$shape/$resolution/light_${light_id:-default}/$output_name"
+                    # Construct paths
+                    if [ "$USE_DECOUPLED_APPEARANCE" = true ]; then
+                        GAUSSIAN_OUTPUT="$SYNTH_DATA_BASE/${texture}_texture/$shape/$effective_resolution/decoupled_appearance/$output_name"
+                    elif [ -n "$light_id" ] && [ "$light_id" != "__decoupled__" ]; then
+                        GAUSSIAN_OUTPUT="$SYNTH_DATA_BASE/${texture}_texture/$shape/$effective_resolution/light_${light_id}/$output_name"
+                    else
+                        GAUSSIAN_OUTPUT="$SYNTH_DATA_BASE/${texture}_texture/$shape/$effective_resolution/default_light/$output_name"
+                    fi
+
+                    LABEL="$texture/$shape/$effective_resolution/light_${light_id:-default}/$output_name"
 
                     # Validate prerequisites
                     if [ ! -d "$GAUSSIAN_OUTPUT" ] || [ ! -d "$GAUSSIAN_OUTPUT/point_cloud" ]; then

@@ -1,5 +1,6 @@
 open3d
 trimesh
+libigl
 scikit-image
 opencv-python
 plyfile

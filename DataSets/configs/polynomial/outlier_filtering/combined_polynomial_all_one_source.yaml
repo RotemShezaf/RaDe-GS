@@ -98,3 +98,6 @@ outlier_fallback_floor: 3.0
 # Max fraction of visited neighbors the without-pu filter may remove.
 # null = no cap. E.g. 0.5 = at most 50% removal.
 outlier_max_removal_fraction: null
+
+# Use old normalization: max_dist from the predicted point (origin)
+normalize_from_center: false

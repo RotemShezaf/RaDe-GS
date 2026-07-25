@@ -1,0 +1,104 @@
+# Combined training config: tosca_mm_clrf_v2_84_mmp
+#   9 animals / 84 shapes; 9 levels per shape
+#   (level_1..7 + the two coarsest EXCLUDED levels v870400, v435200).
+#   geodesic_method: mmp (EXACT) for the geodesic_center PE.
+#   SAVED cap patch_max_neighbors {2: 59, 3: 119, 4: 200}
+#     = the measured ABSOLUTE ring max => generation culls NOTHING.
+#   MODEL cap model_ring_size_mapping {2: 16, 3: 32, 4: 64}  (from the VALID-count dist)
+#     applied at LOAD time AFTER dropout, BEFORE normalization (farthest).
+#   See plans/plan_clrf_v2_84_mmp_dataset_2026-07-15.md
+attributes:
+- xyz
+- geodesic_center
+cap_drop_policy: farthest
+data_sources:
+- gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf_v2_mmp/gaussian_sources/cat.txt
+  geodesic_data: null
+  iteration: null
+  name: tosca_clrf_v2_cat
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_v2_84_mmp/cat
+- gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf_v2_mmp/gaussian_sources/centaur.txt
+  geodesic_data: null
+  iteration: null
+  name: tosca_clrf_v2_centaur
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_v2_84_mmp/centaur
+- gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf_v2_mmp/gaussian_sources/david.txt
+  geodesic_data: null
+  iteration: null
+  name: tosca_clrf_v2_david
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_v2_84_mmp/david
+- gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf_v2_mmp/gaussian_sources/dog.txt
+  geodesic_data: null
+  iteration: null
+  name: tosca_clrf_v2_dog
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_v2_84_mmp/dog
+- gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf_v2_mmp/gaussian_sources/gorilla.txt
+  geodesic_data: null
+  iteration: null
+  name: tosca_clrf_v2_gorilla
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_v2_84_mmp/gorilla
+- gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf_v2_mmp/gaussian_sources/horse.txt
+  geodesic_data: null
+  iteration: null
+  name: tosca_clrf_v2_horse
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_v2_84_mmp/horse
+- gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf_v2_mmp/gaussian_sources/michael.txt
+  geodesic_data: null
+  iteration: null
+  name: tosca_clrf_v2_michael
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_v2_84_mmp/michael
+- gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf_v2_mmp/gaussian_sources/victoria.txt
+  geodesic_data: null
+  iteration: null
+  name: tosca_clrf_v2_victoria
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_v2_84_mmp/victoria
+- gaussian_output: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf_v2_mmp/gaussian_sources/wolf.txt
+  geodesic_data: null
+  iteration: null
+  name: tosca_clrf_v2_wolf
+  output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_v2_84_mmp/wolf
+dataset:
+  n_categories: 9
+  n_shapes: 84
+  name: tosca_mm_clrf_v2_84_mmp (v2 geometry, mmp geodesic_center PE, saved/model
+    cap split, 9 levels incl. 2 coarsest excluded)
+  type: TOSCA-mesh
+dataset_class: CombinedGaussianPatchDataset
+disable_outlier_filtering: true
+geodesic_margin: 2
+geodesic_method: mmp
+geodesic_n_threads: 4
+input_type: mesh
+mask_constant: -10.0
+mesh_root: TrainData/TOSCA/mesh_multilevel_subset_cascade_ladder_rf_v2
+model_ring_size_mapping:
+  euclidean:
+    2: 16
+    3: 32
+    4: 64
+nn_mean: 1
+normalize_all_neighbors: false
+normalize_from_center: true
+normalize_per_patch: false
+num_iterations: 500
+num_sources: 4
+num_train_points: 20
+output_dir: TrainData/datasets/gaussian_patches/tosca_mm_clrf_v2_84_mmp
+patch_max_neighbors:
+  euclidean:
+    2: 59
+    3: 119
+    4: 200
+ring_size_mapping:
+  euclidean:
+    2: 59
+    3: 119
+    4: 200
+rings:
+- 2
+- 3
+- 4
+seed: 42
+use_geodesic_neighbors: true
+use_mahalanobis: false
+use_r1_min_val: false

@@ -48,6 +48,28 @@ Tests for training patch generation helper functions:
 - Parallel example generation
 - Memory-mapped dataset loading
 - `normalize_neighborhood` / `denormalize_neighborhood`
+- `build_inverse_ring1` — inverse neighbour graph construction
+- Outlier filtering (`_filter_outliers_without_pu`)
+- Random-duplication padding strategy
+- FPS-based downsampling of valid neighbors
+- **`TestUniformWavefrontSampling`** — verifies that `_sample_train_points` with
+  `uniform_wavefront=True` produces equal distance-stratum coverage, correct
+  counts, uniqueness, and reproducibility.
+- **`TestAddReverseRing1Neighbors`** — verifies that near-source examples with
+  no valid ring-k neighbors are recovered via inverse ring-1 injection when
+  `add_reverse_ring1_neighbors=True`, and that the flag has no effect when normal
+  valid neighbors already exist.
+
+### test_mask_constant_integration.py  *(new)*
+Integration tests catching `mask_constant` bugs:
+- **`TestMaskConstantConsistency`**: dataset reads `mask_constant` from
+  `generation_metadata.json`; explicit CLI override takes precedence; falls back
+  to `-10.0` when metadata is absent.
+- **`TestValidMaskNotAllTrue`**: with correctly-set `mask_constant`, `valid_mask`
+  contains False entries (masked neighbors); with the *wrong* constant it degrades
+  to all-True (the original bug); valid fraction matches expected data fraction.
+- **`TestMaskConstantMetadataPropagation`**: verifies the JSON key path
+  `features.mask_constant` is present and matches what the dataset loader reads.
 
 ## Running Tests
 

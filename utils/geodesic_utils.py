@@ -12,6 +12,117 @@ import open3d as o3d
 from tqdm import tqdm
 from joblib import Parallel, delayed
 import multiprocessing
+from multiprocessing.shared_memory import SharedMemory as _SharedMemory
+
+
+# ---------------------------------------------------------------------------
+# Subprocess worker for per-source geodesic timeout (must be module-level
+# so it is picklable / accessible after fork)
+# ---------------------------------------------------------------------------
+
+def _geodesic_worker_proc(
+    vtx_shm_name: str,
+    vtx_shape: tuple,
+    vtx_dtype: str,
+    face_shm_name: str,
+    face_shape: tuple,
+    face_dtype: str,
+    n_vtx: int,
+    src_id: int,
+    result_shm_name: str,
+) -> None:
+    """Subprocess worker: attach to shared mesh arrays, compute geodesic for
+    one source vertex, and write the result into *result_shm_name*.
+
+    Designed to run inside a ``multiprocessing.Process``.  The mesh data is
+    read from pre-existing shared-memory blocks (names passed as arguments)
+    so no large array copy happens between processes.
+    """
+    import numpy as np
+    import pygeodesic.geodesic as _geo
+    from multiprocessing.shared_memory import SharedMemory
+
+    vtx_shm = SharedMemory(name=vtx_shm_name, create=False)
+    face_shm = SharedMemory(name=face_shm_name, create=False)
+    res_shm = SharedMemory(name=result_shm_name, create=False)
+    try:
+        verts = np.ndarray(vtx_shape, dtype=vtx_dtype, buffer=vtx_shm.buf)
+        fcs = np.ndarray(face_shape, dtype=face_dtype, buffer=face_shm.buf)
+        result = np.ndarray(n_vtx, dtype=np.float64, buffer=res_shm.buf)
+
+        pts = verts.astype(np.float64).tolist()
+        fl = fcs.astype(np.int32).tolist()
+        geoalg = _geo.PyGeodesicAlgorithmExact(pts, fl)
+        dist, _ = geoalg.geodesicDistances([int(src_id)], None)
+        result[:] = dist
+    finally:
+        vtx_shm.close()
+        face_shm.close()
+        res_shm.close()
+
+
+def _compute_exact_geodesic_with_timeout(
+    vertices: np.ndarray,
+    faces: np.ndarray,
+    sources_id: list,
+    target_ids: Optional[list],
+    timeout_secs: int,
+) -> np.ndarray:
+    """Run MMP geodesic per source in an isolated subprocess with a hard
+    timeout.  Any source that exceeds *timeout_secs* is killed and receives
+    ``inf`` distances.  The mesh arrays are shared once via shared memory
+    and reused across all sources in the call.
+    """
+    vtx = np.asarray(vertices, dtype=np.float64)
+    fac = np.asarray(faces, dtype=np.int32)
+    n_vtx = len(vtx)
+    n_targets = n_vtx if target_ids is None else len(target_ids)
+
+    # Allocate shared memory for the mesh once — reused for every source.
+    vtx_shm = _SharedMemory(create=True, size=vtx.nbytes)
+    face_shm = _SharedMemory(create=True, size=fac.nbytes)
+    np.ndarray(vtx.shape, dtype=vtx.dtype, buffer=vtx_shm.buf)[:] = vtx
+    np.ndarray(fac.shape, dtype=fac.dtype, buffer=face_shm.buf)[:] = fac
+
+    distances = np.full((len(sources_id), n_targets), np.inf, dtype=np.float64)
+    try:
+        for i, src_id in enumerate(tqdm(sources_id, desc="Computing exact geodesics")):
+            res_shm = _SharedMemory(create=True, size=n_vtx * 8)  # float64
+            p = multiprocessing.Process(
+                target=_geodesic_worker_proc,
+                args=(
+                    vtx_shm.name, vtx.shape, str(vtx.dtype),
+                    face_shm.name, fac.shape, str(fac.dtype),
+                    n_vtx, int(src_id), res_shm.name,
+                ),
+            )
+            p.start()
+            p.join(timeout=timeout_secs)
+            if p.is_alive():
+                p.kill()
+                p.join()
+                print(
+                    f"\n  WARNING: geodesic for source vertex {src_id} timed out "
+                    f"({timeout_secs}s) — using inf distances for this source."
+                )
+            elif p.exitcode == 0:
+                raw = np.ndarray(n_vtx, dtype=np.float64,
+                                 buffer=res_shm.buf).copy()
+                distances[i] = raw if target_ids is None else raw[target_ids]
+            else:
+                print(
+                    f"\n  WARNING: geodesic for source vertex {src_id} failed "
+                    f"(exit code {p.exitcode}) — using inf distances."
+                )
+            res_shm.close()
+            res_shm.unlink()
+    finally:
+        vtx_shm.close()
+        vtx_shm.unlink()
+        face_shm.close()
+        face_shm.unlink()
+
+    return distances
 
 
 def load_ply(path: str) -> Tuple[np.ndarray, np.ndarray]:
@@ -70,6 +181,7 @@ def compute_exact_geodesic(vertices: np.ndarray,
                            sources_id: int,
                            sources_are_disjoint: bool = True,
                            target_ids: Optional[list] = None,
+                           per_source_timeout: Optional[int] = None,
                            ) -> np.ndarray:
     """
     Compute exact geodesic distances using the MMP algorithm.
@@ -83,12 +195,20 @@ def compute_exact_geodesic(vertices: np.ndarray,
     Returns:
         Array of geodesic distances from source to all/specified vertices
     """
-    points = np.asarray(vertices, dtype=np.float64).tolist()
-    faces_flat = np.asarray(faces, dtype=np.int32).tolist()
     if sources_id.__class__ != list:
         sources_id = np.array(sources_id, dtype=np.int32).tolist()
     sources_id = np.array(sources_id, dtype=np.int32).tolist()
-    
+
+    # Per-source subprocess path: each source runs in an isolated process with
+    # a hard timeout so a hung MMP wavefront cannot stall the whole pipeline.
+    if sources_are_disjoint and per_source_timeout is not None:
+        return _compute_exact_geodesic_with_timeout(
+            vertices, faces, sources_id, target_ids, per_source_timeout
+        )
+
+    points = np.asarray(vertices, dtype=np.float64).tolist()
+    faces_flat = np.asarray(faces, dtype=np.int32).tolist()
+
     # Pre-allocate distance array
     num_targets = len(vertices) if target_ids is None else len(target_ids)
     distances = np.zeros((len(sources_id), num_targets), dtype=np.float64)
@@ -97,7 +217,7 @@ def compute_exact_geodesic(vertices: np.ndarray,
         for i, src_id in enumerate(tqdm(sources_id, desc="Computing exact geodesics")):
             dist, _ = geoalg.geodesicDistances([src_id], target_ids)
             distances[i, :] = dist
-     
+
         return distances
     
     # Non-disjoint sources - compute all at once

@@ -61,10 +61,10 @@ seed: 42
 use_mahalanobis: false
 n_neighbors: 16
 adaptive_target_ring: 3
-adaptive_target_neighbors: 128
-adaptive_k_boost: 22
+adaptive_target_neighbors: 96
+adaptive_k_boost: 16
 adaptive_max_mean_cut: 0.00
-adaptive_max_steps: 6
+adaptive_max_steps: 0
 normalize_per_patch: true
 
 # Outlier filtering
@@ -92,3 +92,6 @@ attributes:
 
 # Normalization: use all valid neighbors for max_dist computation
 normalize_all_neighbors: true
+
+# Use old normalization: max_dist from the predicted point (origin)
+normalize_from_center: false

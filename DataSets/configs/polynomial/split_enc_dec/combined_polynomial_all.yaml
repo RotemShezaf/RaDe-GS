@@ -86,3 +86,6 @@ attributes:
 
 # Normalization: use all valid neighbors for max_dist computation
 normalize_all_neighbors: true
+
+# Use old normalization: max_dist from the predicted point (origin)
+normalize_from_center: false

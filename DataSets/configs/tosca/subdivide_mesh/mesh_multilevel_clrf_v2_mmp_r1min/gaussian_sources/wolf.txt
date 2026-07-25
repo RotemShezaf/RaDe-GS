@@ -1,0 +1,30 @@
+# tosca_mm_clrf_v2_84_mmp selector — animal 'wolf' (3 shapes), 9 levels = level_1..7 + the two coarsest EXCLUDED levels (v870400, v435200).
+# dataset root: TrainData/TOSCA/mesh_multilevel_subset_cascade_ladder_rf_v2
+# NOTE: ex dir names are fully resolved (the ex INDEX varies per shape).
+wolf0/level_1_v217600
+wolf0/level_2_v108800
+wolf0/level_3_v54400
+wolf0/level_4_v27200
+wolf0/level_5_v13600
+wolf0/level_6_v6800
+wolf0/level_7_v3400
+wolf0/level_ex2_v870400
+wolf0/level_ex3_v435200
+wolf1/level_1_v217600
+wolf1/level_2_v108800
+wolf1/level_3_v54400
+wolf1/level_4_v27200
+wolf1/level_5_v13600
+wolf1/level_6_v6800
+wolf1/level_7_v3400
+wolf1/level_ex2_v870400
+wolf1/level_ex3_v435200
+wolf2/level_1_v217600
+wolf2/level_2_v108800
+wolf2/level_3_v54400
+wolf2/level_4_v27200
+wolf2/level_5_v13600
+wolf2/level_6_v6800
+wolf2/level_7_v3400
+wolf2/level_ex2_v870400
+wolf2/level_ex3_v435200

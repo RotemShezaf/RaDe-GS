@@ -1,0 +1,52 @@
+# Auto-generated mesh-track model config: tosca_mesh90 ring 3
+dataset:
+  dataset_config: DataSets/configs/tosca/subdivide_mesh/dataset_90/combined_tosca_mesh90.yaml
+  ring: 3
+  train_split: 0.8
+  use_r1_min: true
+  transforms:
+  - name: GaussianPatchCanonicalRotate
+  - name: SparseContextDropout
+    min_valid: 1
+    max_valid_ratio: 1.0
+    p: 0.5
+    p_dropout: 1
+    max_dropout_ratio: 1.0
+  subset_seed: 42
+  max_examples: null
+model:
+  embed_dim: 128
+  encoder_depth: 4
+  num_heads: 8
+  mlp_ratio: 4.0
+  dropout: 0.0005
+  attn_dropout: 0.0005
+  drop_path_rate: 0.0005
+  point_attributes: null
+  pool: max
+  pos_encoding_type: index
+  encoder_type: linear
+training:
+  num_epochs: 100
+  batch_size: 256
+  learning_rate: 0.0003
+  min_learning_rate: 1.0e-06
+  weight_decay: 5.0e-05
+  loss_type: mse
+  blended_mse_lambda: 1
+  huber_delta: 1.0
+  gradient_clip_norm: 1.0
+  seed: 42
+early_stopping_cfg:
+  early_stopping: true
+  patience: 8
+  min_delta: 0.0
+infrastructure:
+  save_dir: ./checkpoints/subdivide_mesh/tosca_mesh90_ring3
+  save_every: 10
+  num_workers: 6
+logging:
+  use_wandb: true
+  wandb_project: gaussian-patch-transformer
+  wandb_run_name: tosca_mesh90-ring3
+  log_file: ./checkpoints/subdivide_mesh/tosca_mesh90_ring3/train.log

@@ -1,0 +1,83 @@
+# clrf-v2-84 MMP-R1MIN geo ring4 — sibling of combined_tosca_mm_clrf_v2_84_mmp_geo_ring4
+# with use_r1_min: true (r1_min_val routed to SparseContextDropout so the closest-visited
+# neighbour is never dropped; r1_min is NOT a model feature) + dropout p0.5/ratio1.0.
+#
+# What changed vs the 81_tight ring4 model (same architecture/optimizer on purpose, so
+# the dataset is the only variable):
+#   * dataset  -> tosca_mm_clrf_v2_84_mmp  (cascade_ladder_rf_V2 geometry, 84 shapes,
+#                 9 levels = level_1..7 + the two coarsest EXCLUDED levels)
+#   * geodesic_center PE now comes from EXACT MMP (was approximate FMM)
+#   * neighbour caps: patches are SAVED at the absolute max (ring4=200 => nothing culled
+#     at generation) and the model geo-caps to 64 at LOAD time, AFTER dropout and BEFORE
+#     normalization (cap_drop_policy: farthest = keep closest-by-geodesic).
+#     The old dataset instead CULLED to 80 at generation, permanently discarding the far
+#     neighbours of 7.7% of ring-4 patches.
+#   * the model cap 64 comes from the measured VALID-neighbour-count distribution (the
+#     geo-cap only ever drops a VALID neighbour when valid_count > cap): ring4 valid is
+#     mean 34.5 / p99.9 78 / max 139, so @64 a valid nbr is dropped in 0.68% of patches
+#     (99.85% of valid kept) — bought for a ~23% shorter sequence than 83.
+#   => transformer seq-len: 1 (CLS) + 64  (was 1 + 80). point_attributes [] => CLS PE = 0.
+#
+# Usage:
+#   python models/train_gaussian_patch_transformer.py \
+#     --train_config models/configs/subdivide_mesh/v2_mmp/combined_tosca_mm_clrf_v2_84_mmp_r1min_geo_ring4.yaml
+dataset:
+  dataset_config: DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf_v2_mmp_r1min/combined_tosca_mm_clrf_v2_84_mmp_r1min.yaml
+  max_examples: null
+  ring: 4
+  subset_seed: 42
+  train_split: 0.8
+  transforms:
+  - name: GaussianPatchCanonicalRotate
+  - max_dropout_ratio: 1.0
+    max_valid_ratio: 1.0
+    min_valid: 1
+    name: SparseContextDropout
+    p: 0.5
+    p_dropout: 1
+  use_r1_min: true             # route r1_min_val to SparseContextDropout (protects geo-min anchor; NOT a model input)
+early_stopping_cfg:
+  early_stopping: true
+  min_delta: 0.0
+  patience: 40
+infrastructure:
+  num_workers: 18
+  save_dir: ./checkpoints/subdivide_mesh/tosca_mm_clrf_v2_84_mmp_r1min_geo_ring4
+  save_every: 10
+logging:
+  log_file: ./checkpoints/subdivide_mesh/tosca_mm_clrf_v2_84_mmp_r1min_geo_ring4/train.log
+  use_wandb: true
+  wandb_project: gaussian-patch-transformer
+  wandb_run_name: tosca-mm-clrf-v2-84-mmp-r1min-geo-ring4
+model:
+  attn_dropout: 0.0001
+  drop_path_rate: 0.0001
+  dropout: 0.0001
+  embed_dim: 128
+  encoder_depth: 4
+  encoder_type: linear
+  mlp_ratio: 4.0
+  num_heads: 8
+  point_attributes: []
+  pool: max
+  pos_encoding_type: geodesic_center
+  sort_by: geodesic
+  # geodesic_center is PE/sort-ONLY. 'drop' physically REMOVES the column before the
+  # neighbour encoder (input dim 5 -> 4: xyz + source_geo) instead of the legacy 'zero',
+  # which kept a dead all-zero input dim and its weights. Mathematically identical
+  # (verified bit-exact), just without the dead parameters.
+  # NOTE: this changes the encoder weight SHAPE => checkpoints are not interchangeable
+  # between modes; 'zero' remains the default for back-compat with older checkpoints.
+  geo_center_mode: drop
+training:
+  batch_size: 512
+  blended_mse_lambda: 1
+  gradient_clip_norm: 1.0
+  huber_delta: 1.0
+  learning_rate: 0.0002
+  loss_type: mse
+  min_learning_rate: 1.0e-06
+  num_epochs: 150
+  seed: 42
+  warmup_epochs: 15
+  weight_decay: 5.0e-05

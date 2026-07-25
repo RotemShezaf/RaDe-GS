@@ -1,0 +1,40 @@
+{
+  "scene": "/home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/cat0/high_res_subdivide_butterfly_3/light_0",
+  "surface_type": null,
+  "mesh_path": "TrainData/TOSCA/matlab/high_res_off_files/cat0.off",
+  "tau": 0.5,
+  "side_override": null,
+  "n_binary_steps": 15,
+  "results_sorted_by_score": [
+    {
+      "tag": "KRAD1.5_furthest",
+      "K_RADIUS_BRACKET": 1.5,
+      "heuristic": "furthest",
+      "n_total": 148823,
+      "n_floater": 7179,
+      "pct_floater": 0.04823851152039671,
+      "n_finite": 141644,
+      "mean_abs_err": 0.054367019594682715,
+      "median_abs_err": 0.046596478655975423,
+      "p90_abs_err": 0.10256121678102784,
+      "rmse": 0.07997424587498268,
+      "sign_correct_pct": 0.9823077574764904,
+      "score": 2.378062444319168
+    },
+    {
+      "tag": "KRAD1.0_furthest",
+      "K_RADIUS_BRACKET": 1.0,
+      "heuristic": "furthest",
+      "n_total": 148823,
+      "n_floater": 17960,
+      "pct_floater": 0.12068027119464061,
+      "n_finite": 130863,
+      "mean_abs_err": 0.05352668581346559,
+      "median_abs_err": 0.045849739535665734,
+      "p90_abs_err": 0.10153444067125122,
+      "rmse": 0.07545074026831301,
+      "sign_correct_pct": 0.9796351910012762,
+      "score": 2.413167247977927
+    }
+  ]
+}

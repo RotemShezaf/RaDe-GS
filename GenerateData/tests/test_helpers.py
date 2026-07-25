@@ -589,8 +589,7 @@ class TestFindClosestMeshFacesBarycentric:
         """Gaussian exactly at vertex 0 should map to face 0 with bary [1,0,0]."""
         verts, faces = self._simple_mesh()
         point = np.array([[0.0, 0.0, 0.0]])
-        closest_v = np.array([0])
-        fv, bw = find_closest_mesh_faces_barycentric(point, verts, faces, closest_v)
+        fv, bw = find_closest_mesh_faces_barycentric(point, verts, faces)
         # vertex 0 belongs to face 0 only
         assert 0 in fv[0]
         v0_pos = np.where(fv[0] == 0)[0][0]
@@ -601,11 +600,7 @@ class TestFindClosestMeshFacesBarycentric:
         verts, faces = self._simple_mesh()
         centroid = verts[faces[0]].mean(axis=0)
         point = centroid[None, :] + np.array([[0, 0, 0.5]])  # above centroid
-        # closest vertex in this mesh is one of {0,1,2} — find it manually
-        from scipy.spatial import KDTree
-        tree = KDTree(verts)
-        _, cv = tree.query(point)
-        fv, bw = find_closest_mesh_faces_barycentric(point, verts, faces, cv.ravel())
+        fv, bw = find_closest_mesh_faces_barycentric(point, verts, faces)
         np.testing.assert_allclose(bw[0], [1/3, 1/3, 1/3], atol=1e-6)
 
     def test_output_shapes(self):
@@ -615,9 +610,7 @@ class TestFindClosestMeshFacesBarycentric:
         rng = np.random.default_rng(1)
         points = rng.uniform(0, 1, (G, 3))
         points[:, 2] = 0  # keep on plane
-        from scipy.spatial import KDTree
-        _, cv = KDTree(verts).query(points)
-        fv, bw = find_closest_mesh_faces_barycentric(points, verts, faces, cv)
+        fv, bw = find_closest_mesh_faces_barycentric(points, verts, faces)
         assert fv.shape == (G, 3)
         assert bw.shape == (G, 3)
         np.testing.assert_allclose(bw.sum(axis=1), np.ones(G), atol=1e-9)
@@ -1146,3 +1139,79 @@ class TestComputeAndSaveGeodesicPipeline:
 
         mock_geodesic.assert_not_called()
         assert len(list(output_dir.glob("*.npz"))) == 0
+
+
+class TestBatchSkip:
+    """Tests for the batch-level partial-file skip in compute_and_save_geodesic_pipeline.
+
+    When a batch's output .npz file already exists in *output_dir*, the pipeline
+    must skip that batch without calling the geodesic solver again.
+    """
+
+    def _make_common_kwargs(self, tmp_path):
+        vertices = np.array([[0,0,0],[1,0,0],[0,1,0],[1,1,0]], dtype=np.float64)
+        faces = np.array([[0,1,2],[1,3,2]], dtype=np.int32)
+        gaussian_positions = np.array([[0,0,0],[1,0,0],[0,1,0]], dtype=np.float32)
+        source_indices = np.array([0, 1, 2])
+        source_positions = vertices[:3].astype(np.float64)
+        source_gaussian_indices = np.array([0, 1, 2])
+        output_dir = tmp_path / "gt_partial"
+        output_dir.mkdir(parents=True)
+        return dict(
+            vertices=vertices,
+            faces=faces,
+            source_indices=source_indices,
+            source_positions=source_positions,
+            source_gaussian_indices=source_gaussian_indices,
+            gaussian_positions=gaussian_positions,
+            gaussian_to_mesh_indices=np.array([0, 1, 2]),
+            gaussian_to_mesh_distances=np.zeros(3, dtype=np.float32),
+            gaussian_vertex_indices=np.array([0, 1, 2]),
+            geodesic_method='mmp',
+            n_jobs=1,
+            output_dir=str(output_dir),
+        ), output_dir
+
+    @patch('GenerateData.utils.compute_gaussian_geodesic_distances_helper._compute_batch_source_geodesic')
+    def test_pre_existing_partial_skips_batch(self, mock_geodesic, tmp_path):
+        """If the partial .npz for a batch already exists, that batch is not dispatched."""
+        kwargs, output_dir = self._make_common_kwargs(tmp_path)
+        # n_jobs=1 → single batch containing source_indices=[0,1,2].
+        # Naming: sources_batch_{batch_idx}_{first_src_idx}_{last_src_idx+1}.npz
+        partial_file = output_dir / "sources_batch_0_0_3.npz"
+        np.savez(
+            str(partial_file),
+            source_indices=kwargs['source_indices'],
+            source_positions=kwargs['source_positions'],
+            source_gaussian_indices=kwargs['source_gaussian_indices'],
+            geodesic_distances=np.zeros((3, 3), dtype=np.float32),
+        )
+
+        compute_and_save_geodesic_pipeline(**kwargs)
+
+        mock_geodesic.assert_not_called()
+
+    @patch('GenerateData.utils.compute_gaussian_geodesic_distances_helper._compute_batch_source_geodesic')
+    def test_second_run_skips_all_batches(self, mock_geodesic, tmp_path):
+        """A second run on an already-completed output dir dispatches nothing."""
+        kwargs, output_dir = self._make_common_kwargs(tmp_path)
+        mock_geodesic.return_value = np.zeros((3, 4), dtype=np.float32)
+
+        # First run: computes and saves
+        compute_and_save_geodesic_pipeline(**kwargs)
+        assert mock_geodesic.call_count == 1
+
+        # Second run: all partial files present → nothing dispatched
+        mock_geodesic.reset_mock()
+        compute_and_save_geodesic_pipeline(**kwargs)
+        mock_geodesic.assert_not_called()
+
+    @patch('GenerateData.utils.compute_gaussian_geodesic_distances_helper._compute_batch_source_geodesic')
+    def test_no_partial_files_runs_normally(self, mock_geodesic, tmp_path):
+        """Without pre-existing partial files the pipeline runs as usual."""
+        kwargs, output_dir = self._make_common_kwargs(tmp_path)
+        mock_geodesic.return_value = np.zeros((3, 4), dtype=np.float32)
+
+        compute_and_save_geodesic_pipeline(**kwargs)
+
+        assert mock_geodesic.call_count == 1

@@ -1,5 +1,7 @@
 # Geodesic Distance Propagation on Gaussian Splats
 
+> **Status (2026-05-23)**: Experimental. The propagator produces useful results but has known accuracy issues at small distances (compressed predictions near source → cascading errors). Euclidean seeding for ring-1 source neighbors is applied as a mitigation. Use `propagate_batch()`, not `propagate()`. See `debug/DIAGNOSIS.md` for root cause analysis and `CLAUDE.md` for current known issues.
+
 This module implements a **Fast Marching Method** for computing geodesic distances on Gaussian splat representations using a learned model for distance prediction.
 
 ## Overview
@@ -45,7 +47,8 @@ geodesic_propagation/
 ├── ── Evaluation Scripts ──
 ├── evaluate_geodesic.py        # Main CLI evaluation script
 ├── evaluate_model_vs_gt.py     # Per-point model vs GT evaluation (CSV + plots)
-├── run_eval_fps.py             # Evaluation with FPS downsampling & GPU
+├── run_eval_propagation.py     # Multi-source FM propagation + optional FPS
+│                                 (--fps_target N | --fps_downsample_pct P)
 ├── run_eval_density_test.py    # Tests algorithm at different cloud densities
 │
 ├── ── Analysis & Comparison ──
@@ -404,8 +407,8 @@ path = build_eval_output_dir(
 # → geodesic_propagation/eval_output/combined_tosca_ring3/blue_texture/cat2/high_res
 ```
 
-All four evaluation Python scripts (`evaluate_geodesic.py`, `evaluate_model_vs_gt.py`,
-`run_eval_fps.py`, `run_eval_propagation.py`) use this automatically.
+The evaluation Python scripts (`evaluate_geodesic.py`, `evaluate_model_vs_gt.py`,
+`run_eval_propagation.py`) use this automatically.
 The `--output_dir` argument serves as the base; model and gaussian subpaths are appended.
 
 ## Running Tests
@@ -452,19 +455,21 @@ python geodesic_propagation/evaluate_model_vs_gt.py \
     --train_config models/configs/combined_polynomial_ring3.yaml
 ```
 
-### `run_eval_fps.py`
+### `run_eval_propagation.py` (FPS downsampling)
 
-**Evaluation with FPS downsampling and GPU support.** Runs FM propagation
-from a GT source point, compares predicted vs GT distances. Supports
-optional furthest-point-sampling to reduce cloud size.
+`run_eval_propagation.py` itself supports FPS downsampling via two mutually
+exclusive flags: `--fps_target N` (absolute count) or `--fps_downsample_pct P`
+(percent). The dedicated `run_eval_fps.py` was removed 2026-05-29 — its
+functionality is fully covered by `run_eval_propagation.py`.
 
 ```bash
-# Full scene on CPU:
-python geodesic_propagation/run_eval_fps.py --device cpu --fps_target 0
+# Full scene:
+python geodesic_propagation/run_eval_propagation.py --gaussian_dir <dir>
 
-# Downsampled on GPU via srun:
+# Downsampled to 10k Gaussians on GPU via srun:
 srun --gres=gpu:1 --pty bash -c \
-    'conda activate geo_splat && python geodesic_propagation/run_eval_fps.py --fps_target 10000'
+    'conda activate geo_splat && python geodesic_propagation/run_eval_propagation.py \
+        --gaussian_dir <dir> --fps_target 10000'
 ```
 
 ### `run_eval_density_test.py`

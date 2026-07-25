@@ -31,6 +31,7 @@ if _script_dir in sys.path:
 os.chdir(PROJECT_ROOT)
 
 from GenerateData.utils.load_utils import load_gaussian_data_cpu
+from utils.misc import fps_gs
 from geodesic_propagation.input_builder import GaussianInputBuilder
 from geodesic_propagation.utils.model_handler import ModelHandler
 from geodesic_propagation.fast_marching import FastMarchingPropagator
@@ -84,7 +85,7 @@ def parse_args():
     )
     parser.add_argument(
         "--train_config", type=str,
-        default="models/configs/one_source/combined_polynomial_ring3.yaml",
+        default="models/configs/new_dataset_1_source/combined_polynomial_ring3.yaml",
         help="Path to the training config YAML",
     )
     parser.add_argument(
@@ -94,18 +95,36 @@ def parse_args():
     )
     parser.add_argument(
         "--gaussian_dir", type=str,
-        default="TrainData/Polynomial/SyntheticColmapData/blue_texture/Saddle/level_04/light_4/output",
+        default="TrainData/Polynomial/SyntheticColmapData/blue_texture/Paraboloid/level_04/light_4/output",
         help="Path to the Gaussian splat output directory",
     )
     parser.add_argument(
         "--gt_subpath", type=str,
         default="geodesic_distance/gt_geodesic.npz",
-        help="Relative path (inside gaussian_dir) to the GT geodesic .npz",
+        help="Relative path (inside gaussian_dir) to the GT geodesic .npz. "
+             "For input_type=mesh this auto-switches to 'gt_geodesic.npz' "
+             "unless explicitly overridden.",
+    )
+    parser.add_argument(
+        "--input_type", type=str, default=None, choices=[None, "point_cloud", "mesh"],
+        help="Scene input type. If omitted, read from the dataset config "
+             "('point_cloud' default; 'mesh' for the mesh-vertex track).",
+    )
+    parser.add_argument(
+        "--mesh_filename", type=str, default="mesh.ply",
+        help="Mesh PLY filename inside gaussian_dir (input_type=mesh only).",
     )
     parser.add_argument(
         "--output_dir", type=str,
         default="geodesic_propagation/eval_propagation_debug",
         help="Directory for CSV and plot output",
+    )
+    parser.add_argument(
+        "--skip_existing", action="store_true",
+        help="Skip this evaluation if a COMPLETE result already exists in the "
+             "computed output_dir. Completion is keyed off the final result "
+             "artifact (propagation_debug.npz, written last) — NOT the log file "
+             "or the folder, so an interrupted run (no .npz) is re-run, not skipped.",
     )
 
     # ----- Neighborhood -----
@@ -114,19 +133,73 @@ def parse_args():
     parser.add_argument("--use_mahalanobis", action="store_true", help="Use Mahalanobis distance for kNN")
 
     # ----- Propagation -----
-    parser.add_argument("--max_visited", type=int, default=2000,
-                        help="Stop propagation after this many points are visited")
-    parser.add_argument("--source_row", type=int, default=1,
-                        help="Which GT source row to use")
+    parser.add_argument("--max_visited", type=int, default=None,
+                        help="Stop propagation after this many points are visited "
+                             "(default: None = propagate all Gaussians)")
+    parser.add_argument("--source_row", type=int, default=None,
+                        help="Which GT source row to use (single-source mode). "
+                             "If omitted, uses num_sources from dataset config.")
+    parser.add_argument("--num_sources", type=int, default=None,
+                        help="Override num_sources from dataset config")
     parser.add_argument("--batch_size", type=int, default=64,
                         help="Batch size for FM batch propagation")
     parser.add_argument("--refine_passes", type=int, default=0,
                         help="Number of post-FM iterative refinement passes (0 = disabled)")
+    parser.add_argument("--refine_interval", type=int, default=0,
+                        help="Run a refinement pass every N visited points during propagation "
+                             "(0 = disabled, only post-FM refinement)")
     parser.add_argument("--device", type=str, default=None,
                         help="Device (cuda/cpu). Auto-detect if omitted.")
     parser.add_argument("--n_bins", type=int, default=15,
                         help="Number of bins for distance-based error analysis")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--fps_downsample_pct",
+        type=float,
+        default=None,
+        help="Percentage of Gaussians to retain via FPS before evaluation (0-100). "
+             "E.g. 90 keeps 90%% of Gaussians. "
+             "Original Gaussian source indices are saved to output_dir/fps_gaussian_source_indices.npz.",
+    )
+    parser.add_argument(
+        "--fps_target",
+        type=int,
+        default=None,
+        help="Absolute target Gaussian count for FPS downsampling (mutually exclusive with --fps_downsample_pct). "
+             "E.g. 10000 keeps the 10k FPS-selected Gaussians. "
+             "Same output side-effects as --fps_downsample_pct.",
+    )
+    parser.add_argument("--gt_order", action="store_true",
+                        help="(diagnostic) Pop wavefront in GT distance order instead of predicted order")
+    parser.add_argument("--refine_ring1", action="store_true",
+                        help="After Euclidean seeding of ring-1 source neighbors, run one model "
+                             "refinement pass on them to replace Euclidean estimates with model "
+                             "predictions (parametric: model may still underpredict with 1 neighbor)")
+    parser.add_argument(
+        "--seed_mode",
+        choices=["all_visited", "1nn", "none"],
+        default="none",
+        help="How to seed ring-1 source neighbors: "
+             "'all_visited' (legacy) marks all of them VISITED with Euclidean; "
+             "'1nn' pre-visits only the closest one and puts the rest on the "
+             "wavefront with Euclidean estimates (lets FM pop them in order); "
+             "'none' (default) puts all of them on the wavefront with Euclidean estimates."
+    )
+    parser.add_argument(
+        "--single_pop", action="store_true",
+        help="Pop exactly one wavefront point per iteration (textbook FMM). "
+             "Default uses pop_all_min which pops tied-minimum entries together."
+    )
+    parser.add_argument(
+        "--disable_inv_r1", action="store_true",
+        help="(diagnostic) Force-disable the inverse-ring-1 injection at "
+             "inference even if dataset config has add_reverse_ring1_neighbors=true."
+    )
+    parser.add_argument(
+        "--sdf_filename", type=str, default=None,
+        help="SDF PLY filename to load (e.g. centers_sdf_mode_a_k2_rec.ply). "
+             "Auto-resolved from dataset config sdf_ply_filename if 'sdf' in attributes.",
+    )
 
     return parser.parse_args()
 
@@ -157,10 +230,37 @@ def main():
         args.dataset_config = _train_cfg_raw.get("dataset", {}).get("dataset_config", "")
         p(f"    [auto-resolve] dataset_config = {args.dataset_config}")
 
+    # ── Resolve input_type (mesh-vertex track vs Gaussian point-cloud) ──
+    _ds_cfg_for_type = _yaml.safe_load(open(args.dataset_config))
+    input_type = args.input_type or _ds_cfg_for_type.get("input_type", "point_cloud")
+    is_mesh = input_type == "mesh"
+    if is_mesh:
+        # Mesh GT lives directly in the level dir (not under geodesic_distance/).
+        if args.gt_subpath == "geodesic_distance/gt_geodesic.npz":
+            args.gt_subpath = "gt_geodesic.npz"
+        gt_path = gaussian_dir / args.gt_subpath
+        p(f"    [input_type] mesh  (gt_subpath = {args.gt_subpath})")
+
     # ── Build structured output directory from model + gaussian paths ──
     output_dir = build_eval_output_dir(
         args.output_dir, args.model_path, args.gaussian_dir
     )
+    if args.fps_target is not None:
+        output_dir = output_dir.parent / f"{output_dir.name}_fps_{args.fps_target}"
+    elif args.fps_downsample_pct is not None:
+        output_dir = output_dir.parent / f"{output_dir.name}_fps_pct{args.fps_downsample_pct:.0f}"
+
+    # ── Skip-existing: bail out early if a COMPLETE result already exists ──
+    # Keyed off the final result artifact (propagation_debug.npz, written last),
+    # NOT the folder or the log file. An interrupted run leaves the folder/log
+    # behind but no .npz, so it is correctly re-run rather than skipped. This
+    # check runs before any GPU work, so a skipped job barely touches its slot.
+    result_npz = output_dir / "propagation_debug.npz"
+    if args.skip_existing and result_npz.exists():
+        p(f"    [skip_existing] complete result already exists -> {result_npz}")
+        p(f"    Skipping evaluation for {args.gaussian_dir}")
+        return
+
     output_dir.mkdir(parents=True, exist_ok=True)
 
     model_path = Path(args.model_path)
@@ -178,46 +278,162 @@ def main():
         p(f"    {k:20s} = {v}")
     p(f"    {'device':20s} = {device}")
 
-    # ── 2. Load Gaussian data ──────────────────────────────────────
-    banner("2. Load Gaussian data")
+    # ── 2. Load scene data (mesh vertices OR Gaussian point cloud) ──
+    faces = None
     t0 = time.perf_counter()
-    gdata = load_gaussian_data_cpu(gaussian_dir, iteration=None, load_sh_features=False)
-    positions = gdata.get_xyz()
-    scales = gdata.get_scaling()
-    rotations = gdata.get_rotation()
-    opacities = gdata.get_opacity()
-    N = len(positions)
-    t_load = time.perf_counter() - t0
-    p(f"    {N:,} Gaussians loaded [{t_load:.2f}s]")
-    stat("positions", positions)
+    if is_mesh:
+        banner("2. Load mesh data")
+        import trimesh
+        mesh_path = gaussian_dir / args.mesh_filename
+        m = trimesh.load(str(mesh_path), process=False)
+        if isinstance(m, trimesh.Scene):
+            m = trimesh.util.concatenate(tuple(m.geometry.values()))
+        positions = np.asarray(m.vertices, dtype=np.float64)
+        faces = np.asarray(m.faces, dtype=np.int64)
+        scales = rotations = opacities = None
+        N = len(positions)
+        t_load = time.perf_counter() - t0
+        p(f"    {N:,} vertices, {len(faces):,} faces loaded from {mesh_path} [{t_load:.2f}s]")
+        stat("positions", positions)
+    else:
+        banner("2. Load Gaussian data")
+        gdata = load_gaussian_data_cpu(gaussian_dir, iteration=None, load_sh_features=False)
+        positions = gdata.get_xyz()
+        scales = gdata.get_scaling()
+        rotations = gdata.get_rotation()
+        opacities = gdata.get_opacity()
+        N = len(positions)
+        t_load = time.perf_counter() - t0
+        p(f"    {N:,} Gaussians loaded [{t_load:.2f}s]")
+        stat("positions", positions)
+
+    # ── 2b. Auto-resolve sdf_filename from dataset config ────────────
+    sdf_filename = args.sdf_filename
+    _ds_cfg_raw = _yaml.safe_load(open(dataset_config_path))
+    if sdf_filename is None:
+        _attrs = _ds_cfg_raw.get("attributes", [])
+        if "sdf" in _attrs:
+            sdf_filename = _ds_cfg_raw.get("sdf_ply_filename", "centers_sdf_mode_a_k2_rec.ply")
+            p(f"    [auto-resolve] sdf_filename = {sdf_filename}")
+
+    sdfs = None
+    bad_sdf_mask = np.zeros(N, dtype=bool)
+    if sdf_filename is not None:
+        from DataSets.utils.training_patches_helpers import load_sdf_values
+        sdfs = load_sdf_values(gaussian_dir, iteration=None, filename=sdf_filename)
+        p(f"    SDF loaded: shape={sdfs.shape}")
+        stat("sdf values", sdfs)
+        bad_sdf_mask = ~np.isfinite(np.asarray(sdfs).reshape(-1))
+        n_bad = int(bad_sdf_mask.sum())
+        p(f"    bad SDF (inf/nan) points: {n_bad}/{N} ({100*n_bad/N:.2f}%) — will be excluded from report")
 
     # ── 3. Load GT geodesic ────────────────────────────────────────
     banner("3. Load GT geodesic distances")
     gt_data = np.load(gt_path, allow_pickle=True)
-    gt_all_dists = gt_data["geodesic_distances"]
-    gt_source_indices = gt_data["source_gaussian_indices"]
+    if is_mesh:
+        # Mesh-vertex GT uses different key names.
+        gt_all_dists = gt_data["dvert"]                       # (S, V)
+        gt_source_indices = gt_data["source_vertex_indices"]  # (S,)
+    else:
+        gt_all_dists = gt_data["geodesic_distances"]
+        gt_source_indices = gt_data["source_gaussian_indices"]
     p(f"    {len(gt_source_indices)} GT sources available")
 
-    gt_row = args.source_row
-    source_idx = int(gt_source_indices[gt_row])
-    gt_dists = gt_all_dists[gt_row].astype(np.float64)
-    p(f"    GT source row={gt_row}, global idx={source_idx}")
+    # ── 3a. Load bad-Gaussian mask (triangle-inequality violators) ─
+    bad_gaussian_mask = np.zeros(N, dtype=bool)
+    bad_mask_path = Path(gt_path).parent / "gt_geodesic_bad_mask.npz"
+    if bad_mask_path.exists():
+        _bm = np.load(str(bad_mask_path))
+        bad_gaussian_indices_raw = _bm["bad_gaussian_indices"].astype(np.intp)
+        bad_gaussian_mask[bad_gaussian_indices_raw] = True
+        n_bad_g = int(bad_gaussian_mask.sum())
+        thresh = float(_bm.get("violation_threshold", float("nan")))
+        p(f"    bad-Gaussian mask: {n_bad_g}/{N} points flagged "
+          f"(thresh={thresh:.2f}) — will be blocked from FM and excluded from report")
+    else:
+        p("    bad-Gaussian mask: not found (skipping)")
+
+    # ── 3b. FPS downsampling ───────────────────────────────────────
+    if args.fps_downsample_pct is not None and args.fps_target is not None:
+        raise ValueError("--fps_downsample_pct and --fps_target are mutually exclusive")
+    if args.fps_downsample_pct is not None or args.fps_target is not None:
+        if args.fps_target is not None:
+            if args.fps_target <= 0:
+                raise ValueError(f"--fps_target must be > 0, got {args.fps_target}")
+            n_keep = min(N, int(args.fps_target))
+            banner(f"3b. FPS downsampling: {N} -> {n_keep} Gaussians "
+                   f"(target={args.fps_target})")
+        else:
+            if not (0 < args.fps_downsample_pct <= 100):
+                raise ValueError(
+                    f"--fps_downsample_pct must be in (0, 100], got {args.fps_downsample_pct}"
+                )
+            n_keep = max(1, int(np.ceil(N * args.fps_downsample_pct / 100.0)))
+            banner(f"3b. FPS downsampling: {N} -> {n_keep} Gaussians "
+                   f"({args.fps_downsample_pct:.1f}% retained)")
+        fps_idx = fps_gs(
+            positions, n_keep, attributes=["xyz"],
+            scales=scales, rotations=rotations, opacities=opacities,
+            protected_indices=gt_source_indices.tolist(),
+            device=str(device),
+        )
+        old_to_new = {int(old): new for new, old in enumerate(fps_idx)}
+        gt_all_dists = gt_all_dists[:, fps_idx]
+        gt_source_indices = np.array([old_to_new[int(s)] for s in gt_source_indices], dtype=np.intp)
+        positions  = positions[fps_idx]
+        scales     = scales[fps_idx]
+        rotations  = rotations[fps_idx]
+        opacities  = opacities[fps_idx]
+        if sdfs is not None:
+            sdfs = sdfs[fps_idx]
+        bad_sdf_mask = bad_sdf_mask[fps_idx]
+        bad_gaussian_mask = bad_gaussian_mask[fps_idx]
+        N = len(positions)
+        fps_save_path = output_dir / "fps_gaussian_source_indices.npz"
+        np.savez(str(fps_save_path), fps_gaussian_source_indices=fps_idx)
+        p(f"    FPS source indices saved to: {fps_save_path}")
+        p(f"    After FPS: {N} Gaussians")
+
+    # Read num_sources from dataset config (matches training patch generation)
+    config = _yaml.safe_load(open(dataset_config_path))
+    num_sources_cfg = int(config.get("num_sources", 1))
+
+    if args.source_row is not None:
+        # Legacy single-source mode
+        selected_rows = [args.source_row]
+        p(f"    Single-source mode: source_row={args.source_row}")
+    else:
+        num_sources = args.num_sources if args.num_sources is not None else num_sources_cfg
+        if num_sources > len(gt_source_indices):
+            num_sources = len(gt_source_indices)
+        selected_rows = np.random.choice(
+            len(gt_source_indices), num_sources, replace=False
+        ).tolist()
+        p(f"    Multi-source mode: num_sources={num_sources} "
+          f"(from {'--num_sources' if args.num_sources else 'dataset config'})")
+        p(f"    Selected source rows: {selected_rows}")
+
+    # GT field: elementwise min across selected sources
+    selected_dists = gt_all_dists[selected_rows].astype(np.float64)
+    gt_dists = selected_dists[0] if len(selected_rows) == 1 else selected_dists.min(axis=0)
+    source_gaussian_idxs = gt_source_indices[selected_rows].tolist()
+    p(f"    Source Gaussian indices: {source_gaussian_idxs}")
     stat("GT geodesic", gt_dists)
 
     # ── 4. Load model ──────────────────────────────────────────────
     banner("4. Load model")
     train_cfg = _train_cfg_raw
 
-    model_handler = ModelHandler(model_path=str(model_path), device=str(device))
+    model_handler = ModelHandler(
+        model_path=str(model_path), device=str(device),
+        train_config_path=str(train_config_path),
+    )
     transforms_cfg = train_cfg.get("dataset", {}).get("transforms", None)
     p(f"    Model loaded on {device}")
 
     # ── 5. Build input builder + propagator ────────────────────────
     banner("5. Build GaussianInputBuilder + FastMarchingPropagator")
     t0 = time.perf_counter()
-
-    config = _yaml.safe_load(open(dataset_config_path))
-    args.use_mahalanobis = config.get("use_mahalanobis", args.use_mahalanobis or False)
 
     ib = GaussianInputBuilder(
         positions=positions,
@@ -226,11 +442,18 @@ def main():
         scales=scales,
         rotations=rotations,
         opacities=opacities,
+        sdfs=sdfs,
+        faces=faces,
+        input_type=input_type,
         device=str(device),
-        n_neighbors=args.n_neighbors,
-        use_mahalanobis=args.use_mahalanobis,
         transforms_config=transforms_cfg,
     )
+
+    if args.disable_inv_r1:
+        # Diagnostic: turn off inv-ring-1 injection at inference.
+        ib._patch_config.add_reverse_ring1_neighbors = False
+        ib.inverse_ring1_neighbors = None
+        p("    [diagnostic] inverse-ring-1 injection DISABLED")
 
     ring1_nbrs = ib.ring1_neighbors
     ring_neighbors = ib.ring_neighbors
@@ -256,15 +479,43 @@ def main():
     p(f"    Propagator built [{t_build:.2f}s]")
 
     # ── 6. Run FM propagation (stop at max_visited) ────────────────
-    banner(f"6. Fast Marching propagation (max_visited={args.max_visited}, refine_passes={args.refine_passes})")
+    banner(f"6. Fast Marching propagation (max_visited={args.max_visited}, "
+           f"refine_passes={args.refine_passes}, refine_interval={args.refine_interval}, "
+           f"refine_ring1={args.refine_ring1}, seed_mode={args.seed_mode})")
     t0 = time.perf_counter()
+    source_indices = [int(s) for s in source_gaussian_idxs]
+    blocked = np.where(bad_gaussian_mask)[0] if bad_gaussian_mask.any() else None
     distances = propagator.propagate_batch(
-        [source_idx],
+        source_indices,
         batch_size=args.batch_size,
         max_visited=args.max_visited,
         refine_passes=args.refine_passes,
+        refine_interval=args.refine_interval,
+        gt_distances=gt_dists if args.gt_order else None,
+        refine_ring1=args.refine_ring1,
+        seed_mode=args.seed_mode,
+        single_pop=args.single_pop,
+        blocked_indices=blocked,
     )
     t_prop = time.perf_counter() - t0
+
+    # Verify bad-Gaussian points were never visited (they were blocked from FM).
+    if bad_gaussian_mask.any():
+        n_bad_visited = int((bad_gaussian_mask & np.isfinite(distances)).sum())
+        if n_bad_visited > 0:
+            p(f"    WARNING: {n_bad_visited} blocked bad-Gaussian points were visited — "
+              f"forcing to inf")
+            distances[bad_gaussian_mask] = np.inf
+        p(f"    bad-Gaussian blocked: {int(bad_gaussian_mask.sum())} points remain inf "
+          f"(excluded from report)")
+
+    # Force-overwrite bad-SDF points to inf — they were unreliable inputs and
+    # must not enter the report (neighbors with bad SDF were already treated as invalid).
+    if bad_sdf_mask.any():
+        n_visited_bad = int((bad_sdf_mask & np.isfinite(distances)).sum())
+        distances[bad_sdf_mask] = np.inf
+        p(f"    bad-SDF overwrite: marked {int(bad_sdf_mask.sum())} points as inf "
+          f"({n_visited_bad} of them had been visited)")
 
     visited_mask = np.isfinite(distances)
     visited_count = int(visited_mask.sum())
@@ -283,7 +534,8 @@ def main():
 
     # Pick 5 sample points spread across the GT range
     valid_diag = visited_mask & np.isfinite(gt_dists) & (gt_dists > 0)
-    valid_diag[source_idx] = False
+    for si in source_indices:
+        valid_diag[si] = False
     valid_diag_idx = np.where(valid_diag)[0]
     sorted_idx = valid_diag_idx[np.argsort(gt_dists[valid_diag_idx])]
     sample_positions = [0, len(sorted_idx)//4, len(sorted_idx)//2,
@@ -294,12 +546,16 @@ def main():
         p(f"\n  --- Point {pid} (GT={gt_dists[pid]:.6f}, FM={distances[pid]:.6f}) ---")
         nbrs = ring_neighbors.get(pid, np.array([], dtype=np.int64))
 
-        # ---- Build input using FM distances (as propagation would) ----
-        fm_vis = propagator.visited_mask.copy()
-        fm_dists_arr = distances.copy()
+        # ---- FM side: normalization diagnostics only (no model re-run) ----
+        # The actual FM prediction is already in distances[pid].
+        # Use the at-prediction-time visited approximation: a neighbor was
+        # visited before pid iff its FM distance <= pid's FM distance.
+        pid_fm_dist = float(distances[pid])
+        fm_vis = np.isfinite(distances) & (distances <= pid_fm_dist)
         fm_visited_nbrs = nbrs[fm_vis[nbrs]]
-        fm_visited_dists = fm_dists_arr[fm_visited_nbrs]
-        p(f"    FM input: {len(fm_visited_nbrs)}/{len(nbrs)} visited neighbors")
+        fm_visited_dists = distances[fm_visited_nbrs]
+        p(f"    FM input: {len(fm_visited_nbrs)}/{len(nbrs)} visited neighbors "
+          f"(at-prediction-time approximation)")
         if len(fm_visited_dists) > 0:
             p(f"    FM visited dists: min={fm_visited_dists.min():.8f}, "
               f"max={fm_visited_dists.max():.8f}, mean={fm_visited_dists.mean():.8f}")
@@ -307,31 +563,25 @@ def main():
         result_fm = ib.build_input(
             point_idx=pid,
             all_neighbor_indices=nbrs,
-            neighbor_distances=fm_dists_arr,
+            neighbor_distances=distances,
             ring1_neighbor_indices=ring1_nbrs.get(pid, None),
             visited_mask=fm_vis,
         )
         if result_fm is not None:
-            nb_fm, pf_fm, vm_fm, bi_fm = result_fm
+            _nb_fm, _pf_fm, vm_fm, bi_fm = result_fm
             p(f"    FM build_info: min_input={bi_fm['min_input']:.8f}, "
               f"cur_norm={bi_fm['current_normalization']:.8f}, "
               f"max_dist={bi_fm['max_dist']:.8f}")
-            p(f"    FM valid entries: {vm_fm.sum().item()}/{nb_fm.shape[0]}")
-            # Show geodesic column stats for valid entries
-            geo_col = nb_fm[:, -1].cpu().numpy()
+            p(f"    FM valid entries: {vm_fm.sum().item()}/{_nb_fm.shape[0]}")
+            geo_col = _nb_fm[:, -1].cpu().numpy()
             valid_geo = geo_col[vm_fm.cpu().numpy().astype(bool)]
             if len(valid_geo) > 0:
                 p(f"    FM geo feature (valid): min={valid_geo.min():.4f}, "
                   f"max={valid_geo.max():.4f}, mean={valid_geo.mean():.4f}")
-            # Model prediction
-            with torch.no_grad():
-                pred_fm = model_handler.predict(
-                    nb_fm.unsqueeze(0), pf_fm.unsqueeze(0), vm_fm.unsqueeze(0))
-            raw_fm = pred_fm[0, 0].item()
-            denorm_fm = ib.denormalize_result(raw_fm, bi_fm)
-            p(f"    FM raw_pred={raw_fm:.6f}, denorm={denorm_fm:.8f}")
+            # Use actual FM prediction directly — no model re-run needed.
+            p(f"    FM actual prediction = {distances[pid]:.8f}")
 
-        # ---- Build input using GT distances (as evaluate_model_vs_gt would) ----
+        # ---- Build input using GT distances → run model to get GT-context prediction ----
         gt_vis = gt_dists <= gt_dists[pid]
         gt_visited_nbrs = nbrs[gt_vis[nbrs]]
         gt_visited_dists = gt_dists[gt_visited_nbrs]
@@ -369,7 +619,8 @@ def main():
     # ── 8. Compare with GT ─────────────────────────────────────────
     banner("8. Compare with GT (continued)")
     valid = visited_mask & np.isfinite(gt_dists) & (gt_dists > 0)
-    valid[source_idx] = False  # exclude source
+    for si in source_indices:
+        valid[si] = False  # exclude sources
     valid_idx = np.where(valid)[0]
 
     if len(valid_idx) == 0:
@@ -568,7 +819,9 @@ def main():
         distances=distances,
         gt_dists=gt_dists,
         visited_mask=visited_mask,
-        source_idx=source_idx,
+        source_indices=np.array(source_indices),
+        bad_sdf_mask=bad_sdf_mask,
+        bad_gaussian_mask=bad_gaussian_mask,
     )
     p(f"    Results saved to {npz_path}")
 

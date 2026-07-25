@@ -1,0 +1,101 @@
+# Multi-source configuration combining ALL polynomial surfaces (new_dataset + FPS)
+#
+# Variant: new_dataset with FPS downsampling (90% retained)
+#
+# Changes from polynomial/combined_polynomial_all.yaml:
+#   - fps_downsample_pct: 90 (keep 90% of Gaussians via FPS before patch computation)
+#   - output_dir paths updated to new_dataset/
+#   - adaptive_k_boost: 20, adaptive_max_steps: 6 (matched to run_adaptive_analysis.sh)
+#   - near_source_oversample: 0.3
+#   - mask_constant: -10.0
+#
+# Workflow:
+# 1. Generate patches for each surface:
+#      python DataSets/create_gaussian_training_patches.py --config DataSets/configs/polynomial/new_dataset/paraboloid_all.yaml
+#      python DataSets/create_gaussian_training_patches.py --config DataSets/configs/polynomial/new_dataset/saddle_all.yaml
+#      python DataSets/create_gaussian_training_patches.py --config DataSets/configs/polynomial/new_dataset/hyperbolic_paraboloid_all.yaml
+#
+# 2. Train with this combined config:
+#      python models/train_gaussian_patch_transformer.py \
+#          --train_config models/configs/new_dataset/combined_polynomial_ring3_fps90.yaml
+
+# Dataset class for loading training data
+dataset_class: CombinedGaussianPatchDataset
+
+# Base output directory
+output_dir: "TrainData/datasets/gaussian_patches/new_dataset/combined_polynomial_all"
+
+# FPS downsampling: retain 90% of Gaussians before patch computation
+fps_downsample_pct: 90
+
+# Multiple data sources - one per polynomial surface type
+data_sources:
+  - name: "paraboloid_all"
+    gaussian_output: "DataSets/configs/polynomial/gaussian_sources/paraboloid_blue_all.txt"
+    geodesic_data: null
+    output_dir: "TrainData/datasets/gaussian_patches/new_dataset/paraboloid_all"
+    weight: 1.0
+    iteration: null
+
+  - name: "saddle_all"
+    gaussian_output: "DataSets/configs/polynomial/gaussian_sources/saddle_blue_all.txt"
+    geodesic_data: null
+    output_dir: "TrainData/datasets/gaussian_patches/new_dataset/saddle_all"
+    weight: 1.0
+    iteration: null
+
+  - name: "hyperbolic_paraboloid_all"
+    gaussian_output: "DataSets/configs/polynomial/gaussian_sources/hyperbolic_paraboloid_blue_all.txt"
+    geodesic_data: null
+    output_dir: "TrainData/datasets/gaussian_patches/new_dataset/hyperbolic_paraboloid_all"
+    weight: 1.0
+    iteration: null
+
+# Data generation parameters (shared across all sources)
+num_iterations: 1500
+num_sources: 4
+num_train_points: 50
+seed: 42
+
+# Near-source oversampling
+near_source_oversample: 0.3
+
+# Neighborhood computation
+use_mahalanobis: false
+n_neighbors: 14
+# Adaptive kNN
+adaptive_target_ring: 3
+adaptive_target_neighbors: 128
+adaptive_k_boost: 20
+adaptive_max_mean_cut: 0.00
+adaptive_max_steps: 6
+normalize_per_patch: true
+
+# Ring configuration
+rings: [2, 3]
+
+# Ring size mapping
+ring_size_mapping:
+  euclidean:
+    2: 48
+    3: 128
+    4: 512
+  mahalanobis:
+    2: 90
+    3: 250
+    4: 600
+
+# Feature attributes
+attributes:
+  - xyz
+
+# Outlier filtering
+disable_outlier_filtering: true
+
+# Normalization and padding
+nn_mean: 1
+use_r1_min_val: true
+mask_constant: -10.0
+
+# Use old normalization: max_dist from the predicted point (origin)
+normalize_from_center: false

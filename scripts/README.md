@@ -52,6 +52,34 @@ scripts/
 │   │   ├── run_eval_fps.sh
 │   │   ├── run_eval_propagation.sh
 │   │   └── sweep_knn.sh               # kNN sweep across k values
+│   ├── new_data_4_sources_uniform/  # 4-source uniform wavefront pipeline
+│   │   ├── patches/
+│   │   │   ├── generate_polynomial_training_patches.sh
+│   │   │   └── generate_patches_tmux.sh
+│   │   ├── train/
+│   │   │   └── train_combined_polynomial.sh
+│   │   └── evaluate_scripts/
+│   │       ├── evaluate_geodesic.sh
+│   │       ├── evaluate_model_vs_gt.sh
+│   │       ├── analyze_nn_stats.sh
+│   │       ├── run_eval_fps.sh
+│   │       ├── run_eval_propagation.sh
+│   │       ├── sweep_knn.sh
+│   │       └── run_all_evaluations.sh
+│   ├── new_dataset_1_source_uniform/  # 1-source uniform wavefront pipeline
+│   │   ├── patches/
+│   │   │   ├── generate_polynomial_training_patches.sh
+│   │   │   └── generate_patches_tmux.sh
+│   │   ├── train/
+│   │   │   └── train_combined_polynomial.sh
+│   │   └── evaluate_scripts/
+│   │       ├── evaluate_geodesic.sh
+│   │       ├── evaluate_model_vs_gt.sh
+│   │       ├── analyze_nn_stats.sh
+│   │       ├── run_eval_fps.sh
+│   │       ├── run_eval_propagation.sh
+│   │       ├── sweep_knn.sh
+│   │       └── run_all_evaluations.sh
 │   └── new_dataset/           # New dataset pipeline (one-source, updated KNN)
 │       ├── patches/           # Training patch generation
 │       │   ├── generate_patches_new_dataset_tmux.sh
@@ -632,6 +660,143 @@ bash scripts/polynomial/new_dataset/evaluate_scripts/run_all_evaluations.sh --dr
 # Override defaults
 bash scripts/polynomial/new_dataset/evaluate_scripts/run_eval_propagation.sh \
     --node gipdeep12 --max_visited 5000 --device cuda
+```
+
+---
+
+### New Data 4-Sources Uniform Pipeline (`polynomial/new_data_4_sources_uniform/`)
+
+Scripts for the **4-source uniform wavefront** variant.  
+Key differences from earlier variants:
+- `uniform_wavefront_sampling: true` — bucket-based uniform sampling across geodesic bands
+- `add_reverse_ring1_neighbors: true` — injects inverse ring-1 neighbors when needed
+- `disable_outlier_filtering: true` — no outlier filtering applied
+- **4 geodesic sources** per patch, `attributes: [xyz, _aug_normals]`
+- Output data dir: `TrainData/datasets/gaussian_patches/new_data_4_sources_uniform/`
+- wandb run: `new-data-4-sources-uniform-combined-polynomial-ring3`
+
+#### Patch Generation (`new_data_4_sources_uniform/patches/`)
+
+| Script | Purpose |
+|--------|---------|
+| `generate_polynomial_training_patches.sh` | Generate training patches (all 3 surfaces) |
+| `generate_patches_tmux.sh` | tmux+SLURM launcher (session: `gen_patches_4su`) |
+
+```bash
+# Generate patches for all polynomial surfaces
+bash scripts/polynomial/new_data_4_sources_uniform/patches/generate_polynomial_training_patches.sh
+
+# Via tmux on a cluster node
+bash scripts/polynomial/new_data_4_sources_uniform/patches/generate_patches_tmux.sh --node gipdeep10 --cpus 70
+```
+
+#### Model Training (`new_data_4_sources_uniform/train/`)
+
+| Script | Purpose |
+|--------|---------|
+| `train_combined_polynomial.sh` | Train GaussianPatchTransformer – Ring 3 (tmux: `train_gpt_4su`) |
+
+```bash
+# Train ring 3 model
+bash scripts/polynomial/new_data_4_sources_uniform/train/train_combined_polynomial.sh
+
+# Override hyperparameters
+bash scripts/polynomial/new_data_4_sources_uniform/train/train_combined_polynomial.sh --extra "--batch_size 128 --no_wandb"
+
+# Attach to monitor
+tmux attach -t train_gpt_4su
+```
+
+#### Model Evaluation (`new_data_4_sources_uniform/evaluate_scripts/`)
+
+| Script | Purpose |
+|--------|---------|
+| `evaluate_geodesic.sh` | End-to-end FM propagation evaluation |
+| `evaluate_model_vs_gt.sh` | Compare model predictions to GT distances |
+| `analyze_nn_stats.sh` | Analyze k-NN distance statistics |
+| `run_eval_fps.sh` | Evaluation with FPS downsampling |
+| `run_eval_propagation.sh` | Debug FM propagation (first N visited) |
+| `sweep_knn.sh` | Sweep kNN k values |
+| `run_all_evaluations.sh` | Master script – launches all 6 above |
+
+```bash
+# Full evaluation suite
+bash scripts/polynomial/new_data_4_sources_uniform/evaluate_scripts/run_all_evaluations.sh
+
+# Dry run any script to preview
+bash scripts/polynomial/new_data_4_sources_uniform/evaluate_scripts/run_all_evaluations.sh --dry_run
+
+# kNN sweep
+bash scripts/polynomial/new_data_4_sources_uniform/evaluate_scripts/sweep_knn.sh --k_values 8,10,12,14,16
+```
+
+---
+
+### New Dataset 1-Source Uniform Pipeline (`polynomial/new_dataset_1_source_uniform/`)
+
+Scripts for the **1-source uniform wavefront** variant.  
+Key differences:
+- `uniform_wavefront_sampling: true`
+- `add_reverse_ring1_neighbors: true`
+- `disable_outlier_filtering: true`
+- **1 geodesic source** per patch, `attributes: [xyz]` (no augmented normals)
+- `mask_constant: -20.0`
+- Output data dir: `TrainData/datasets/gaussian_patches/new_dataset_1_source_uniform/`
+- wandb run: `new-dataset-1-source-uniform-combined-polynomial-ring3`
+
+#### Patch Generation (`new_dataset_1_source_uniform/patches/`)
+
+| Script | Purpose |
+|--------|---------|
+| `generate_polynomial_training_patches.sh` | Generate training patches (all 3 surfaces) |
+| `generate_patches_tmux.sh` | tmux+SLURM launcher (session: `gen_patches_1su`) |
+
+```bash
+# Generate patches for all polynomial surfaces
+bash scripts/polynomial/new_dataset_1_source_uniform/patches/generate_polynomial_training_patches.sh
+
+# Via tmux on a cluster node
+bash scripts/polynomial/new_dataset_1_source_uniform/patches/generate_patches_tmux.sh --node gipdeep10 --cpus 70
+```
+
+#### Model Training (`new_dataset_1_source_uniform/train/`)
+
+| Script | Purpose |
+|--------|---------|
+| `train_combined_polynomial.sh` | Train GaussianPatchTransformer – Ring 3 (tmux: `train_gpt_1su`) |
+
+```bash
+# Train ring 3 model
+bash scripts/polynomial/new_dataset_1_source_uniform/train/train_combined_polynomial.sh
+
+# Override hyperparameters
+bash scripts/polynomial/new_dataset_1_source_uniform/train/train_combined_polynomial.sh --extra "--batch_size 128 --no_wandb"
+
+# Attach to monitor
+tmux attach -t train_gpt_1su
+```
+
+#### Model Evaluation (`new_dataset_1_source_uniform/evaluate_scripts/`)
+
+| Script | Purpose |
+|--------|---------|
+| `evaluate_geodesic.sh` | End-to-end FM propagation evaluation |
+| `evaluate_model_vs_gt.sh` | Compare model predictions to GT distances |
+| `analyze_nn_stats.sh` | Analyze k-NN distance statistics |
+| `run_eval_fps.sh` | Evaluation with FPS downsampling |
+| `run_eval_propagation.sh` | Debug FM propagation (first N visited) |
+| `sweep_knn.sh` | Sweep kNN k values |
+| `run_all_evaluations.sh` | Master script – launches all 6 above |
+
+```bash
+# Full evaluation suite
+bash scripts/polynomial/new_dataset_1_source_uniform/evaluate_scripts/run_all_evaluations.sh
+
+# Dry run any script to preview
+bash scripts/polynomial/new_dataset_1_source_uniform/evaluate_scripts/run_all_evaluations.sh --dry_run
+
+# kNN sweep
+bash scripts/polynomial/new_dataset_1_source_uniform/evaluate_scripts/sweep_knn.sh --k_values 8,10,12,14,16
 ```
 
 ---

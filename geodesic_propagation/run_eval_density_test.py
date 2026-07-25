@@ -201,7 +201,10 @@ def main():
     p(f"\n{'='*60}")
     p("Loading model")
     p(f"{'='*60}")
-    mh = ModelHandler(model_path=str(args.model_path), device=str(device))
+    mh = ModelHandler(
+        model_path=str(args.model_path), device=str(device),
+        train_config_path=str(args.train_config) if args.train_config else None,
+    )
     p(f"  Model config: {mh.config}")
 
     # Inference transforms config

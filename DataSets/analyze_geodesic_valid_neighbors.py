@@ -23,6 +23,7 @@ import os
 import sys
 from collections import defaultdict
 from pathlib import Path
+from typing import Tuple
 
 import numpy as np
 from numpy import linalg as LA
@@ -45,6 +46,84 @@ from GenerateData.utils.data_generation_utils import (
 from GenerateData.utils.load_utils import load_gaussian_data_cpu
 
 logger = logging.getLogger(__name__)
+
+# ============================================================================
+# Vectorisation helpers
+# ============================================================================
+
+def _build_padded_matrices(
+    pts: np.ndarray,
+    nbr_dict: dict,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Build a padded neighbor matrix and a boolean validity mask.
+
+    Args:
+        pts: 1-D integer array of point indices to build rows for.
+        nbr_dict: mapping point_idx -> 1-D int array of neighbor indices.
+
+    Returns:
+        nbr_matrix : (len(pts), max_nbrs)  int32, padded with 0
+        nbr_mask   : (len(pts), max_nbrs)  bool, True for real entries
+    """
+    n = len(pts)
+    lengths = np.array([len(nbr_dict.get(int(pt), [])) for pt in pts], dtype=np.int32)
+    max_nbrs = int(lengths.max()) if n > 0 and lengths.max() > 0 else 1
+    nbr_matrix = np.zeros((n, max_nbrs), dtype=np.int32)
+    nbr_mask = np.zeros((n, max_nbrs), dtype=bool)
+    for i, pt in enumerate(pts):
+        nbrs = nbr_dict.get(int(pt), np.array([], dtype=int))
+        k = len(nbrs)
+        if k > 0:
+            nbr_matrix[i, :k] = nbrs
+            nbr_mask[i, :k] = True
+    return nbr_matrix, nbr_mask
+
+
+def _count_valid_vectorized(
+    dists: np.ndarray,
+    pts_arr: np.ndarray,
+    nbr_matrix: np.ndarray,
+    nbr_mask: np.ndarray,
+) -> np.ndarray:
+    """Count neighbors whose distance <= the query point's distance.
+
+    Args:
+        dists     : (N,) float distance array for all points.
+        pts_arr   : (M,) int array of query point indices.
+        nbr_matrix: (M, K) int32 padded neighbor indices.
+        nbr_mask  : (M, K) bool validity mask.
+
+    Returns:
+        valid_counts: (M,) int array.
+    """
+    pt_dists = dists[pts_arr]                         # (M,)
+    nbr_dists = dists[nbr_matrix]                     # (M, K)
+    valid = (nbr_dists <= pt_dists[:, None]) & nbr_mask  # (M, K)
+    return valid.sum(axis=1).astype(int)              # (M,)
+
+
+def _inv_reachable_vectorized(
+    dists: np.ndarray,
+    pts_arr: np.ndarray,
+    inv_matrix: np.ndarray,
+    inv_mask: np.ndarray,
+) -> np.ndarray:
+    """Check whether any inverse-ring neighbor has a strictly smaller distance.
+
+    Args:
+        dists     : (N,) float distance array for all points.
+        pts_arr   : (M,) int array of query point indices.
+        inv_matrix: (M, K) int32 padded inverse-neighbor indices.
+        inv_mask  : (M, K) bool validity mask.
+
+    Returns:
+        reachable: (M,) bool array — True if at least one inv-nbr is closer.
+    """
+    pt_dists = dists[pts_arr]                                   # (M,)
+    inv_dists = dists[inv_matrix]                               # (M, K)
+    closer = (inv_dists < pt_dists[:, None]) & inv_mask         # (M, K)
+    return closer.any(axis=1)                                   # (M,)
+
 
 # ============================================================================
 # Dataset Layouts
@@ -105,6 +184,7 @@ def analyze_shape(
     adaptive_k_boost: int = 20,
     adaptive_max_mean_cut: float = 2.0,
     adaptive_max_steps: int = 5,
+    symmetrize: bool = False,
 ):
     """
     Analyze valid-neighbor statistics for a single shape.
@@ -148,6 +228,9 @@ def analyze_shape(
             adaptive_max_mean_cut=adaptive_max_mean_cut,
             adaptive_max_steps=adaptive_max_steps,
             use_mahalanobis=use_mahalanobis,
+            gaussian_scales=scales,
+            gaussian_rotations=rotations,
+            symmetrize=symmetrize,
         )
     else:
         logger.info("%s: %d gaussians, %d sources, ring=%d, k=%d",
@@ -158,6 +241,7 @@ def analyze_shape(
             use_mahalanobis=use_mahalanobis,
             gaussian_scales=scales,
             gaussian_rotations=rotations,
+            symmetrize=symmetrize,
         )
     ring_nbrs_dict = {idx: get_neighborhood_by_ring(idx, ring, ring1_nbrs)
                        for idx in range(N)}
@@ -179,6 +263,19 @@ def analyze_shape(
     analysis_pts = [pt for pt in range(N) if pt not in all_source_set
                     and len(ring_nbrs_dict.get(pt, np.array([], dtype=int))) > 0]
     n_analysis = len(analysis_pts)
+    analysis_pts_arr = np.array(analysis_pts, dtype=np.int32)
+
+    # ── Assertion: every source point must have geodesic distance == 0 ──
+    for src_i, src_pt in enumerate(source_gaussian_indices):
+        self_dist = float(all_geodesic_distances[src_i, src_pt])
+        assert self_dist == 0.0, (
+            f"[ASSERT] Shape '{shape_name}' source {src_i} (gaussian {src_pt}): "
+            f"self-distance = {self_dist:.6f}, expected 0.0"
+        )
+
+    # ─── Pre-build padded neighbor matrices (computed once, reused per source) ───
+    nbr_matrix, nbr_mask = _build_padded_matrices(analysis_pts_arr, ring_nbrs_dict)
+    inv_matrix, inv_mask = _build_padded_matrices(analysis_pts_arr, inverse_ring_dict)
 
     # Track per-point valid counts across all sources: (num_sources, n_analysis)
     per_point_valid_all = np.zeros((num_available_sources, n_analysis), dtype=int)
@@ -188,20 +285,19 @@ def analyze_shape(
 
     per_source_stats = []
     for src_idx in range(num_available_sources):
-        geo_dist = all_geodesic_distances[src_idx]
+        geo_dist = all_geodesic_distances[src_idx]  # (N,)
 
-        for i, pt in enumerate(analysis_pts):
-            nbrs = ring_nbrs_dict[pt]
-            n_valid = int(np.sum(geo_dist[nbrs] <= geo_dist[pt]))
-            per_point_valid_all[src_idx, i] = n_valid
+        # Vectorized valid-neighbor count
+        per_point_valid_all[src_idx] = _count_valid_vectorized(
+            geo_dist, analysis_pts_arr, nbr_matrix, nbr_mask
+        )
 
-            # Inverse ring check: is there any q that has pt in its ring
-            # AND has smaller distance? If so, q will push an update to pt.
-            inv_nbrs = inverse_ring_dict.get(pt, np.array([], dtype=int))
-            if len(inv_nbrs) > 0:
-                per_point_inv_reachable[src_idx, i] = bool(
-                    np.any(geo_dist[inv_nbrs] < geo_dist[pt])
-                )
+        # Vectorized inverse-ring reachability
+        if inv_mask.any():
+            per_point_inv_reachable[src_idx] = _inv_reachable_vectorized(
+                geo_dist, analysis_pts_arr, inv_matrix, inv_mask
+            )
+        # (points with no inv-neighbors stay False — FM can never push to them)
 
         valid_counts = per_point_valid_all[src_idx]
         inv_reach = per_point_inv_reachable[src_idx]
@@ -247,24 +343,31 @@ def analyze_shape(
         trial_selections.append(sel)
         all_src_gaussians.update(source_gaussian_indices[sel].tolist())
 
-    available = np.array(sorted(set(range(N)) - all_src_gaussians))
-    pt_nbrs = {pt: ring_nbrs_dict.get(pt, np.array([], dtype=int)) for pt in available}
-    has_nbrs = np.array([len(pt_nbrs[pt]) > 0 for pt in available])
+    available = np.array(sorted(set(range(N)) - all_src_gaussians), dtype=np.int32)
+    has_nbrs = np.array([len(ring_nbrs_dict.get(int(pt), [])) > 0 for pt in available])
     available = available[has_nbrs]
 
-    pt_inv_nbrs = {pt: inverse_ring_dict.get(pt, np.array([], dtype=int)) for pt in available}
+    # Pre-build padded matrices for trial loop (computed once)
+    avail_nbr_matrix, avail_nbr_mask = _build_padded_matrices(available, ring_nbrs_dict)
+    avail_inv_matrix, avail_inv_mask = _build_padded_matrices(available, inverse_ring_dict)
 
     all_trial_inv_reachable = []
     for sel in trial_selections:
-        min_distances = all_geodesic_distances[sel].min(axis=0)
-        trial_valid = np.zeros(len(available), dtype=int)
-        trial_inv_reach = np.zeros(len(available), dtype=bool)
-        for i, pt in enumerate(available):
-            nbrs = pt_nbrs[pt]
-            trial_valid[i] = int(np.sum(min_distances[nbrs] <= min_distances[pt]))
-            inv_nbrs = pt_inv_nbrs[pt]
-            if len(inv_nbrs) > 0:
-                trial_inv_reach[i] = bool(np.any(min_distances[inv_nbrs] < min_distances[pt]))
+        min_distances = all_geodesic_distances[sel].min(axis=0)  # (N,)
+
+        # Vectorized valid-neighbor count
+        trial_valid = _count_valid_vectorized(
+            min_distances, available, avail_nbr_matrix, avail_nbr_mask
+        )
+
+        # Vectorized inverse-ring reachability
+        if avail_inv_mask.any():
+            trial_inv_reach = _inv_reachable_vectorized(
+                min_distances, available, avail_inv_matrix, avail_inv_mask
+            )
+        else:
+            trial_inv_reach = np.zeros(len(available), dtype=bool)
+
         all_trial_valid.append(trial_valid)
         all_trial_inv_reachable.append(trial_inv_reach)
 
@@ -288,6 +391,26 @@ def analyze_shape(
     else:
         multi_source_stats = None
 
+    # =========================================================================
+    # Debug logging: write diagnostic info for zero-valid-neighbor points
+    # =========================================================================
+    _write_debug_log(
+        shape_name=shape_name,
+        gaussian_output=gaussian_output,
+        positions=positions,
+        analysis_pts_arr=analysis_pts_arr,
+        all_geodesic_distances=all_geodesic_distances,
+        source_gaussian_indices=source_gaussian_indices,
+        per_point_valid_all=per_point_valid_all,
+        nbr_matrix=nbr_matrix,
+        nbr_mask=nbr_mask,
+        inv_matrix=inv_matrix,
+        inv_mask=inv_mask,
+        per_point_inv_reachable=per_point_inv_reachable,
+        ring=ring,
+        n_neighbors=n_neighbors,
+    )
+
     return {
         'shape': shape_name,
         'num_gaussians': N,
@@ -300,6 +423,115 @@ def analyze_shape(
         'max_across_sources': max_across_sources_stats,
         'n_analysis_points': n_analysis,
     }
+
+
+def _write_debug_log(
+    shape_name: str,
+    gaussian_output: str,
+    positions: np.ndarray,
+    analysis_pts_arr: np.ndarray,
+    all_geodesic_distances: np.ndarray,
+    source_gaussian_indices: np.ndarray,
+    per_point_valid_all: np.ndarray,
+    nbr_matrix: np.ndarray,
+    nbr_mask: np.ndarray,
+    inv_matrix: np.ndarray,
+    inv_mask: np.ndarray,
+    per_point_inv_reachable: np.ndarray,
+    ring: int,
+    n_neighbors: int,
+) -> None:
+    """Write a debug.txt file with diagnostics for zero-valid-neighbor points.
+
+    For every analysis point that has zero valid neighbors in *any* source,
+    logs:
+      - Point index, position
+      - Per-source: own distance, neighbour distances, valid count
+      - Inv-ring neighbour distances and reachability flag
+    """
+    import datetime
+
+    debug_dir = Path(gaussian_output) / "valid_neighbor_debug"
+    debug_dir.mkdir(parents=True, exist_ok=True)
+    debug_path = debug_dir / "debug.txt"
+
+    # Identify points that have 0 valid neighbors for at least one source
+    min_valid_per_pt = per_point_valid_all.min(axis=0)   # (n_analysis,)
+    zero_mask = min_valid_per_pt == 0                      # (n_analysis,) bool
+    zero_indices = np.where(zero_mask)[0]                  # positions in analysis_pts_arr
+
+    num_sources, _ = per_point_valid_all.shape
+    S = len(source_gaussian_indices)
+
+    with open(debug_path, "a") as fh:
+        ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        fh.write(f"\n{'='*80}\n")
+        fh.write(f"[{ts}]  Shape: {shape_name}  ring={ring}  k={n_neighbors}\n")
+        fh.write(f"  N gaussians   : {len(positions)}\n")
+        fh.write(f"  Analysis pts  : {len(analysis_pts_arr)}\n")
+        fh.write(f"  #Sources      : {S}\n")
+        fh.write(f"  Zero-valid pts (any source): {int(zero_mask.sum())}\n")
+        fh.write(f"{'='*80}\n\n")
+
+        if len(zero_indices) == 0:
+            fh.write("  (no zero-valid-neighbor points found)\n\n")
+            return
+
+        for arr_i in zero_indices:
+            pt = int(analysis_pts_arr[arr_i])
+            pos = positions[pt]
+            fh.write(f"--- Point {pt}  pos=({pos[0]:.4f}, {pos[1]:.4f}, {pos[2]:.4f}) ---\n")
+
+            # Ring neighbors for this point
+            real_nbrs = nbr_matrix[arr_i][nbr_mask[arr_i]]
+            fh.write(f"  Ring-{ring} neighbors ({len(real_nbrs)}): {real_nbrs.tolist()}\n")
+
+            # Inverse-ring neighbors
+            real_inv = inv_matrix[arr_i][inv_mask[arr_i]]
+            fh.write(f"  Inverse-ring   ({len(real_inv)}): {real_inv.tolist()}\n")
+
+            # Per-source breakdown
+            for src_i in range(S):
+                if per_point_valid_all[src_i, arr_i] > 0:
+                    continue  # only log sources where this point has 0 valid nbrs
+                geo_dist = all_geodesic_distances[src_i]
+                own_d = float(geo_dist[pt])
+                nbr_dists = [float(geo_dist[n]) for n in real_nbrs]
+                inv_dists  = [float(geo_dist[n]) for n in real_inv]
+                inv_closer = [d < own_d for d in inv_dists]
+                src_pt = int(source_gaussian_indices[src_i])
+                is_inv_reach = bool(per_point_inv_reachable[src_i, arr_i])
+
+                fh.write(f"  [src {src_i} @ gaussian {src_pt}]\n")
+                fh.write(f"    own distance  : {own_d:.6f}\n")
+                fh.write(f"    nbr distances : {[f'{d:.4f}' for d in nbr_dists]}\n")
+                fh.write(f"    valid nbrs    : {int(per_point_valid_all[src_i, arr_i])}"
+                         f"  (none <= {own_d:.4f})\n")
+                fh.write(f"    inv distances : {[f'{d:.4f}' for d in inv_dists]}\n")
+                fh.write(f"    inv closer?   : {inv_closer}\n")
+                fh.write(f"    inv-reachable : {is_inv_reach}\n")
+
+                # Diagnosis hint
+                if own_d == 0.0:
+                    fh.write(f"    >> DIAGNOSIS: own distance is 0 — this is a source "
+                             f"point that was not excluded!\n")
+                elif all(d >= own_d for d in nbr_dists):
+                    fh.write(f"    >> DIAGNOSIS: all ring-{ring} neighbors are farther "
+                             f"(or equal-distance); point is a local geodesic minimum "
+                             f"relative to its ring. FM cannot use its neighbors to reach it.\n")
+                    if not is_inv_reach:
+                        fh.write(f"    >> DIAGNOSIS: also not inv-reachable — point is "
+                                 f"fully isolated from FM wavefront.\n")
+                    else:
+                        fh.write(f"    >> DIAGNOSIS: inv-reachable, so FM *will* reach "
+                                 f"this point from an outer shell; but its OWN neighbors "
+                                 f"cannot serve as context (they're all farther).\n")
+                elif len(real_nbrs) == 0:
+                    fh.write(f"    >> DIAGNOSIS: no ring-{ring} neighbors at all — "
+                             f"point is isolated in the graph.\n")
+            fh.write("\n")
+
+    logger.debug("Debug log written to %s  (%d zero-valid points)", debug_path, len(zero_indices))
 
 
 def _worker(args):
@@ -500,6 +732,9 @@ def main():
                         help="Stop binary search when mean cut <= this")
     parser.add_argument("--adaptive_max_steps", type=int, default=5,
                         help="Max binary search iterations")
+    parser.add_argument("--symmetric", action="store_true",
+                        help="Symmetrize the ring-1 kNN graph: for every edge u→v "
+                             "add reverse edge v→u before computing ring-k neighborhoods")
     args = parser.parse_args()
 
     # In adaptive mode, inherit adaptive_target_ring as ring if not set separately
@@ -521,6 +756,8 @@ def main():
         args.adaptive_max_steps,
     ) if args.mode == "adaptive" else (None, None, 20, 2.0, 5)
 
+    sym_kwarg = (args.symmetric,)
+
     if args.dataset in ("tosca", "both"):
         shapes = discover_tosca_shapes()
         if args.shapes:
@@ -531,7 +768,7 @@ def main():
             tasks.append((
                 shape, gauss_out, args.ring, args.n_neighbors,
                 args.use_mahalanobis, args.num_sources, args.num_trials, args.seed,
-                *adaptive_kwargs,
+                *adaptive_kwargs, *sym_kwarg,
             ))
 
     if args.dataset in ("polynomial", "both"):
@@ -542,7 +779,7 @@ def main():
             tasks.append((
                 shape, gauss_out, args.ring, args.n_neighbors,
                 args.use_mahalanobis, args.num_sources, args.num_trials, args.seed,
-                *adaptive_kwargs,
+                *adaptive_kwargs, *sym_kwarg,
             ))
 
     if not tasks:
@@ -555,9 +792,9 @@ def main():
     n_workers = min(n_workers, len(tasks))
 
     logger.info("Analyzing %d shapes (ring=%d, k=%d, num_sources=%d, "
-                "mahalanobis=%s, workers=%d)",
+                "mahalanobis=%s, symmetric=%s, workers=%d)",
                 len(tasks), args.ring, args.n_neighbors, args.num_sources,
-                args.use_mahalanobis, n_workers)
+                args.use_mahalanobis, args.symmetric, n_workers)
 
     if n_workers > 0:
         with multiprocessing.Pool(n_workers) as pool:
@@ -565,7 +802,57 @@ def main():
     else:
         results = [_worker(t) for t in tasks]
 
-    print_report([r for r in results if r is not None], args.num_sources)
+    valid_results = [r for r in results if r is not None]
+    print_report(valid_results, args.num_sources)
+
+    # Save report to an appropriate output folder based on --dataset
+    import io, json, datetime
+    dataset_dir_map = {"tosca": "tosca", "polynomial": "polynomial", "both": "both"}
+    out_dir = project_root / "analysis_output" / "geodesic_valid_neighbors" / dataset_dir_map[args.dataset]
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    suffix = f"ring{args.ring}_k{args.n_neighbors}_{args.mode}{'_sym' if args.symmetric else ''}"
+
+    # Save text report
+    old_stdout = sys.stdout
+    sys.stdout = buf = io.StringIO()
+    print_report(valid_results, args.num_sources)
+    sys.stdout = old_stdout
+    report_path = out_dir / f"report_{suffix}_{timestamp}.txt"
+    report_path.write_text(buf.getvalue())
+
+    # Save raw results as JSON
+    def _make_serializable(obj):
+        if isinstance(obj, np.ndarray):
+            return obj.tolist()
+        if isinstance(obj, (np.integer,)):
+            return int(obj)
+        if isinstance(obj, (np.floating,)):
+            return float(obj)
+        return obj
+
+    serializable = []
+    for r in valid_results:
+        sr = {}
+        for k, v in r.items():
+            if isinstance(v, dict):
+                sr[k] = {kk: _make_serializable(vv) for kk, vv in v.items()}
+            elif isinstance(v, list):
+                sr[k] = [
+                    {kk: _make_serializable(vv) for kk, vv in item.items()}
+                    if isinstance(item, dict) else _make_serializable(item)
+                    for item in v
+                ]
+            else:
+                sr[k] = _make_serializable(v)
+        serializable.append(sr)
+
+    json_path = out_dir / f"results_{suffix}_{timestamp}.json"
+    json_path.write_text(json.dumps(serializable, indent=2))
+
+    logger.info("Report saved to %s", report_path)
+    logger.info("Results saved to %s", json_path)
 
 
 if __name__ == "__main__":

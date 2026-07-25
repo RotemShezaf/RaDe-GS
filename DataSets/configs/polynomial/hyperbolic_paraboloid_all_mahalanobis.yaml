@@ -72,3 +72,6 @@ dataset:
     - "Complex geodesic paths"
     - "15 Gaussian outputs (3 levels × 5 lights)"
     - "Mahalanobis neighborhoods: ring2=90 nbrs, ring3=250 nbrs"
+
+# Use old normalization: max_dist from the predicted point (origin)
+normalize_from_center: false

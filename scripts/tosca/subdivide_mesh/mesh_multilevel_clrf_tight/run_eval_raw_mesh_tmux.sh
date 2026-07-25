@@ -1,0 +1,179 @@
+#!/bin/bash
+#
+# Launch run_eval_raw_mesh_all.sh (RAW model eval, evaluate_model_vs_gt.py)
+# inside a dedicated tmux session, on ONE SLURM allocation. (TOSCA
+# mesh-multilevel CASCADE_LADDER_RF TIGHT / clrf_tight-81, geodesic-neighbor
+# models.) Raw-eval twin of run_eval_propagation_mesh_tmux.sh.
+#
+# GPU MODEL (one srun, split across GPUs):
+#   Creates a SINGLE `srun --gres=gpu:N` allocation on ONE node and runs the
+#   worker (run_eval_raw_mesh_all.sh) inside it. The worker splits the
+#   per-(shape,level) jobs across the N allocated GPUs via CUDA_VISIBLE_DEVICES
+#   — at most one job per GPU at a time. See SRUN_GPU_SPLIT.md.
+#
+#   To span MULTIPLE nodes, invoke this launcher once per node with a DISJOINT
+#   --shapes subset and a distinct --session, e.g.:
+#     ... --node gipdeep10 --gpus 2 --session ev_raw_g10 --shapes "cat0,cat1,..."
+#     ... --node gipdeep9  --gpus 2 --session ev_raw_g9  --shapes "horse0,..."
+#
+# USAGE:
+#   bash scripts/tosca/subdivide_mesh/mesh_multilevel_clrf_tight/run_eval_raw_mesh_tmux.sh
+#   bash scripts/tosca/subdivide_mesh/mesh_multilevel_clrf_tight/run_eval_raw_mesh_tmux.sh \
+#       --model geo_ring4 --node gipdeep10 --gpus 2 --levels "1,2,3,4,5,6,7" --skip_existing
+#   bash scripts/tosca/subdivide_mesh/mesh_multilevel_clrf_tight/run_eval_raw_mesh_tmux.sh --dry_run
+#
+# OPTIONS:
+#   --model {geo_ring3,geo_ring3_2layer,geo_ring4,none_ring4}
+#                       Selects the clrf_tight model (default: geo_ring4)
+#   --session NAME      tmux session name (default: eval_raw_clrf_tight_<model>)
+#   --node NAME         SLURM node (default: gipdeep10)
+#   --gpus N            GPUs in the allocation = parallel lanes (default: 2)
+#   --cpus N            cpus-per-task (default: 6 × gpus)
+#   --time HH:MM:SS     SLURM time limit (default: 24:00:00)
+#   --conda_env NAME    Conda environment (default: geo_splat)
+#   --train_config PATH Training config YAML (default: clrf_tight <model> config)
+#   --ring N            Ring depth override (default: derived from --model)
+#   --model_path PATH   Model checkpoint path (optional)
+#   --mesh_root PATH    Dataset root (default: TrainData/TOSCA/mesh_multilevel_subset_cascade_ladder_rf)
+#   --levels "1,2,3"    Levels, comma-separated (default: "1,2,3,4,5,6,7")
+#   --shapes "a,b,c"    Subset of shapes, comma-separated (default: all)
+#   --exclude "a,b,c"   Shapes to drop, comma-separated (default: none)
+#   --batch_size N      Inference batch size (default: 512)
+#   --max_parallel N    Max concurrent jobs (default: = --gpus)
+#   --skip_existing     Skip (shape,level) whose model_vs_gt.csv exists
+#   --dry_run           Print command without executing
+
+set -e
+
+MODEL="geo_ring4"
+SESSION_NAME=""
+NODE="gipdeep10"
+GPUS=2
+CPUS=""
+TIME="24:00:00"
+CONDA_ENV="geo_splat"
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
+TRAIN_CONFIG=""         # empty = derive from --model
+RING=""                 # empty = derive from --model
+MODEL_PATH=""
+MESH_ROOT="TrainData/TOSCA/mesh_multilevel_subset_cascade_ladder_rf"
+LEVELS="1,2,3,4,5,6,7"  # comma-separated: avoids nested-quote breakage in srun bash -c '...'
+SHAPES=""               # comma-separated subset, e.g. "cat0,david0"
+EXCLUDE=""              # comma-separated exclusions
+BATCH_SIZE=512
+MAX_PARALLEL=0
+SKIP_EXISTING=false
+DRY_RUN=false
+CPUS_PER_GPU=6
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --model)         MODEL="$2";        shift 2 ;;
+        --session)       SESSION_NAME="$2"; shift 2 ;;
+        --node)          NODE="$2";         shift 2 ;;
+        --gpus)          GPUS="$2";         shift 2 ;;
+        --cpus)          CPUS="$2";         shift 2 ;;
+        --time)          TIME="$2";         shift 2 ;;
+        --conda_env)     CONDA_ENV="$2";    shift 2 ;;
+        --train_config)  TRAIN_CONFIG="$2"; shift 2 ;;
+        --ring)          RING="$2";         shift 2 ;;
+        --model_path)    MODEL_PATH="$2";   shift 2 ;;
+        --mesh_root)     MESH_ROOT="$2";    shift 2 ;;
+        --levels)        LEVELS="$2";       shift 2 ;;
+        --shapes)        SHAPES="$2";       shift 2 ;;
+        --exclude)       EXCLUDE="$2";      shift 2 ;;
+        --batch_size)    BATCH_SIZE="$2";   shift 2 ;;
+        --max_parallel)  MAX_PARALLEL="$2"; shift 2 ;;
+        --skip_existing) SKIP_EXISTING=true; shift  ;;
+        --dry_run)       DRY_RUN=true;      shift   ;;
+        --help|-h)
+            sed -n '2,/^set -e/p' "$0" | grep '^#' | sed 's/^# \?//'
+            exit 0 ;;
+        *) echo "Unknown option: $1"; exit 1 ;;
+    esac
+done
+
+# Derive the clrf_tight config + ring + default session name from --model.
+case "$MODEL" in
+    geo_ring3)         MODEL_RING=3 ;;
+    geo_ring3_2layer)  MODEL_RING=3 ;;
+    geo_ring4)         MODEL_RING=4 ;;
+    none_ring4)        MODEL_RING=4 ;;
+    *) echo "Unknown --model: $MODEL (expected geo_ring3|geo_ring3_2layer|geo_ring4|none_ring4)"; exit 1 ;;
+esac
+if [ -z "$TRAIN_CONFIG" ]; then
+    TRAIN_CONFIG="$PROJECT_ROOT/models/configs/subdivide_mesh/combined_tosca_mm_clrf_81_tight_${MODEL}.yaml"
+fi
+[ -z "$RING" ] && RING="$MODEL_RING"
+[ -z "$SESSION_NAME" ] && SESSION_NAME="eval_raw_clrf_tight_${MODEL}"
+
+[ -z "$CPUS" ] && CPUS=$((GPUS * CPUS_PER_GPU))
+[ "$MAX_PARALLEL" -le 0 ] && MAX_PARALLEL=$GPUS
+
+# NB: --levels/--shapes/--exclude are comma-separated (no spaces) so they
+# survive the nested `srun ... bash -c '...'` quoting; the worker converts
+# commas to spaces.
+WORKER_ARGS="--model $MODEL \
+  --ring $RING \
+  --gpus $GPUS \
+  --train_config $TRAIN_CONFIG \
+  --mesh_root $MESH_ROOT \
+  --levels $LEVELS \
+  --batch_size $BATCH_SIZE \
+  --max_parallel $MAX_PARALLEL"
+[ -n "$SHAPES" ]            && WORKER_ARGS="$WORKER_ARGS --shapes $SHAPES"
+[ -n "$EXCLUDE" ]           && WORKER_ARGS="$WORKER_ARGS --exclude $EXCLUDE"
+[ -n "$MODEL_PATH" ]        && WORKER_ARGS="$WORKER_ARGS --model_path $MODEL_PATH"
+[ "$SKIP_EXISTING" = true ] && WORKER_ARGS="$WORKER_ARGS --skip_existing"
+
+# Resolve conda base on the LOGIN node and embed the absolute path: inside the
+# srun `bash -c` (non-login shell) conda may not be on PATH.
+CONDA_BASE=$(conda info --base 2>/dev/null || echo "$HOME/miniconda3")
+INNER_CMD="cd $PROJECT_ROOT && \
+source $CONDA_BASE/etc/profile.d/conda.sh && \
+conda activate $CONDA_ENV && \
+bash scripts/tosca/subdivide_mesh/mesh_multilevel_clrf_tight/run_eval_raw_mesh_all.sh $WORKER_ARGS"
+
+SRUN_CMD="srun --nodelist=$NODE --gres=gpu:$GPUS --cpus-per-task=$CPUS --time=$TIME --pty bash -c '$INNER_CMD'"
+
+echo "============================================================"
+echo "Evaluate RAW model vs GT – tmux launcher  (mesh-multilevel-clrf-tight)"
+echo "============================================================"
+echo "  Model:         $MODEL"
+echo "  Ring:          $RING"
+echo "  tmux session:  $SESSION_NAME"
+echo "  Node:          $NODE"
+echo "  GPUs:          $GPUS (one srun; work split across GPU 0..$((GPUS-1)))"
+echo "  CPUs:          $CPUS (cpus-per-task)"
+echo "  Time limit:    $TIME"
+echo "  Train config:  $TRAIN_CONFIG"
+echo "  Mesh root:     $MESH_ROOT"
+echo "  Levels:        $LEVELS"
+echo "  Shapes:        ${SHAPES:-all}"
+echo "  Exclude:       ${EXCLUDE:-none}"
+echo "  Batch size:    $BATCH_SIZE"
+echo "  Max parallel:  $MAX_PARALLEL (one per GPU)"
+echo "  Skip existing: $SKIP_EXISTING"
+echo ""
+echo "  srun command:"
+echo "    $SRUN_CMD"
+echo ""
+
+if [ "$DRY_RUN" = true ]; then
+    echo "[DRY RUN] – nothing executed."
+    exit 0
+fi
+
+if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
+    echo "tmux session '$SESSION_NAME' exists – sending command..."
+    tmux send-keys -t "$SESSION_NAME" "$SRUN_CMD" Enter
+else
+    echo "Creating tmux session '$SESSION_NAME'..."
+    tmux new-session -d -s "$SESSION_NAME"
+    sleep 1
+    tmux send-keys -t "$SESSION_NAME" "$SRUN_CMD" Enter
+fi
+
+echo ""
+echo "Launched in tmux session '$SESSION_NAME'."
+echo "Attach with:  tmux attach -t $SESSION_NAME"

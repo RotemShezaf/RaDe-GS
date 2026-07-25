@@ -34,38 +34,56 @@ class ModelHandler:
         self,
         model_path: Optional[Union[str, Path]] = None,
         config: Optional[Dict[str, Any]] = None,
-        device: Optional[str] = None
+        device: Optional[str] = None,
+        train_config_path: Optional[Union[str, Path]] = None,
     ):
         """
         Initialize the model handler.
-        
+
         Args:
             model_path: Path to model checkpoint (.pt/.pth file)
             config: Model configuration dict (if not loading from checkpoint)
             device: Device to use ('cuda', 'cpu', or None for auto-detection)
+            train_config_path: Explicit path to the training YAML that produced
+                this checkpoint. When the caller already knows this (e.g. it
+                was passed as ``--train_config`` on the CLI), pass it here
+                instead of relying on a same-named "companion YAML" living
+                next to the checkpoint — that convention only holds if someone
+                remembered to copy the YAML into the checkpoint dir, which is
+                not the case for most checkpoints (they only ever contain
+                ``best_model.pth``). Takes precedence over the checkpoint-dir
+                search in ``_load_yaml_config``.
         """
         # Set device
         if device is None:
             self.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
         else:
             self.device = torch.device(device)
-        
+
         self.model: Optional[nn.Module] = None
         self.config: Dict[str, Any] = config or {}
         self.model_path = Path(model_path) if model_path else None
         self._raw_yaml: Optional[Dict[str, Any]] = None  # full companion YAML
-        
+        self._train_config_path_override: Optional[Path] = (
+            Path(train_config_path) if train_config_path else None
+        )
+
         if model_path is not None:
             self.load_model(model_path)
-    
+
     def _load_yaml_config(self, model_path: Path) -> Optional[Dict[str, Any]]:
         """
-        Search for a companion YAML config for a checkpoint.
+        Resolve a companion YAML config for a checkpoint.
 
-        Search order:
+        Preferred source: the explicit ``train_config_path`` passed to the
+        constructor. The caller (e.g. run_eval_propagation.py) already knows
+        exactly which training YAML produced this checkpoint — there is no
+        need to guess or require it to be copied next to the checkpoint file.
+
+        Falls back to searching next to the checkpoint (legacy convention,
+        kept for callers that don't have the training YAML path handy):
         1. <checkpoint_dir>/<checkpoint_stem>.yaml  (e.g. best_model.yaml)
         2. <checkpoint_dir>/<checkpoint_dir_name>.yaml
-        3. <project_root>/models/configs/<checkpoint_dir_name>.yaml
 
         If found, reads the ``model`` section (training YAML format) or the
         flat dict (evaluate YAML format) and returns a flat model-config dict.
@@ -73,16 +91,21 @@ class ModelHandler:
         """
         import yaml as _yaml
 
-        checkpoint_dir = model_path.parent
-        dir_name = checkpoint_dir.name
-        # Project root is three levels up: geodesic_propagation/utils/model_handler.py
-        project_root = Path(__file__).resolve().parent.parent.parent
-
-        candidates = [
-            checkpoint_dir / f"{model_path.stem}.yaml",
-            checkpoint_dir / f"{dir_name}.yaml",
-            project_root / "models" / "configs" / f"{dir_name}.yaml",
-        ]
+        if self._train_config_path_override is not None:
+            candidates = [self._train_config_path_override]
+        else:
+            checkpoint_dir = model_path.parent
+            dir_name = checkpoint_dir.name
+            # Only search within the checkpoint directory — never fall back to
+            # models/configs/ by guessing a name, which could silently load the
+            # wrong config for a different dataset variant (e.g. old
+            # combined_polynomial_ring3.yaml instead of
+            # new_data_4_sources/combined_polynomial_ring3.yaml). If the exact
+            # path is known, pass it via train_config_path instead.
+            candidates = [
+                checkpoint_dir / f"{model_path.stem}.yaml",
+                checkpoint_dir / f"{dir_name}.yaml",
+            ]
 
         for candidate in candidates:
             if candidate.exists():
@@ -147,10 +170,19 @@ class ModelHandler:
             11: ["xyz", "opacity", "scale", "rotation"],
             14: ["xyz", "opacity", "scale", "rotation", "sh"],
         }
-        attributes = _DIM_TO_ATTRS.get(attribute_dim, ["xyz", "opacity", "scale", "rotation", "sh"])
-        if attribute_dim not in _DIM_TO_ATTRS:
-            print(f"Warning: cannot map attribute_dim={attribute_dim} to a known attribute list; "
-                  f"falling back to all attributes.")
+        # geodesic_center PE: a `geo_center_pos_embed` submodule means a
+        # `geodesic_center` neighbor column is present (mesh track). The neighbor
+        # input dim then includes it; map the REMAINING dims to the base attrs.
+        has_geo_center = any(k.startswith('geo_center_pos_embed.') for k in sd)
+        if has_geo_center:
+            base_dim = attribute_dim - 1  # remove the geodesic_center channel
+            base = {3: ["xyz"], 6: ["xyz", "normals"]}.get(base_dim, ["xyz"])
+            attributes = base + ["geodesic_center"]
+        else:
+            attributes = _DIM_TO_ATTRS.get(attribute_dim, ["xyz", "opacity", "scale", "rotation", "sh"])
+            if attribute_dim not in _DIM_TO_ATTRS:
+                print(f"Warning: cannot map attribute_dim={attribute_dim} to a known attribute list; "
+                      f"falling back to all attributes.")
 
         # ---- pool ------------------------------------------------------------
         # prediction_head.0.weight shape: [hidden, in_features]
@@ -174,9 +206,20 @@ class ModelHandler:
             'num_heads': num_heads,
             'encoder_type': encoder_type,
             'pool': pool,
-            'pos_encoding_type': 'index',
             'point_attributes': None if has_point_encoder else [],
         }
+        # pos_encoding_type / sort_by: 'geodesic_center' is the only variant
+        # with a distinct submodule (geo_center_pos_embed) — everything else
+        # is structurally ambiguous, since self.pos_embed is created
+        # unconditionally regardless of pos_encoding_type ('index' and 'none'
+        # have IDENTICAL state-dict shapes; they only differ in a forward()
+        # branch). So only set these keys here when there is positive
+        # evidence; otherwise leave them out and let the companion/train
+        # config resolve them (load_model falls back to the model's own
+        # 'index' default only when no config is available at all).
+        if has_geo_center:
+            config['pos_encoding_type'] = 'geodesic_center'
+            config['sort_by'] = 'geodesic'
         print(f"Inferred config: {config}")
         return config
 
@@ -213,11 +256,15 @@ class ModelHandler:
             yaml_cfg = self._load_yaml_config(model_path)
             if yaml_cfg is not None:
                 # YAML provides non-structural training settings; structural
-                # keys inferred from state-dict take precedence.
+                # keys inferred from state-dict take precedence — EXCEPT
+                # pos_encoding_type/sort_by, which _infer_config_from_state_dict
+                # only includes when it has positive evidence (geo_center_pos_embed
+                # present). If it didn't include them, trust the YAML instead of
+                # silently defaulting to 'index' (see _infer_config_from_state_dict).
                 structural_keys = {'attributes', 'max_neighbors', 'embed_dim',
                                    'encoder_depth', 'encoder_type', 'pool',
-                                   'pos_encoding_type', 'num_heads',
-                                   'point_attributes'}
+                                   'num_heads', 'point_attributes'}
+                structural_keys |= inferred.keys() & {'pos_encoding_type', 'sort_by'}
                 merged = {**yaml_cfg, **{k: v for k, v in inferred.items()
                                          if k in structural_keys}}
                 self.config = merged
@@ -362,8 +409,7 @@ class ModelHandler:
             return None
         dataset_cfg = self._raw_yaml.get('dataset', {})
         return dataset_cfg.get('ring', None)
-        return dataset_cfg.get('transforms', None)
-    
+
     def print_model_info(self):
         """Print model information."""
         if self.model is not None:

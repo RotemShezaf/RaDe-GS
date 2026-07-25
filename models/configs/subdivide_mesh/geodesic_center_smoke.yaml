@@ -1,0 +1,53 @@
+# Smoke training config — geodesic_center PE on the geodesic-neighbor mesh track.
+# Tiny run to validate the end-to-end path (patches -> dataset -> model -> train).
+# Prereq: generate patches with
+#   python DataSets/create_tosca_training_patches.py \
+#       --config DataSets/configs/tosca/subdivide_mesh/geodesic_neighbors/cat7_smoke.yaml
+# Run:
+#   python models/train_gaussian_patch_transformer.py \
+#       --train_config models/configs/subdivide_mesh/geodesic_center_smoke.yaml
+
+dataset:
+  dataset_config: TrainData/datasets/gaussian_patches/geodesic_neighbors_smoke/cat7/config.yaml
+  ring: 3
+  train_split: 0.8
+  use_r1_min: false
+  transforms:
+    - name: GaussianPatchCanonicalRotate
+    - name: SparseContextDropout
+      min_valid: 1
+      max_valid_ratio: 1.00
+      p: 0.5
+      p_dropout: 1
+      max_dropout_ratio: 1
+  subset_seed: 42
+
+model:
+  embed_dim: 64
+  encoder_depth: 2
+  num_heads: 4
+  mlp_ratio: 4.0
+  dropout: 0.0
+  attn_dropout: 0.0
+  drop_path_rate: 0.0
+  point_attributes: []          # pure set + geodesic_center PE
+  pool: max
+  pos_encoding_type: geodesic_center   # NEW: sort + sinusoidal PE on geodesic-from-center
+  encoder_type: linear
+  attributes:
+    - xyz
+    - geodesic_center
+
+training:
+  num_epochs: 2
+  warmup_epochs: 0
+  batch_size: 128
+  learning_rate: 6.0e-4
+  loss_type: mse
+
+infrastructure:
+  save_dir: ./checkpoints/smoke/geodesic_center_smoke
+  num_workers: 2
+
+logging:
+  use_wandb: false

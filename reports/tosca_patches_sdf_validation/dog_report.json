@@ -1,0 +1,61 @@
+{
+  "animal": "dog",
+  "patch_dir": "/home/rotem.shezaf/RaDe-GS/TrainData/datasets/gaussian_patches/tosca_dog_ncc_3d_subdivide_sdf",
+  "status": "PASS",
+  "checks": {
+    "dir_exists": true,
+    "ring2_file_exists": true,
+    "ring3_file_exists": true
+  },
+  "stats": {
+    "ring2": {
+      "file": "gaussian_examples_ring2_n299940.npy",
+      "rows": 299940,
+      "cols": 326,
+      "expected_cols": 326,
+      "col_count_ok": true,
+      "n_inf_total": 0,
+      "no_inf": true,
+      "target_inf": 0,
+      "target_nan": 0,
+      "target_nonpos": 0,
+      "target_ok": true,
+      "sdf_neighbor_inf": 0,
+      "sdf_neighbors_ok": true,
+      "target_stats": {
+        "min": 0.017755263136787436,
+        "max": 304.59704289373906,
+        "mean": 4.086738621539306,
+        "std": 1.9184367105473943,
+        "p25": 2.922347342236806,
+        "p50": 3.8128016694852325,
+        "p75": 4.989268705661247
+      }
+    },
+    "ring3": {
+      "file": "gaussian_examples_ring3_n299984.npy",
+      "rows": 299984,
+      "cols": 966,
+      "expected_cols": 966,
+      "col_count_ok": true,
+      "n_inf_total": 0,
+      "no_inf": true,
+      "target_inf": 0,
+      "target_nan": 0,
+      "target_nonpos": 0,
+      "target_ok": true,
+      "sdf_neighbor_inf": 0,
+      "sdf_neighbors_ok": true,
+      "target_stats": {
+        "min": 0.0593816100037108,
+        "max": 197.02940910790576,
+        "mean": 6.190758086210678,
+        "std": 2.451295156227448,
+        "p25": 4.4978133005446335,
+        "p50": 5.817673023096155,
+        "p75": 7.552438713190412
+      }
+    }
+  },
+  "errors": []
+}

@@ -1,0 +1,82 @@
+# Training config: Combined TOSCA Animals (butterfly-subdivide, ncc_3d) — xyz+sdf — Ring 3
+#
+# Trains GaussianPatchTransformer on the combined TOSCA SDF dataset.
+# Input features: xyz (3) + sdf (1) = 4 per neighbor + 1 geodesic = 5-dim input.
+# Dataset: 8 animals × ~600k examples each = ~4.8M total training examples.
+#
+# Prerequisites:
+#   1. Generate patches:
+#        bash scripts/tosca/subdivide/patches/generate_patches_parallel_sdf.sh
+#   2. Validate patches:
+#        bash scripts/tosca/subdivide/validate/validate_patches_sdf.sh
+#
+# Usage:
+#   bash scripts/tosca/subdivide/train_model/train_combined_tosca_subdivide_sdf.sh
+#
+#   Or directly:
+#   python models/train_gaussian_patch_transformer.py \
+#       --train_config models/configs/tosca/combined_tosca_subdivide_sdf_ring3.yaml
+
+# ── Dataset ────────────────────────────────────────────────────────────
+dataset:
+  dataset_config: DataSets/configs/tosca/subdivide/combined_tosca_all_ncc_3d_sdf.yaml
+  ring: 3
+  train_split: 0.8
+  use_r1_min: true
+  transforms:
+    - name: GaussianPatchCanonicalRotate
+    - name: SparseContextDropout
+      min_valid: 1
+      max_valid_ratio: 1.00
+      p: 0.3
+      p_dropout: 1
+      max_dropout_ratio: 1.00
+  subset_seed: 42
+  max_examples: null
+
+# ── Model ──────────────────────────────────────────────────────────────
+model:
+  embed_dim: 128
+  encoder_depth: 4
+  num_heads: 8
+  mlp_ratio: 4.0
+  dropout: 0.00005
+  attn_dropout: 0.00005
+  drop_path_rate: 0.00005
+  point_attributes: null
+  pool: max
+  pos_encoding_type: index
+  encoder_type: linear
+
+# ── Training ───────────────────────────────────────────────────────────
+training:
+  num_epochs: 200
+  batch_size: 512
+  learning_rate: 6.0e-4
+  warmup_epochs: 20
+  min_learning_rate: 3.0e-6
+  weight_decay: 5.0e-5
+  loss_type: mse
+  blended_mse_lambda: 1
+  huber_delta: 1.0
+  gradient_clip_norm: 1.0
+  seed: 42
+
+# ── Early stopping ─────────────────────────────────────────────────────
+early_stopping_cfg:
+  early_stopping: true
+  patience: 40
+  min_delta: 0.0
+
+# ── Infrastructure ─────────────────────────────────────────────────────
+infrastructure:
+  save_dir: ./checkpoints/tosca_subdivide_sdf/combined_tosca_subdivide_sdf_ring3
+  save_every: 10
+  num_workers: 6
+
+# ── Logging ────────────────────────────────────────────────────────────
+logging:
+  use_wandb: true
+  wandb_project: gaussian-patch-transformer
+  wandb_run_name: combined-tosca-subdivide-sdf-ring3
+  log_file: ./checkpoints/tosca_subdivide_sdf/combined_tosca_subdivide_sdf_ring3/train.log

@@ -204,12 +204,16 @@ def _create_training_script(dataset_dir: Path, use_decoupled_appearance: bool = 
     
     Args:
         dataset_dir: Path to the dataset directory where script will be created
-        use_decoupled_appearance: If True, adds --use_decoupled_appearance flag to training command
+        use_decoupled_appearance: If True, adds --use_decoupled_appearance 3 (PGSR
+            mode, see arguments/__init__.py: 0=NO, 1=GS, 2=GOF, 3=PGSR) to the
+            training command.
     """
     script_path = dataset_dir / "train_and_extract_mesh.sh"
     
-    # Build training command with optional appearance flag
-    appearance_flag = " --use_decoupled_appearance" if use_decoupled_appearance else ""
+    # Build training command with optional appearance flag.
+    # The training-side argument is an INT (0/1/2/3); pass 1 (GS) when
+    # the dataset was rendered with decoupled appearance.
+    appearance_flag = " --use_decoupled_appearance 3" if use_decoupled_appearance else ""
     
     script_content = f"""#!/bin/bash
 

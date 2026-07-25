@@ -1,0 +1,82 @@
+# Per-shape launcher: tosca_mm_clrf_v2_84_mmp
+#   * mesh_root = cascade_ladder_rf_V2 geometry (isotropic-remeshed L0, 2026-07-08/15)
+#   * geodesic_method: mmp  -> EXACT geodesic-from-center for the `geodesic_center` PE
+#   * SAVED cap  = patch_max_neighbors     = the measured ABSOLUTE max => ZERO culling
+#   * MODEL cap  = model_ring_size_mapping = tight (~p95), applied at LOAD time
+#                  AFTER dropout, BEFORE normalization (cap_drop_policy: farthest)
+#   * 9 levels: level_1..7 + the TWO COARSEST excluded levels (v435200, v870400)
+# See plans/plan_clrf_v2_84_mmp_dataset_2026-07-15.md for the measured statistics.
+dataset_class: GaussianPatchDataset
+input_type: mesh
+mesh_root: TrainData/TOSCA/mesh_multilevel_subset_cascade_ladder_rf_v2
+gaussian_output: null
+geodesic_data: null
+output_dir: null
+iteration: null
+num_iterations: 500
+num_sources: 4
+num_train_points: 20
+seed: 42
+use_mahalanobis: false
+disable_outlier_filtering: true
+normalize_per_patch: false
+normalize_from_center: true
+normalize_all_neighbors: false
+use_r1_min_val: false
+
+# ── geodesic-from-center neighbours (sort/cull + geodesic_center PE) ──────────
+use_geodesic_neighbors: true
+geodesic_method: mmp          # EXACT (submesh MMP). fmm = approximate/biased.
+geodesic_margin: 2
+geodesic_n_threads: 4
+
+rings:
+- 2
+- 3
+- 4
+
+# SAVED (on-disk) width. EXACT max over all 149,416,400 vertices of the 86-shape /
+# 9-level scan (ring2=59, ring3=119, ring4=200; worst: cat4/level_2 => ring4=200).
+# The shipped dataset is the 84-shape SUBSET of that scan (also minus horse5/michael5),
+# and the extremes (cat4, victoria4) are still in it => these caps remain EXACT + cull-free.
+# patch_max_neighbors OVERRIDES ring_size_mapping for generation => nothing is culled.
+patch_max_neighbors:
+  euclidean:
+    2: 59
+    3: 119
+    4: 200
+
+# Fallback / declared width — kept equal to patch_max_neighbors for clarity.
+ring_size_mapping:
+  euclidean:
+    2: 59
+    3: 119
+    4: 200
+
+# MODEL cap (transformer seq-len). Chosen from the VALID-neighbour-count distribution
+# (2,025,000 patches sampled across all animals/levels) — NOT the ring-size distribution:
+# the geo-cap sorts invalid/padding rows LAST, so it only ever discards a VALID neighbour
+# when valid_count > this cap. Only ~half the ring is ever visited (ring4 mean valid 34.5
+# vs ring size 67.4), so the valid distribution is much tighter:
+#   valid: ring2 mean 9.5 / p99.9 22 / max 43 ; ring3 mean 19.9 / p99.9 45 / max 92
+#          ring4 mean 34.5 / p99.9 78 / max 139
+# At {16, 32, 64} a valid neighbour is dropped in 1.15% / 1.91% / 0.68% of patches
+# (99.68% / 99.53% / 99.85% of valid neighbours kept) — chosen for the ~23% shorter
+# ring-4 seq-len (and less padding for the model to ignore) at a small tail cost.
+# Applied AFTER dropout, BEFORE normalization; keeps the CLOSEST by geodesic-from-center,
+# so ring-1 + the geo-min anchor are always retained.
+model_ring_size_mapping:
+  euclidean:
+    2: 16
+    3: 32
+    4: 64
+cap_drop_policy: farthest      # deterministic; matches inference exactly
+
+attributes:
+- xyz
+- geodesic_center
+nn_mean: 1
+mask_constant: -10.0
+dataset:
+  name: tosca_mm_clrf_v2_84_mmp base (v2 geometry, mmp PE, saved/model cap split)
+  type: TOSCA-mesh

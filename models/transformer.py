@@ -44,11 +44,13 @@ class GeodesicEmbedding(nn.Module):
     def __init__(self, embed_dim: int = 384):
         super().__init__()
         self.embed_dim = embed_dim
-        self.encoder = nn.Sequential(
-            nn.Linear(1, 128),
-            nn.GELU(),
-            nn.Linear(128, embed_dim),
-        )
+     
+        #self.encoder = nn.Sequential(
+        #    nn.Linear(1, 128),
+        #    nn.GELU(),
+        #    nn.Linear(128, embed_dim),
+        #)
+        self.encoder = nn.Sequential(nn.Linear(1, embed_dim))
         self.apply(self._init_weights)
 
     def _init_weights(self, m):
@@ -765,7 +767,8 @@ class TransformerDecoderBlock(nn.Module):
         x: torch.Tensor,
         context: torch.Tensor,
         self_attn_mask: Optional[torch.Tensor] = None,
-        cross_attn_mask: Optional[torch.Tensor] = None
+        cross_attn_mask: Optional[torch.Tensor] = None,
+        self_attn_bias: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
         """
         Args:
@@ -773,12 +776,15 @@ class TransformerDecoderBlock(nn.Module):
             context: Context tensor from encoder of shape (batch_size, seq_len_kv, embed_dim)
             self_attn_mask: Optional self-attention mask
             cross_attn_mask: Optional cross-attention mask
-            
+            self_attn_bias: Optional relative-position bias of shape
+                            (batch_size, num_heads, seq_len_q, seq_len_q) added to
+                            self-attention logits before softmax.
+
         Returns:
             Output tensor of shape (batch_size, seq_len_q, embed_dim)
         """
         # Self-attention with residual connection
-        x = x + self.drop_path(self.self_attn(self.norm1(x), self_attn_mask))
+        x = x + self.drop_path(self.self_attn(self.norm1(x), self_attn_mask, self_attn_bias))
         
         # Cross-attention with residual connection
         x = x + self.drop_path(self.cross_attn(self.norm2(x), context, cross_attn_mask))

@@ -19,11 +19,12 @@ python3 GenerateData/create_synthetic_colmap_dataset_from_mesh_tosca.py \
     --shape cat0 \
     --colmap_resolution high_res \
     --image_mesh_resolution high_res \
-    --num_views 700\
-    --image_width 768 \
-    --image_height 768 \
+    --num_views 100 \
+    --image_width 1024 \
+    --image_height 1024 \
     --auto_camera_radius \
     --texture_name blue \
+    --adjust \
     --light_id 0
 
     #--camera_distribution n_circles \

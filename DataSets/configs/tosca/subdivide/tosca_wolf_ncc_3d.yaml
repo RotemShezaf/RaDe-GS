@@ -1,0 +1,53 @@
+# TOSCA wolf - ncc_3d_texture, butterfly ω=0.4-subdivide, light_0
+#
+# 1 pose(s) of wolf mesh
+#
+# Usage:
+#   python DataSets/create_gaussian_training_patches.py \
+#       --config DataSets/configs/tosca/subdivide/tosca_wolf_ncc_3d.yaml
+
+dataset_class: GaussianPatchDataset
+
+gaussian_output: "DataSets/configs/tosca/subdivide/gaussian_sources/tosca_wolf_ncc_3d.txt"
+geodesic_data: null
+output_dir: "TrainData/datasets/gaussian_patches/tosca_wolf_ncc_3d_subdivide"
+iteration: null
+
+num_iterations: 1000
+num_sources: 2
+num_train_points: 50
+seed: 42
+
+use_mahalanobis: false
+n_neighbors: 6
+adaptive_target_ring: 3
+adaptive_target_neighbors: 192
+adaptive_k_boost: 16
+adaptive_max_mean_cut: 0.00
+adaptive_max_steps: 10
+disable_outlier_filtering: true
+normalize_per_patch: false
+
+rings: [2, 3]
+
+ring_size_mapping:
+  euclidean:
+    2: 64
+    3: 192
+    4: 512
+  mahalanobis:
+    2: 90
+    3: 250
+    4: 600
+
+attributes:
+  - xyz
+
+nn_mean: 1
+use_r1_min_val: true
+mask_constant: -10.0
+
+dataset:
+  name: "TOSCA wolf (1 poses, ncc_3d butterfly ω=0.4-subdivide)"
+  type: "TOSCA"
+  description: "Training examples from TOSCA wolf mesh, ncc_3d_texture, butterfly ω=0.4-subdivide variant"

@@ -1,0 +1,5 @@
+# Gaussian output paths for TOSCA centaur - blue_texture, butterfly ω=0.4-subdivide, light_0
+# 3 pose(s) available in high_res
+TrainData/TOSCA/SyntheticColmapData/blue_texture/centaur0/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/centaur1/high_res_subdivide_butterfly_3/light_0/output
+TrainData/TOSCA/SyntheticColmapData/blue_texture/centaur5/high_res_subdivide_butterfly_3/light_0/output

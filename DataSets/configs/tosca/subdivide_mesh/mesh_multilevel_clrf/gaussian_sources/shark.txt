@@ -1,0 +1,9 @@
+# TOSCA mesh-multilevel-clrf selector — animal 'shark' (1 shapes), levels 1-7.
+# dataset: TrainData/TOSCA/mesh_multilevel_subset_cascade_ladder_rf  (david3 absent; horse9/12/13/16 dropped). <shape>/level_N; res dir resolved by glob.
+shark0/level_1
+shark0/level_2
+shark0/level_3
+shark0/level_4
+shark0/level_5
+shark0/level_6
+shark0/level_7

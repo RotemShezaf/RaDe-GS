@@ -1,0 +1,128 @@
+{
+  "shape": "cat1",
+  "low_only": true,
+  "build_s": 127.9,
+  "ply_normals_all": true,
+  "L0_verts": 3468704,
+  "mesh": [
+    {
+      "level": 0,
+      "family": "low",
+      "verts": 3468704,
+      "min_angle": 0.027753908024296278,
+      "frac_below_10deg": 2.525583227229111,
+      "dihedral_mean": 0.41048805925234844,
+      "src_err": 0.0,
+      "src_exact": true,
+      "surf_to_L0_max_pct": 0.0,
+      "surf_to_L0_mean_pct": 0.0,
+      "ply_has_normals": true
+    },
+    {
+      "level": 1,
+      "family": "low",
+      "verts": 867280,
+      "min_angle": 0.037865770903309774,
+      "frac_below_10deg": 2.540734794803661,
+      "dihedral_mean": 0.8208430149698436,
+      "src_err": 0.0,
+      "src_exact": true,
+      "surf_to_L0_max_pct": 0.0027169641299570175,
+      "surf_to_L0_mean_pct": 8.828188575644477e-05,
+      "ply_has_normals": true
+    },
+    {
+      "level": 2,
+      "family": "low",
+      "verts": 216872,
+      "min_angle": 0.1847287333176361,
+      "frac_below_10deg": 2.5804085473870684,
+      "dihedral_mean": 1.6400840494683409,
+      "src_err": 0.0,
+      "src_exact": true,
+      "surf_to_L0_max_pct": 0.009447650044715924,
+      "surf_to_L0_mean_pct": 0.00044033043020640523,
+      "ply_has_normals": true
+    },
+    {
+      "level": 3,
+      "family": "low",
+      "verts": 54244,
+      "min_angle": 0.4665141122016268,
+      "frac_below_10deg": 2.7900797165633304,
+      "dihedral_mean": 3.280128167424254,
+      "src_err": 0.0,
+      "src_exact": true,
+      "surf_to_L0_max_pct": 0.029718916841722655,
+      "surf_to_L0_mean_pct": 0.0018463871312548736,
+      "ply_has_normals": true
+    },
+    {
+      "level": 4,
+      "family": "low",
+      "verts": 13574,
+      "min_angle": 0.37684653529498185,
+      "frac_below_10deg": 3.26247416592855,
+      "dihedral_mean": 6.552658993457072,
+      "src_err": 0.0,
+      "src_exact": true,
+      "surf_to_L0_max_pct": 0.13390453381561007,
+      "surf_to_L0_mean_pct": 0.007510511949702381,
+      "ply_has_normals": true
+    },
+    {
+      "level": 5,
+      "family": "low",
+      "verts": 3400,
+      "min_angle": 1.500011281033504,
+      "frac_below_10deg": 5.845881310894597,
+      "dihedral_mean": 12.951600330609615,
+      "src_err": 0.0,
+      "src_exact": true,
+      "surf_to_L0_max_pct": 0.23259998911059773,
+      "surf_to_L0_mean_pct": 0.029921883691551136,
+      "ply_has_normals": true
+    }
+  ],
+  "sources_exact_all": true,
+  "geodesic_vtp_s": 436.8,
+  "geodesic": [
+    {
+      "level": 0,
+      "self0": 0.0,
+      "nonneg": true,
+      "frac_inf": 0.0
+    },
+    {
+      "level": 1,
+      "self0": 0.0,
+      "nonneg": true,
+      "frac_inf": 0.0
+    },
+    {
+      "level": 2,
+      "self0": 0.0,
+      "nonneg": true,
+      "frac_inf": 0.0
+    },
+    {
+      "level": 3,
+      "self0": 0.0,
+      "nonneg": true,
+      "frac_inf": 0.0
+    },
+    {
+      "level": 4,
+      "self0": 0.0,
+      "nonneg": true,
+      "frac_inf": 0.0
+    },
+    {
+      "level": 5,
+      "self0": 0.0,
+      "nonneg": true,
+      "frac_inf": 0.0
+    }
+  ],
+  "geodesic_ok": true
+}

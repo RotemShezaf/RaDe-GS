@@ -1,0 +1,75 @@
+# Configuration for HyperbolicParaboloid surface - ALL levels and lighting conditions
+# (new_data_4_sources_uniform)
+#
+# Based on: DataSets/configs/polynomial/new_data_4_sources/hyperbolic_paraboloid_all.yaml
+# Changes:
+#   - uniform_wavefront_sampling: true
+#   - add_reverse_ring1_neighbors: true
+#   - output_dir updated to new_data_4_sources_uniform/
+
+dataset_class: GaussianPatchDataset
+
+gaussian_output: "DataSets/configs/polynomial/gaussian_sources/hyperbolic_paraboloid_blue_all.txt"
+geodesic_data: null
+output_dir: "TrainData/datasets/gaussian_patches/new_data_4_sources_uniform/hyperbolic_paraboloid_all"
+
+iteration: null
+
+num_iterations: 1500
+num_sources: 4
+num_train_points: 50
+seed: 42
+
+use_mahalanobis: false
+n_neighbors: 14
+adaptive_target_ring: 3
+adaptive_target_neighbors: 128
+adaptive_k_boost: 24
+adaptive_max_mean_cut: 0.00
+adaptive_max_steps: 10
+normalize_per_patch: true
+
+rings: [2, 3]
+
+ring_size_mapping:
+  euclidean:
+    2: 48
+    3: 128
+    4: 512
+  mahalanobis:
+    2: 90
+    3: 250
+    4: 600
+
+attributes:
+  - xyz
+  #- _aug_normals
+
+# Uniform wavefront sampling and reverse ring injection
+uniform_wavefront_sampling: true
+add_reverse_ring1_neighbors: true
+normalize_all_neighbors: false
+# Outlier filtering disabled
+disable_outlier_filtering: true
+outlier_max_removal_fraction: 0.3
+outlier_without_pu_r1_clean_multiplier: 4.0
+outlier_without_pu_r1_clean_floor: 3.0
+outlier_without_pu_geo_euc_hard_cap: 50.0
+outlier_without_pu_grad_multiplier: 5.0
+outlier_without_pu_grad_floor: 10.0
+outlier_without_pu_grad_cap: 20.0
+outlier_without_pu_fallback_hard_cap: 20.0
+
+nn_mean: 1
+use_r1_min_val: true
+mask_constant: -20.0
+
+dataset:
+  name: "HyperbolicParaboloid (all levels & lights) – new_data_4_sources_uniform"
+  type: "Polynomial"
+  description: "Training examples for Hyperbolic Paraboloid, 4 sources, uniform wavefront sampling, reverse ring injection"
+  characteristics:
+    - "Hyperbolic paraboloid (xy saddle)"
+    - "Mixed curvature"
+    - "Complex geodesic paths"
+    - "15 Gaussian outputs (3 levels × 5 lights)"

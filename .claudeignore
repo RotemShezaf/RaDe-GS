@@ -1,0 +1,73 @@
+# Binary / large data — unreadable or token-expensive
+*.ply
+*.npz
+*.pth
+*.pt
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.pdf
+*.zip
+*.so
+*.o
+*.a
+*.ncu-rep
+*.nii
+
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# Reference-only (CLAUDE.md: do not read/run)
+Gaussian_MAE/
+deep_eikonal_revisit/
+__MACOSX/
+
+# External dependencies — not our code
+KNN_CUDA/
+SIBR_viewers/
+submodules/
+lpipsPyTorch/
+dtu_eval/
+eval_tnt/
+
+# Large training/output data
+TrainData/
+output*/
+output_sphere/
+checkpoints/
+
+# Generated outputs and reports
+logs/
+wandb/
+analysis_output/
+geodesic_results/
+_mmp_logs/
+_remesh_v3_logs/
+rotem_skill/
+
+# Log files (scattered at root and subdirs)
+*.log
+_*.log
+
+# Backup and scratch files
+*.bak
+out.txt
+nodes.txt
+failed_shapes_high_res.txt
+_inventory_v3.txt
+_remesh_inventory.txt
+_dog0_u17.txt
+condaenv.*.requirements.txt
+env.yaml
+
+# Miscellaneous non-code assets
+assets/
+RaDe_Gs.pdf
+
+# Cryptic 6-char binary files created by tools at repo root
+# Pattern: exactly 6 alphanumeric chars, no extension
+[0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z]

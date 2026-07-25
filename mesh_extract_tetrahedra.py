@@ -11,8 +11,22 @@ from gaussian_renderer import GaussianModel
 import numpy as np
 import trimesh
 
-from utils.tetmesh import marching_tetrahedra
-from tetranerf.utils.extension import cpp
+# Lazy-import tetranerf / utils.tetmesh inside marching_tetrahedra_with_binary_search;
+# the SDF pipeline (evaluage_alpha) doesn't need them, and importing them eagerly
+# breaks on hosts where tetranerf_cpp_extension was built against an incompatible
+# torch/numpy ABI.
+marching_tetrahedra = None  # populated on first use
+cpp = None                  # populated on first use
+
+
+def _load_tetra_extensions():
+    global marching_tetrahedra, cpp
+    if marching_tetrahedra is None:
+        from utils.tetmesh import marching_tetrahedra as _mt
+        marching_tetrahedra = _mt
+    if cpp is None:
+        from tetranerf.utils.extension import cpp as _cpp
+        cpp = _cpp
 
 
 @torch.no_grad()
@@ -27,6 +41,7 @@ def evaluage_alpha(points, views, gaussians, pipeline, background, kernel_size):
 
 @torch.no_grad()
 def marching_tetrahedra_with_binary_search(model_path, views, gaussians: GaussianModel, pipeline, background, kernel_size, move_cpu:bool):
+    _load_tetra_extensions()
     # generate tetra points here
     points, points_scale = gaussians.get_tetra_points()
     cells = cpp.triangulate(points)

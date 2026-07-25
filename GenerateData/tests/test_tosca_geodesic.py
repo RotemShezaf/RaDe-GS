@@ -83,10 +83,50 @@ class TestLoadToscaGtMesh:
         mesh = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
         mesh.export(str(shape_dir / "mesh_high_res_arc0.5.ply"))
 
-        v, f = load_tosca_gt_mesh(tmp_dir, "cat0", "high_res")
+        v, f, p = load_tosca_gt_mesh(tmp_dir, "cat0", "high_res")
         assert v.shape == (4, 3)
         assert f.shape == (2, 3)
         np.testing.assert_allclose(v, verts, atol=1e-6)
+        assert p.name == "mesh_high_res_arc0.5.ply"
+
+    def test_target_below_source_returns_original(self, tmp_dir):
+        """target_vertex_count <= source vertex count is a no-op."""
+        import trimesh
+
+        shape_dir = tmp_dir / "cat0"
+        shape_dir.mkdir()
+        verts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]], dtype=np.float64)
+        faces = np.array([[0, 1, 2], [1, 3, 2]], dtype=np.int32)
+        trimesh.Trimesh(vertices=verts, faces=faces, process=False).export(
+            str(shape_dir / "mesh_high_res_arc0.5.ply")
+        )
+
+        v, f, p = load_tosca_gt_mesh(
+            tmp_dir, "cat0", "high_res", target_vertex_count=2
+        )
+        assert v.shape == (4, 3)
+        # No subdivided cache file should have been written
+        assert not list(shape_dir.glob("*_subdivide_*_res_*.ply"))
+        assert p.name == "mesh_high_res_arc0.5.ply"
+
+    def test_subdivides_and_caches_when_target_exceeds_source(self, tmp_dir):
+        """When target > source vertex count, returns subdivided mesh and caches it."""
+        import trimesh
+
+        shape_dir = tmp_dir / "cat0"
+        shape_dir.mkdir()
+        sphere = trimesh.creation.icosphere(subdivisions=1)  # 42 vertices
+        sphere.export(str(shape_dir / "mesh_high_res_arc0.3.ply"))
+
+        v, f, p = load_tosca_gt_mesh(
+            tmp_dir, "cat0", "high_res", target_vertex_count=400
+        )
+        # Should have grown beyond the original 42 vertices.
+        assert len(v) > 42
+        # Cached subdivided mesh exists with the expected naming.
+        cached = list(shape_dir.glob("mesh_high_res_arc0.3_subdivide_*_res_*.ply"))
+        assert len(cached) == 1
+        assert p == cached[0]
 
 
 # ---------------------------------------------------------------------------
@@ -243,6 +283,52 @@ class TestSelectSourcesNearGaussians:
         )
         assert len(np.unique(idx)) == len(idx)
 
+    def test_distance_filter_excludes_far_gaussians(self, simple_mesh_vertices):
+        """Gaussians with distance > threshold should be excluded from candidates."""
+        # 5 Gaussians close to the mesh, 5 far away.
+        gauss_vi = np.arange(10)
+        dists = np.array([0.1, 0.2, 0.1, 0.3, 0.1, 5.0, 6.0, 7.0, 8.0, 9.0], dtype=np.float64)
+        gauss_pos = simple_mesh_vertices[gauss_vi]
+
+        idx, _ = select_sources_near_gaussians(
+            simple_mesh_vertices, gauss_pos, 3,
+            gaussian_vertex_indices=gauss_vi,
+            gaussian_mesh_distances=dists,
+            max_gauss_mesh_dist_for_source=1.0,
+        )
+        # Only indices 0-4 are close; all returned indices must be in {0..4}
+        assert set(idx.tolist()).issubset({0, 1, 2, 3, 4})
+
+    def test_distance_filter_none_disables_filter(self, simple_mesh_vertices):
+        """When max_gauss_mesh_dist_for_source is None, no filtering occurs."""
+        gauss_vi = np.arange(10)
+        dists = np.array([0.1, 0.2, 0.1, 0.3, 0.1, 5.0, 6.0, 7.0, 8.0, 9.0], dtype=np.float64)
+        gauss_pos = simple_mesh_vertices[gauss_vi]
+
+        idx_no_filter, _ = select_sources_near_gaussians(
+            simple_mesh_vertices, gauss_pos, 8,
+            gaussian_vertex_indices=gauss_vi,
+            gaussian_mesh_distances=dists,
+            max_gauss_mesh_dist_for_source=None,
+        )
+        # With no filter, all 10 unique indices are candidates → 8 selected
+        assert len(idx_no_filter) == 8
+
+    def test_distance_filter_all_excluded_raises_gracefully(self, simple_mesh_vertices):
+        """If all Gaussians are filtered out, function still returns an empty array without crash."""
+        gauss_vi = np.arange(5)
+        dists = np.array([5.0, 6.0, 7.0, 8.0, 9.0], dtype=np.float64)
+        gauss_pos = simple_mesh_vertices[gauss_vi]
+
+        idx, pos = select_sources_near_gaussians(
+            simple_mesh_vertices, gauss_pos, 3,
+            gaussian_vertex_indices=gauss_vi,
+            gaussian_mesh_distances=dists,
+            max_gauss_mesh_dist_for_source=0.01,  # threshold below all distances
+        )
+        assert len(idx) == 0
+        assert pos.shape == (0, 3)
+
 
 # ---------------------------------------------------------------------------
 #  FPS integration (uses utils.misc.fps_gs)
@@ -321,7 +407,7 @@ class TestEndToEndSmoke:
 
         # Closest mesh vertex/face per Gaussian
         g2m_idx, g2m_dist = find_closest_mesh_vertices(gauss_pos, verts)
-        bary_face, bary_w = find_closest_mesh_faces_barycentric(gauss_pos, verts, faces, g2m_idx)
+        bary_face, bary_w = find_closest_mesh_faces_barycentric(gauss_pos, verts, faces)
 
         # Fake mesh geodesic distances (use Euclidean as surrogate)
         mesh_geo = np.linalg.norm(verts[src_idx, None, :] - verts[None, :, :], axis=2)  # (S, V)
@@ -348,3 +434,159 @@ class TestEndToEndSmoke:
                 f"{gauss_geo[i, src_gauss_idx[i]]:.4f} is too large "
                 f"(max_dist={max_dist:.4f})"
             )
+
+
+# ---------------------------------------------------------------------------
+#  Resume logic (step 5b) and --current_sources sub-selection (step 5c)
+# ---------------------------------------------------------------------------
+
+def _apply_resume_filter(gt_partial_dir, source_gaussian_indices, source_indices, source_positions):
+    """Replicate the step-5b resume filter from main() so it can be unit-tested."""
+    from pathlib import Path
+    already_done_gauss: set = set()
+    for _pf in Path(gt_partial_dir).glob("sources_batch_*.npz"):
+        try:
+            pdata = np.load(_pf)
+            already_done_gauss.update(int(x) for x in pdata['source_gaussian_indices'])
+        except Exception:
+            pass
+    if already_done_gauss:
+        _remaining = ~np.isin(source_gaussian_indices, list(already_done_gauss))
+        source_gaussian_indices = source_gaussian_indices[_remaining]
+        source_indices          = source_indices[_remaining]
+        source_positions        = source_positions[_remaining]
+    return source_gaussian_indices, source_indices, source_positions
+
+
+class TestResumeFilterLogic:
+    """Unit tests for the source-level resume filter (step 5b of the geodesic pipeline).
+
+    The filter scans ``gt_partial/*.npz`` files, collects all
+    ``source_gaussian_indices`` already computed, and removes those sources
+    from the current dispatch pool.
+    """
+
+    def test_no_partial_files_keeps_all_sources(self, tmp_dir):
+        """Empty partial dir → all sources retained."""
+        gt_partial_dir = tmp_dir / "gt_partial"
+        gt_partial_dir.mkdir()
+
+        sg_idx = np.array([0, 1, 2, 3])
+        s_idx  = np.arange(4)
+        s_pos  = np.zeros((4, 3), dtype=np.float32)
+
+        out_sg, out_s, out_pos = _apply_resume_filter(gt_partial_dir, sg_idx, s_idx, s_pos)
+
+        assert len(out_sg) == 4
+        np.testing.assert_array_equal(out_sg, sg_idx)
+
+    def test_done_sources_removed_from_pool(self, tmp_dir):
+        """Sources whose gaussian indices appear in partial files are filtered out."""
+        gt_partial_dir = tmp_dir / "gt_partial"
+        gt_partial_dir.mkdir()
+
+        # Partial batch 0 covers Gaussian indices 2 and 5
+        np.savez(str(gt_partial_dir / "sources_batch_0_0_3.npz"),
+                 source_gaussian_indices=np.array([2, 5]))
+        # Partial batch 1 covers Gaussian index 8
+        np.savez(str(gt_partial_dir / "sources_batch_1_3_4.npz"),
+                 source_gaussian_indices=np.array([8]))
+
+        # Full pool: 8 sources over Gaussians [0,2,4,5,6,7,8,9]
+        sg_idx = np.array([0, 2, 4, 5, 6, 7, 8, 9])
+        s_idx  = np.arange(8)
+        s_pos  = np.zeros((8, 3), dtype=np.float32)
+
+        out_sg, out_s, out_pos = _apply_resume_filter(gt_partial_dir, sg_idx, s_idx, s_pos)
+
+        # Gaussians 2, 5, 8 are done; 0, 4, 6, 7, 9 remain
+        assert set(out_sg.tolist()) == {0, 4, 6, 7, 9}
+        assert len(out_sg) == 5
+        assert len(out_s) == 5
+        assert len(out_pos) == 5
+
+    def test_all_sources_done_yields_empty_pool(self, tmp_dir):
+        """When all sources are already computed, the pool is empty after filtering."""
+        gt_partial_dir = tmp_dir / "gt_partial"
+        gt_partial_dir.mkdir()
+
+        sg_idx = np.array([0, 1, 2, 3])
+        np.savez(str(gt_partial_dir / "sources_batch_0_0_4.npz"),
+                 source_gaussian_indices=sg_idx.copy())
+
+        out_sg, out_s, out_pos = _apply_resume_filter(
+            gt_partial_dir, sg_idx, np.arange(4), np.zeros((4, 3), dtype=np.float32)
+        )
+
+        assert len(out_sg) == 0
+        assert len(out_s) == 0
+
+    def test_corrupt_partial_file_is_skipped_gracefully(self, tmp_dir):
+        """A partial file that cannot be read is silently ignored."""
+        gt_partial_dir = tmp_dir / "gt_partial"
+        gt_partial_dir.mkdir()
+
+        # Write a corrupt / non-npz file with the expected name pattern
+        (gt_partial_dir / "sources_batch_0_0_2.npz").write_bytes(b"NOT_VALID_NPZ")
+
+        sg_idx = np.array([0, 1, 2, 3])
+        out_sg, _, _ = _apply_resume_filter(
+            gt_partial_dir, sg_idx, np.arange(4), np.zeros((4, 3), dtype=np.float32)
+        )
+
+        # Corrupt file is skipped; all sources retained
+        assert len(out_sg) == 4
+
+
+class TestCurrentSourcesSubselect:
+    """Unit tests for the --current_sources FPS sub-selection (step 5c of the pipeline).
+
+    When ``args.current_sources < len(remaining_sources)`` the pipeline sub-selects
+    that many sources via FPS on their positions.
+    """
+
+    def test_subselect_reduces_count(self):
+        """FPS sub-select yields exactly current_sources sources."""
+        from utils.misc import fps_gs
+
+        source_positions = np.column_stack([
+            np.linspace(0, 10, 16), np.zeros(16), np.zeros(16)
+        ]).astype(np.float32)
+        source_gaussian_indices = np.arange(16)
+        source_indices          = np.arange(16)
+        current_sources = 8
+
+        _fps_idx = fps_gs(
+            positions=source_positions, n=current_sources,
+            attributes=["xyz"], device="cpu",
+        )
+        out_pos  = source_positions[_fps_idx]
+        out_sg   = source_gaussian_indices[_fps_idx]
+        out_s    = source_indices[_fps_idx]
+
+        assert len(out_pos) == current_sources
+        assert len(out_sg)  == current_sources
+        assert len(out_s)   == current_sources
+        assert len(np.unique(out_s)) == current_sources
+
+    def test_condition_false_when_current_ge_remaining(self):
+        """If current_sources >= len(remaining), the sub-select is not triggered."""
+        source_indices = np.array([0, 1, 2])
+
+        for current_sources in (3, 4, 100, None):
+            should_subselect = (
+                current_sources is not None
+                and current_sources < len(source_indices)
+            )
+            assert not should_subselect, f"Should not sub-select when current_sources={current_sources}"
+
+    def test_condition_true_when_current_lt_remaining(self):
+        """If current_sources < len(remaining), sub-select must be triggered."""
+        source_indices = np.arange(16)
+        for current_sources in (1, 8, 15):
+            should_subselect = (
+                current_sources is not None
+                and current_sources < len(source_indices)
+            )
+            assert should_subselect, f"Should sub-select when current_sources={current_sources}"
+

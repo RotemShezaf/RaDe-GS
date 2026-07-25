@@ -67,6 +67,7 @@ adaptive_target_neighbors: 128
 adaptive_k_boost: 22
 adaptive_max_mean_cut: 0.00
 adaptive_max_steps: 8
+#normalize_per_patch: true
 normalize_per_patch: true
 
 # Ring configuration
@@ -88,8 +89,8 @@ attributes:
   - xyz
 
 # Outlier filtering
-disable_outlier_filtering: true
-
+#disable_outlier_filtering: true
+disable_outlier_filtering: false
 # Normalization and padding
 nn_mean: 1
 use_r1_min_val: true
@@ -106,3 +107,6 @@ dataset:
     - "HyperbolicParaboloid: mixed curvature (15 outputs)"
     - "45 total Gaussian outputs for maximum diversity"
     - "Weighted sampling for balanced training"
+
+# Use old normalization: max_dist from the predicted point (origin)
+normalize_from_center: false

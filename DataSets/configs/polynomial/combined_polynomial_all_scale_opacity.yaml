@@ -110,3 +110,6 @@ dataset:
     - "45 total Gaussian outputs for maximum diversity"
     - "Weighted sampling for balanced training"
     - "Attributes: xyz + scale + opacity"
+
+# Use old normalization: max_dist from the predicted point (origin)
+normalize_from_center: false

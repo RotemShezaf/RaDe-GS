@@ -1,0 +1,10 @@
+# tosca_mm_clrf_v2_84_mmp per-shape selector — dog5 (9 levels)
+dog5/level_1_v217600
+dog5/level_2_v108800
+dog5/level_3_v54400
+dog5/level_4_v27200
+dog5/level_5_v13600
+dog5/level_6_v6800
+dog5/level_7_v3400
+dog5/level_ex2_v870400
+dog5/level_ex3_v435200

@@ -1,0 +1,58 @@
+{
+  "experiment": "Mode A vs C vs Binary — cat0/sweep_u17, no side_override",
+  "model_path": "TrainData/TOSCA/SyntheticColmapData/ncc_3d_texture/cat0/high_res_subdivide_butterfly_3/light_0/sweep_u17",
+  "gt_mesh": "TrainData/TOSCA/processed/cat0/mesh_high_res_arc0.857965_subdivide_butterfly_3_res_0.106563.ply",
+  "iteration": 45000,
+  "n_gaussians": 148823,
+  "side_override": "none",
+  "modes": {
+    "mode_c": {
+      "search_mode": "laplacian",
+      "output_suffix": "mode_c",
+      "hyperparams": {"K_LAP": 0.5, "K_EPS_LAP": 0.25},
+      "coverage": {"finite": 125477, "floaters": 23346, "finite_ratio": 0.843},
+      "sdf_stats": {"min": -1.6911, "max": 0.7791, "mean": 0.0589, "median_abs": 0.2730},
+      "vs_gt_mesh": {
+        "n_evaluated": 125477,
+        "rmse": 0.31867,
+        "mae": 0.26523,
+        "pearson_r": 0.06960,
+        "spearman_rho": -0.12828,
+        "sign_accuracy": 0.3240,
+        "inside_sign_accuracy": 0.3186,
+        "outside_sign_accuracy": 0.6441,
+        "balanced_sign_accuracy": 0.4814,
+        "near_surface_sign_acc": 0.4766,
+        "gt_distribution": {"inside_pct": 98.4, "outside_pct": 1.6}
+      },
+      "notes": "84% coverage but sign acc 32% (< 50% random baseline). Pearson r≈0, Spearman ρ≈-0.13. Systematic sign reversal for inside-mesh Gaussians."
+    },
+    "mode_a": {
+      "search_mode": "alpha",
+      "output_suffix": "mode_a",
+      "hyperparams": {"K_RADIUS_BRACKET": 8.0, "fork_heuristic": "furthest"},
+      "coverage": {"finite": 0, "floaters": 148823, "finite_ratio": 0.0},
+      "vs_gt_mesh": null,
+      "failure_mode": "bracket_no_sign_change",
+      "failure_detail": "esdf_left>0 for 148717/148823 (99.9%) Gaussians — all-cameras alpha profile is bell-shaped; both bracket endpoints have alpha<tau, so esdf>0 on left AND right. No sign straddling → 100% floaters.",
+      "notes": "Mode A requires side_override=above/below (directional cameras) to form a valid alpha=tau bracket."
+    },
+    "mode_binary": {
+      "search_mode": "binary",
+      "output_suffix": "mode_binary",
+      "hyperparams": {"K_RADIUS_BRACKET": 8.0},
+      "coverage": {"finite": 0, "floaters": 148823, "finite_ratio": 0.0},
+      "vs_gt_mesh": null,
+      "failure_mode": "bracket_no_sign_change",
+      "failure_detail": "Same bracket as Mode A (p_left = center - 8*max_scale*n, p_right = center + 8*max_scale*n). Same esdf_left>0 failure. 100% floaters.",
+      "notes": "Mode Binary is vanilla Mode A — inherits the same directional rendering requirement."
+    }
+  },
+  "bracket_diagnostics_shared": {
+    "normal_flipped": 74918,
+    "left_outside": 148717,
+    "right_outside": 14163,
+    "center_inside": 148218,
+    "bracket_radius_median": 4.129
+  }
+}
