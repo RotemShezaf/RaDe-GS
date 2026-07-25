@@ -140,8 +140,16 @@ def _topology_variance(method: str, lvl: int, knob: float) -> dict:
     more random topology) + mean valence-histogram L1 distance."""
     meshes, hists = [], []
     for seed in SEEDS:
-        json_path, mesh_path = _combo_paths(f"{method}:{lvl}:{seed}:{knob}")
-        if not (json_path.exists() and mesh_path.exists()):
+        # combo tokens carry the knob verbatim ("200", "0.0", "0.35") while the
+        # loaded reports store floats (200.0) — try the plausible spellings
+        candidates = {str(knob), f"{knob:g}"}
+        if float(knob).is_integer():
+            candidates.add(str(int(knob)))
+        for k in sorted(candidates):
+            json_path, mesh_path = _combo_paths(f"{method}:{lvl}:{seed}:{k}")
+            if json_path.exists() and mesh_path.exists():
+                break
+        else:
             return {}
         with np.load(mesh_path) as z:
             meshes.append((z["V"].astype(np.float64), z["F"].astype(np.int64)))

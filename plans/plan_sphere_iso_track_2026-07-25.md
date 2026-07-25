@@ -150,6 +150,41 @@ levels 435200→850 **+ two new coarse levels 425 and 212**).
 3. **STOP: present results + method recommendation + proposed min-angle
    threshold; wait for user approval.**
 
+### Phase 1 RESULTS (2026-07-25, 220/220 combos, gipdeep6/9/10/12, ~40 min)
+
+Full tables: `TrainData/Sphere/_iso_benchmark/benchmark_summary.{md,json}`.
+Worst-seed edge-length CV (gate < 0.10), 5 seeds, best knob per method:
+
+| method | 435200 | 27200 | 850 | 212 | cross-seed edge overlap | min-angle worst |
+|---|---|---|---|---|---|---|
+| iso_cvt (Lloyd, m1 as specified) | 0.171 FAIL | 0.171 FAIL | 0.177 FAIL | 0.168 FAIL | 0.75 | 14-26 deg |
+| iso_icosphere+pyacvd (m4 as specified) | 0.169 FAIL | 0.170 FAIL | 0.108 FAIL | 0.084 pass | 0.75-1.0 | 11-41 deg |
+| **iso_force_rand @200** | **0.074 PASS** | **0.074 PASS** | **0.073 PASS** | **0.078 PASS** | **0.83** | **34-40 deg** |
+| iso_force_fib @200 | 0.067 PASS | 0.067 PASS | 0.063 PASS | 0.075 PASS | 0.90 | 35-42 deg |
+
+- Both ORIGINALLY SPECIFIED methods fail the mandated CV<10% gate at nearly
+  all levels: pyacvd clustering intrinsically injects ~12-17% edge spread
+  (even at sigma=0 on a perfect icosphere), and Lloyd-CVT from random points
+  stalls in a glassy valence-defect state (val6~0.43) at CV~0.17 regardless
+  of iterations.
+- **force_relax_sphere** (DistMesh-style repulsive edge springs + hull
+  re-triangulation, added per Q1's superior-alternative invitation) passes at
+  EVERY level: from pure random init (`iso_force_rand`, maximal per-seed
+  topology randomness - no deterministic backbone) worst CV 0.073-0.078;
+  from jittered-Fibonacci init (`iso_force_fib`) worst CV 0.063-0.075 but
+  higher cross-seed edge overlap (0.90 vs 0.83 - shapes share the lattice
+  backbone).
+- Sigma auto-tune (Q5) maps to the iteration knob for the force methods:
+  **200 iters** (60 also passes for fib at CV<=0.083, 3x cheaper).
+- Proposed min-angle HARD gate (Q15): **25 deg** (worst observed across all
+  passing force combos: 31.4 deg).
+- Cost at 435200: ~10 min/level/shape (force_rand@200), trivially srun-parallel.
+
+**RECOMMENDATION: `iso_force_rand` @ 200 iterations** - the only candidate
+meeting the CV gate at every level with seed-random topology by construction.
+`iso_force_fib` kept as the isotropy-optimal alternative. AWAITING USER
+APPROVAL (this is the Q43 checkpoint).
+
 ### Phase 2 — Geometry production (after approval)
 - `--base_mode` + `--out_root` wiring; `LEVEL_TARGETS_ISO = [...doubling..., 425, 212]`.
 - Gates per Q14/Q15; manifest `generator: sphere_mesh_lib v3-iso`.
