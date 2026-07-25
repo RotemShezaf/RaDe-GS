@@ -85,6 +85,8 @@ class GaussianPatchTransformer(nn.Module):
         use_cls_token: bool = True,
         sort_by: Optional[str] = None,
         geo_center_mode: str = "zero",
+        geo_pe_scale: float = 1.0,
+        geo_pe_scale_learnable: bool = False,
     ):
         """
         Initialize GaussianPatchTransformer.
@@ -271,8 +273,17 @@ class GaussianPatchTransformer(nn.Module):
                     "'geodesic_center' in attributes")
         self.geo_center_indices = self._compute_attributes_indices(["geodesic_center"]) \
             if "geodesic_center" in attributes else {}
+        # geo_pe_scale (2026-07-25, sphere_iso track): multiply the normalized
+        # geodesic_center scalar INSIDE the PE sinusoid (never the sort order,
+        # features, or labels). Absent config key => 1.0 => byte-identical.
+        # The 'max_neighbors'/'learnable' presets are resolved to a number by
+        # the TRAIN script (args resolution) before reaching this constructor.
+        self.geo_pe_scale = float(geo_pe_scale)
+        self.geo_pe_scale_learnable = bool(geo_pe_scale_learnable)
         if pos_encoding_type == "geodesic_center":
-            self.geo_center_pos_embed = GeodesicScalarEncoding(embed_dim=embed_dim)
+            self.geo_center_pos_embed = GeodesicScalarEncoding(
+                embed_dim=embed_dim, scale=self.geo_pe_scale,
+                learnable_scale=self.geo_pe_scale_learnable)
         else:
             self.geo_center_pos_embed = None
 
@@ -2025,6 +2036,8 @@ def create_gaussian_patch_transformer(
         'use_cls_token': True,
         'sort_by': None,          # None -> auto (geodesic for geodesic_center PE, else euclidean)
         'geo_center_mode': 'zero',  # zero (keep col, write 0.0) | drop (remove col from encoder input)
+        'geo_pe_scale': 1.0,        # numeric multiplier on the geodesic_center PE input
+        'geo_pe_scale_learnable': False,  # softplus-positive learnable scale (init = geo_pe_scale)
     }
     
     # Update with provided config

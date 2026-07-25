@@ -281,12 +281,36 @@ class GeodesicScalarEncoding(nn.Module):
     feature encoder.
     """
 
-    def __init__(self, embed_dim: int, pe_features: int = 32, pe_periods: int = 10000):
+    def __init__(self, embed_dim: int, pe_features: int = 32, pe_periods: int = 10000,
+                 scale: float = 1.0, learnable_scale: bool = False):
+        """``scale`` multiplies the geodesic scalar BEFORE the sinusoid
+        (geo_pe_scale, 2026-07-25): the normalized geodesic-from-center values
+        are << 1, so at scale 1.0 only the lowest-frequency sinusoids vary —
+        multiplying by e.g. the saved neighbour cap spreads the values across
+        the frequency bands. ``learnable_scale`` parameterizes it as
+        softplus(raw) > 0 initialized at ``scale``. Default (1.0, False) is
+        byte-identical to the pre-2026-07-25 module (no new state entries)."""
         super().__init__()
         self.pe_features = pe_features
         self.pe_periods = pe_periods
+        if not (float(scale) > 0.0):
+            raise ValueError(f"geo PE scale must be > 0, got {scale}")
+        self.learnable_scale = bool(learnable_scale)
+        if self.learnable_scale:
+            s = torch.tensor(float(scale), dtype=torch.float32)
+            # stable softplus inverse: log(expm1(s)) == s for large s
+            raw = torch.log(torch.expm1(s)) if s < 20.0 else s
+            self._scale_raw = nn.Parameter(raw)
+        else:
+            self._scale_const = float(scale)  # plain attr: state_dict unchanged
         raw_dim = pe_features * 2  # 1 scalar × features × 2 (sin + cos)
         self.proj = nn.Linear(raw_dim, embed_dim)
+
+    @property
+    def scale_value(self) -> torch.Tensor:
+        if self.learnable_scale:
+            return torch.nn.functional.softplus(self._scale_raw)
+        return torch.tensor(self._scale_const)
 
     def forward(self, geo_center: torch.Tensor) -> torch.Tensor:
         """
@@ -296,6 +320,10 @@ class GeodesicScalarEncoding(nn.Module):
         Returns:
             Positional encodings of shape ``(B, N, embed_dim)``.
         """
+        if self.learnable_scale:
+            geo_center = geo_center * torch.nn.functional.softplus(self._scale_raw)
+        elif self._scale_const != 1.0:
+            geo_center = geo_center * self._scale_const
         pe_raw = sinusoidal(geo_center, self.pe_features, self.pe_periods)  # (B,N,1,F,2)
         pe_raw = pe_raw.flatten(-3)  # (B, N, F*2)
         return self.proj(pe_raw)

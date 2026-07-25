@@ -1,0 +1,133 @@
+"""geo_pe_scale (2026-07-25, sphere_iso track): multiplier on the normalized
+geodesic_center scalar INSIDE the GeodesicScalarEncoding sinusoid.
+
+Contract (plans/plan_sphere_iso_track_2026-07-25.md Q17-Q27):
+  * absent key / 1.0 + not-learnable  -> byte-identical to the old module
+    (same state_dict keys, same forward output);
+  * the scale affects ONLY the geodesic PE — sort order, features, labels and
+    the CLS/prefix-PE rule are untouched;
+  * 'learnable' -> softplus-positive nn.Parameter initialized at the resolved
+    preset value;
+  * checkpoint round-trip preserves the learned value.
+"""
+import torch
+import pytest
+
+from models.GaussianPatchTransformer import create_gaussian_patch_transformer as mk
+from models.utils import GeodesicScalarEncoding
+
+COMMON = dict(attributes=["xyz", "geodesic_center"], point_attributes=[], embed_dim=32,
+              encoder_depth=2, num_heads=4, mlp_ratio=2.0, pool="max",
+              pos_encoding_type="geodesic_center", sort_by="geodesic",
+              encoder_type="linear")
+
+
+def _batch(B=4, N=16, seed=0):
+    torch.manual_seed(seed)
+    nb = torch.randn(B, N, 5)                    # xyz(0:3), geodesic_center(3), source_geo(4)
+    nb[:, :, 3] = torch.rand(B, N) * 3
+    vm = torch.ones(B, N, dtype=torch.bool); vm[:, -3:] = False
+    nb[:, :, 4] = torch.where(vm, torch.rand(B, N) * 5, torch.full((B, N), -10.0))
+    return nb, torch.zeros(B, 0), vm
+
+
+# ── back-compat ─────────────────────────────────────────────────────────────
+
+def test_default_scale_1_state_dict_unchanged():
+    enc_old_keys = set(GeodesicScalarEncoding(embed_dim=32).state_dict().keys())
+    enc_new = GeodesicScalarEncoding(embed_dim=32, scale=1.0, learnable_scale=False)
+    assert set(enc_new.state_dict().keys()) == enc_old_keys  # no new entries
+
+
+def test_default_model_forward_byte_identical():
+    torch.manual_seed(0)
+    m1 = mk(**COMMON)                       # absent key
+    torch.manual_seed(0)
+    m2 = mk(**COMMON, geo_pe_scale=1.0, geo_pe_scale_learnable=False)
+    nb, pf, vm = _batch()
+    m1.eval(); m2.eval()
+    with torch.no_grad():
+        assert torch.equal(m1(nb, pf, vm), m2(nb, pf, vm))
+
+
+def test_old_checkpoint_loads_into_default_model():
+    m1 = mk(**COMMON)
+    m2 = mk(**COMMON, geo_pe_scale=1.0)
+    m2.load_state_dict(m1.state_dict(), strict=True)  # keys identical
+
+
+# ── scale semantics ─────────────────────────────────────────────────────────
+
+def test_scale_changes_pe_output():
+    enc = GeodesicScalarEncoding(embed_dim=32, scale=108.0)
+    g = torch.rand(2, 8, 1) * 0.02
+    ref = GeodesicScalarEncoding(embed_dim=32)
+    ref.load_state_dict(enc.state_dict())
+    assert not torch.allclose(enc(g), ref(g))
+    assert torch.allclose(enc(g), ref(g * 108.0))     # scale == input multiply
+
+
+def test_scale_does_not_change_sort_or_features():
+    """Same weights, different scale: predictions differ ONLY through the PE —
+    zeroing the geodesic column path (mask identical) keeps sort identical, so
+    a scale change must not affect models with a non-geodesic PE."""
+    torch.manual_seed(0)
+    m1 = mk(**{**COMMON, "pos_encoding_type": "none"}, geo_pe_scale=50.0)
+    torch.manual_seed(0)
+    m2 = mk(**{**COMMON, "pos_encoding_type": "none"})
+    nb, pf, vm = _batch()
+    m1.eval(); m2.eval()
+    with torch.no_grad():
+        assert torch.equal(m1(nb, pf, vm), m2(nb, pf, vm))
+
+
+def test_invalid_scale_raises():
+    with pytest.raises(ValueError):
+        mk(**COMMON, geo_pe_scale=0.0)
+    with pytest.raises(ValueError):
+        mk(**COMMON, geo_pe_scale=-3.0)
+
+
+# ── learnable variant ───────────────────────────────────────────────────────
+
+def test_learnable_init_matches_preset_and_positive():
+    enc = GeodesicScalarEncoding(embed_dim=32, scale=108.0, learnable_scale=True)
+    assert isinstance(enc._scale_raw, torch.nn.Parameter)
+    assert float(enc.scale_value) == pytest.approx(108.0, rel=1e-5)
+    with torch.no_grad():
+        enc._scale_raw.fill_(-50.0)           # extreme raw value
+    assert float(enc.scale_value) > 0.0       # softplus keeps it positive
+
+
+def test_learnable_gradient_flows():
+    m = mk(**COMMON, geo_pe_scale=10.0, geo_pe_scale_learnable=True)
+    nb, pf, vm = _batch()
+    m.train()
+    m(nb, pf, vm).sum().backward()
+    g = m.geo_center_pos_embed._scale_raw.grad
+    assert g is not None and torch.isfinite(g)
+
+
+def test_learnable_checkpoint_roundtrip():
+    m = mk(**COMMON, geo_pe_scale=10.0, geo_pe_scale_learnable=True)
+    with torch.no_grad():
+        m.geo_center_pos_embed._scale_raw.fill_(3.21)
+    m2 = mk(**COMMON, geo_pe_scale=10.0, geo_pe_scale_learnable=True)
+    m2.load_state_dict(m.state_dict(), strict=True)
+    assert float(m2.geo_center_pos_embed.scale_value) == pytest.approx(
+        float(m.geo_center_pos_embed.scale_value))
+
+
+# ── factory / config path (inference mirror) ────────────────────────────────
+
+def test_factory_config_dict_path():
+    cfg = dict(COMMON)
+    cfg.update(geo_pe_scale=71.0, geo_pe_scale_learnable=False)
+    m = mk(config=cfg)
+    assert m.geo_pe_scale == 71.0
+    assert float(m.geo_center_pos_embed.scale_value) == pytest.approx(71.0)
+
+
+def test_factory_old_config_without_keys():
+    m = mk(config=dict(COMMON))               # old checkpoint YAML: keys absent
+    assert m.geo_pe_scale == 1.0 and not m.geo_pe_scale_learnable

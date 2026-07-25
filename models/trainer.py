@@ -399,6 +399,15 @@ class Trainer:
                     print(f"\n[Training] EPOCH {epoch + 1} Train - Loss: {train_metrics['loss']:.4f}, MAE: {train_metrics['mae']:.4f}, MSE: {train_metrics['mse']:.4f}, Rel Error: {train_metrics['relative_error_pct']:.2f}%")
                     print(f"Val   - Loss: {val_metrics['loss']:.4f}, MAE: {val_metrics['mae']:.4f}, MSE: {val_metrics['mse']:.4f}, Rel Error: {val_metrics['relative_error_pct']:.2f}%")
             
+            # Learnable geodesic-PE scale (geo_pe_scale, 2026-07-25): track its value
+            _geo_pe = getattr(self.model, "geo_center_pos_embed", None)
+            _geo_pe_scale = (float(_geo_pe.scale_value)
+                             if _geo_pe is not None
+                             and getattr(_geo_pe, "learnable_scale", False)
+                             else None)
+            if _geo_pe_scale is not None and self.logger:
+                self.logger.info(f" geo_pe_scale (learned): {_geo_pe_scale:.4f}")
+
             # Log to wandb
             if self.use_wandb:
                 import wandb
@@ -412,7 +421,9 @@ class Trainer:
                     'val/mae': val_metrics['mae'],
                     'val/mse': val_metrics['mse'],
                     'val/relative_error_pct': val_metrics['relative_error_pct'],
-                    'learning_rate': current_lr
+                    'learning_rate': current_lr,
+                    **({'geo_pe_scale': _geo_pe_scale}
+                       if _geo_pe_scale is not None else {}),
                 })
             
             # Save best model (tracked by validation MAE)

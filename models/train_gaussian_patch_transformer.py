@@ -261,6 +261,33 @@ def main():
     else:
         max_neighbors = dataset_config["ring_size_mapping"][method][args.ring]
 
+    # geo_pe_scale resolution (2026-07-25, sphere_iso track): YAML model.geo_pe_scale
+    # accepts a number, 'max_neighbors' (the SAVED per-ring cap — patch_max_neighbors,
+    # NOT the model cap) or 'learnable' (softplus scalar, init = the resolved
+    # 'max_neighbors' preset). Absent key ⇒ 1.0 ⇒ byte-identical old behavior.
+    # The RESOLVED numeric is written back onto args so the checkpoint companion
+    # YAML carries it and inference (ModelHandler) mirrors training automatically.
+    def _saved_cap() -> float:
+        _saved_map = dataset_config.get("patch_max_neighbors") \
+            or dataset_config["ring_size_mapping"]
+        return float(_saved_map[method][args.ring])
+
+    _raw_scale = getattr(args, "geo_pe_scale", None)
+    geo_pe_scale_learnable = bool(getattr(args, "geo_pe_scale_learnable", False))
+    if _raw_scale is None:
+        geo_pe_scale = 1.0
+    elif isinstance(_raw_scale, str) and _raw_scale == "max_neighbors":
+        geo_pe_scale = _saved_cap()
+    elif isinstance(_raw_scale, str) and _raw_scale == "learnable":
+        geo_pe_scale, geo_pe_scale_learnable = _saved_cap(), True
+    else:
+        geo_pe_scale = float(_raw_scale)
+    if geo_pe_scale <= 0.0:
+        raise ValueError(f"geo_pe_scale must be > 0, got {geo_pe_scale}")
+    args.geo_pe_scale_preset = _raw_scale if isinstance(_raw_scale, str) else None
+    args.geo_pe_scale = geo_pe_scale
+    args.geo_pe_scale_learnable = geo_pe_scale_learnable
+
     # Resolve point_attributes
     point_attributes = args.point_attributes  # None | [] | list-of-strings
 
@@ -304,7 +331,13 @@ def main():
         use_cls_token=args.use_cls_token,
         sort_by=getattr(args, "sort_by", None),
         geo_center_mode=getattr(args, "geo_center_mode", "zero"),
+        geo_pe_scale=args.geo_pe_scale,
+        geo_pe_scale_learnable=args.geo_pe_scale_learnable,
     )
+    if args.geo_pe_scale != 1.0 or args.geo_pe_scale_learnable:
+        logger.info(f"  geo_pe_scale:    {args.geo_pe_scale:g}"
+                    f"{' (learnable init)' if args.geo_pe_scale_learnable else ''}"
+                    f"{f' [preset {args.geo_pe_scale_preset}]' if args.geo_pe_scale_preset else ''}")
     model.print_model_info()
 
     # ── Optimizer & scheduler ─────────────────────────────────────────
