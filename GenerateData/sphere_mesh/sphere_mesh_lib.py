@@ -176,6 +176,231 @@ def build_noisy_base(target_points: int, sigma_rel: float, aspect: float,
 
 
 # ---------------------------------------------------------------------------
+#  Isotropic base builders (sphere_iso track, 2026-07-25)
+#  See plans/plan_sphere_iso_track_2026-07-25.md — Phase 1 benchmark candidates.
+# ---------------------------------------------------------------------------
+
+ISO_MIN_BASE_RATIO = 1.5   # smallest icosphere with V >= ratio * target
+
+
+def _icosphere_subdivisions_for(target_points: int,
+                                min_ratio: float = ISO_MIN_BASE_RATIO,
+                                base_floor: int = DEFAULT_BASE_FLOOR) -> int:
+    """Smallest subdivision k with 10*4^k+2 >= max(min_ratio*target, floor)."""
+    need = max(min_ratio * target_points, float(base_floor))
+    k = 0
+    while 10 * 4 ** k + 2 < need:
+        k += 1
+    return k
+
+
+def build_icosphere_base(target_points: int, sigma_rel: float,
+                         rng: np.random.Generator,
+                         min_ratio: float = ISO_MIN_BASE_RATIO,
+                         base_floor: int = DEFAULT_BASE_FLOOR):
+    """Icosphere base + light Gaussian noise + unit re-projection (iso track).
+
+    A subdivided icosahedron (near-perfect valence-6, no UV poles) replaces the
+    UV sphere of :func:`build_noisy_base`; noise is measured in units of the
+    base mean edge length exactly as in the UV path. Returns a pyvista
+    ``PolyData`` ready for pyacvd. Counts are 10*4^k+2, so the caller still
+    clusters to the exact level target.
+    """
+    import pyvista as pv
+    import trimesh
+
+    k = _icosphere_subdivisions_for(target_points, min_ratio, base_floor)
+    ico = trimesh.creation.icosphere(subdivisions=k, radius=1.0)
+    V = np.asarray(ico.vertices, np.float64)
+    F = np.asarray(ico.faces, np.int64)
+    V = _project_unit(V)
+    if sigma_rel > 0.0:
+        h = mean_edge_length(V, F)
+        V = V + rng.normal(0.0, sigma_rel * h, size=V.shape)
+        V = _project_unit(V)
+        V, F, _ = untangle_and_orient(V, F)
+    return pv.PolyData(V, np.hstack([np.full((len(F), 1), 3, np.int64),
+                                     F]).ravel())
+
+
+def _hull_faces(V: np.ndarray) -> np.ndarray:
+    """Convex-hull triangulation of unit-sphere points (every point is a hull
+    vertex, so the count is exact)."""
+    from scipy.spatial import ConvexHull
+
+    hull = ConvexHull(V)
+    if len(hull.vertices) != len(V):
+        raise RuntimeError(
+            f"convex hull dropped {len(V) - len(hull.vertices)} points "
+            "(coincident points on the sphere?)")
+    return hull.simplices.astype(np.int64)
+
+
+def _dual_cell_centroids(V: np.ndarray, F: np.ndarray) -> np.ndarray:
+    """Area-weighted barycentric dual-cell centroid per vertex.
+
+    Each incident face contributes its (area, centroid); the fixed point of
+    moving every vertex to this centroid (re-projected to the sphere) is a
+    centroidal (CVT-like) configuration — this is what equalizes point DENSITY,
+    which plain 1-ring averaging (Tutte equilibrium) does not.
+    """
+    n = len(V)
+    fc = (V[F[:, 0]] + V[F[:, 1]] + V[F[:, 2]]) / 3.0
+    fa = 0.5 * np.linalg.norm(
+        np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1)
+    w = np.zeros(n)
+    acc = np.zeros_like(V)
+    for k in range(3):
+        w += np.bincount(F[:, k], weights=fa, minlength=n)
+        for d in range(3):
+            acc[:, d] += np.bincount(F[:, k], weights=fa * fc[:, d],
+                                     minlength=n)
+    return acc / np.maximum(w, 1e-300)[:, None]
+
+
+def lloyd_polish(V: np.ndarray, F: np.ndarray, n_iters: int = 30,
+                 step: float = 1.0) -> np.ndarray:
+    """Fixed-connectivity spherical Lloyd polish: move each vertex toward its
+    area-weighted dual-cell centroid, re-projecting to the unit sphere.
+    Improves edge-length isotropy without changing the mesh topology."""
+    V = np.asarray(V, np.float64).copy()
+    for _ in range(int(n_iters)):
+        c = _dual_cell_centroids(V, F)
+        V = _project_unit(V + step * (c - V))
+    return V
+
+
+def build_cvt_sphere(target: int, rng: np.random.Generator,
+                     n_iters: int = 60, rehull_every: int = 5,
+                     step: float = 1.0) -> Tuple[np.ndarray, np.ndarray]:
+    """Approximate spherical CVT: random unit points + Lloyd on hull dual cells.
+
+    Random points on the sphere are moved to their area-weighted dual-cell
+    centroid (projected back to the unit sphere) with the hull re-triangulated
+    every ``rehull_every`` iterations so connectivity can change as points
+    move — Lloyd's method with barycentric dual cells, whose fixed point is a
+    centroidal (CVT) configuration with seed-dependent random topology.
+    Returns ``(V float64 unit-norm, F int64 outward-wound)`` with EXACTLY
+    ``target`` vertices.
+    """
+    V = _project_unit(rng.normal(size=(int(target), 3)))
+    F = None
+    for it in range(int(n_iters)):
+        if F is None or it % int(rehull_every) == 0:
+            F = _hull_faces(V)
+        c = _dual_cell_centroids(V, F)
+        V = _project_unit(V + step * (c - V))
+    F = _hull_faces(V)
+    V, F, _ = untangle_and_orient(V, F)
+    return V, F
+
+
+def fibonacci_sphere(n: int) -> np.ndarray:
+    """Fibonacci (golden-angle) lattice on the unit sphere — arbitrary count,
+    near-uniform spacing by construction."""
+    i = np.arange(int(n), dtype=np.float64)
+    ga = np.pi * (3.0 - np.sqrt(5.0))
+    z = 1.0 - 2.0 * (i + 0.5) / n
+    r = np.sqrt(np.maximum(0.0, 1.0 - z * z))
+    th = ga * i
+    return np.stack([r * np.cos(th), r * np.sin(th), z], axis=1)
+
+
+def force_relax_sphere(V: np.ndarray, n_iters: int = 200,
+                       rehull_every: int = 2, fscale: float = 1.2,
+                       dt: float = 0.3) -> Tuple[np.ndarray, np.ndarray]:
+    """DistMesh-style repulsive edge-spring relaxation on the unit sphere.
+
+    Each hull edge shorter than ``fscale * mean`` pushes its endpoints apart
+    (repulsion only), vertices are re-projected to the sphere and the hull is
+    re-triangulated every ``rehull_every`` iterations so topology reorganizes.
+    Unlike Lloyd (which equalizes dual-cell AREAS and stalls at edge-CV ~0.16
+    from random inits), this directly minimizes edge-length variance — the
+    production CV<10% gate quantity. Measured (2026-07-25 probes): random init,
+    200 iters -> CV ~0.072, min angle ~38deg, val6 ~0.81 at 850 and 27200.
+    """
+    V = np.asarray(V, np.float64).copy()
+    n = len(V)
+    e = None
+    for it in range(int(n_iters)):
+        if e is None or it % int(rehull_every) == 0:
+            F = _hull_faces(V)
+            e = np.unique(np.sort(np.concatenate(
+                [F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0)
+        d = V[e[:, 1]] - V[e[:, 0]]
+        L = np.linalg.norm(d, axis=1)
+        h0 = fscale * L.mean()
+        fmag = np.maximum(0.0, h0 - L) / np.maximum(L, 1e-300)
+        f = fmag[:, None] * d
+        disp = np.zeros_like(V)
+        for c in range(3):
+            disp[:, c] = (np.bincount(e[:, 1], weights=f[:, c], minlength=n)
+                          - np.bincount(e[:, 0], weights=f[:, c], minlength=n))
+        V = _project_unit(V + dt * disp)
+    F = _hull_faces(V)
+    V, F, _ = untangle_and_orient(V, F)
+    return V, F
+
+
+# ---------------------------------------------------------------------------
+#  Isotropy + topology-variance metrics (sphere_iso track)
+# ---------------------------------------------------------------------------
+
+def edge_length_metrics(V: np.ndarray, F: np.ndarray) -> Dict:
+    """Euclidean edge-length isotropy metrics (Q3/Q4: CV, max-dev, max/min)."""
+    e = np.unique(np.sort(np.concatenate(
+        [F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0)
+    L = np.linalg.norm(V[e[:, 0]] - V[e[:, 1]], axis=1)
+    mean = float(L.mean())
+    return {
+        "n_edges": int(len(L)),
+        "edge_mean": mean,
+        "edge_cv": float(L.std() / mean),
+        "edge_max_dev": float(np.abs(L - mean).max() / mean),
+        "edge_max_min_ratio": float(L.max() / L.min()),
+    }
+
+
+def valence_histogram(V: np.ndarray, F: np.ndarray, max_val: int = 12) -> Dict:
+    """Vertex-valence distribution (fractions; valences > max_val binned)."""
+    e = np.unique(np.sort(np.concatenate(
+        [F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0)
+    val = (np.bincount(e[:, 0], minlength=len(V))
+           + np.bincount(e[:, 1], minlength=len(V)))
+    val = np.clip(val, 0, max_val)
+    hist = np.bincount(val, minlength=max_val + 1) / len(V)
+    return {str(k): float(hist[k]) for k in range(3, max_val + 1)
+            if hist[k] > 0.0}
+
+
+def valence_hist_l1(hist_a: Dict, hist_b: Dict) -> float:
+    """L1 distance between two valence histograms (same keys or missing=0)."""
+    keys = set(hist_a) | set(hist_b)
+    return float(sum(abs(hist_a.get(k, 0.0) - hist_b.get(k, 0.0))
+                     for k in keys))
+
+
+def edge_overlap_fraction(VA: np.ndarray, FA: np.ndarray,
+                          VB: np.ndarray, FB: np.ndarray) -> float:
+    """Cross-seed topology overlap: map A's vertices to nearest B vertices and
+    measure the fraction of A's edges that exist in B's edge set. 1.0 = same
+    connectivity up to vertex positions; low values = genuinely random topology."""
+    from scipy.spatial import cKDTree
+
+    def _edges(F):
+        return np.unique(np.sort(np.concatenate(
+            [F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0)
+
+    ea, eb = _edges(FA), _edges(FB)
+    m = cKDTree(VB).query(VA)[1]
+    mapped = np.sort(m[ea], axis=1)
+    mapped = mapped[mapped[:, 0] != mapped[:, 1]]  # collapsed edges can't match
+    set_b = set(map(tuple, eb.tolist()))
+    hits = sum(1 for ab in map(tuple, mapped.tolist()) if ab in set_b)
+    return float(hits / len(ea))
+
+
+# ---------------------------------------------------------------------------
 #  pyacvd clustering -> one level
 # ---------------------------------------------------------------------------
 
