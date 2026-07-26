@@ -374,6 +374,27 @@ gt_geodesic.npz, normals.npz, source_map.npz}` + `manifest_sphere.json` +
 `validate_sphere.json`. Orchestration/validators: `scripts/sphere_mesh/`.
 Plan/report: `plans/{plan,report}_sphere_mesh_track_2026-07-16.md`.
 
+### Isotropic sibling track `--base_mode iso_force_rand` (sphere_iso, 2026-07-26)
+
+`create_sphere_levels.py --base_mode {uv,iso_force_rand,iso_force_fib}` (default
+`uv` = the noisy path above, byte-identical incl. manifest). Iso modes build each
+level by **DistMesh-style force relaxation** (`force_relax_sphere`: repulsion-only
+edge springs vs h0=1.2x mean edge, hull re-triangulation every 2 iters, exact
+radial re-projection every step; `build_iso_base` inits i.i.d.-random (`rand`,
+production - independent topology per seed) or jittered-Fibonacci (`fib`)).
+EXACT vertex counts (every spherical point is a hull vertex). 12-level
+`ISO_TARGETS` (10 doubling + 425 + 212), default out_root
+`TrainData/Sphere/mesh_multilevel_iso/`. HARD gates (`check_level_quality_iso`):
+edge-CV < 10% + min-face-angle >= 25 deg on top of the v2 topology gate; retries
+re-draw the init seed. Chosen by a 220-combo benchmark
+(`scripts/sphere_mesh/iso/benchmark_iso_methods.py`) where BOTH originally
+specified methods (icosphere+noise+pyacvd, Lloyd-CVT) FAIL the CV gate
+(pyacvd intrinsically injects ~12-17% edge spread even at sigma=0; Lloyd stalls
+glassy at CV~0.17). Production: 80x12 all attempt-0 (byte-reproducible), worst
+CV 0.082, worst min-angle 31.5 deg. Tests:
+`GenerateData/sphere_mesh/tests/test_iso_generation.py`.
+Plan/report: `plans/{plan,report}_sphere_iso_track_2026-07-25.md`.
+
 ---
 
 ## TOSCA Geodesic Pipeline (Complex)

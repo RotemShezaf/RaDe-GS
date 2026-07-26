@@ -128,6 +128,23 @@ culling) / model caps **16/34/58** (~p99.9 valid), ~8.0 M examples/ring, **float
 **Gotcha:** `/tmp` is node-local; write srun outputs under `/home` (NFS). gipdeep1 is NOT
 repo-mounted; gipdeep7 IS.
 
+### `sphere_iso_mm_80` (`sphere_mesh/iso/`, 2026-07-26)
+
+Isotropic sibling: iso geometry benchmark + fleet + PROPORTIONAL patches + train.
+
+| Script | Purpose |
+|---|---|
+| `iso/benchmark_iso_methods.py` (+`launch_benchmark_tmux.sh`) | Phase-1 method benchmark (220 combos; force_relax won, both specified methods fail CV<10%) + `--aggregate` |
+| `iso/generate_iso_tmux.sh` | 80-shape geometry fleet (`--base_mode iso_force_rand`, 12 levels) |
+| `iso/compute_proportional_iters.py` | ∝V allocation -> `proportional_iters.json` + selector (exact 8M/ring) |
+| `iso/generate_patches_perlevel_iso.sh` | 960 per-(shape,level) srun jobs passing per-job `--num_iterations` |
+| `iso/check_proportionality.py` | Q45(d): on-disk counts == allocation exactly |
+| `iso/train/train_geo_ring{3,4}{,_tmux}.sh` | Train iso models (geo_pe_scale: max_neighbors; NOT launched) |
+
+Validation reuses `validate_sphere.py` (now applies iso HARD gates manifest-driven,
+`--root .../mesh_multilevel_iso`) + `patches/validate_dataset.py` (extended for
+proportional allocation).
+
 ---
 
 ## Pipeline Checklist: Adding a New Shape

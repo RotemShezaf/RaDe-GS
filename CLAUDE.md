@@ -69,8 +69,15 @@ doubling, +-2%, **NOT nested**); every vertex lies on the unit sphere to <1e-12
   geodesic_center PE, `use_r1_min_val: true`, ~8.0 M examples/ring, float32, one merged
   `all/` file/ring) via `scripts/sphere_mesh/patches/` + `.../train/`; models
   `models/configs/sphere/mesh_multilevel/`. See DataSets/CLAUDE.md `sphere_mm_80`.
+- **Isotropic sibling `sphere_iso_mm_80` (2026-07-26):** `--base_mode iso_force_rand`
+  (force relaxation, hard CV<10% + min-angle≥25° gates, 12 levels incl. 425/212,
+  exact counts, 0 retries) + PROPORTIONAL patches (8.0M/ring ∝V) + `model.geo_pe_scale`
+  (geodesic_center PE input multiplier: float | max_neighbors | learnable; absent ⇒ 1.0).
+  Data `TrainData/Sphere/mesh_multilevel_iso/` + `.../gaussian_patches/sphere_iso_mm_80/`;
+  scripts `scripts/sphere_mesh/iso/`. See `plans/report_sphere_iso_track_2026-07-25.md`.
 - Plan/report: `plans/{plan,report}_sphere_mesh_track_2026-07-16.md`,
-  `plans/plan_sphere_patches_2026-07-17.md`
+  `plans/plan_sphere_patches_2026-07-17.md`,
+  `plans/{plan,report}_sphere_iso_track_2026-07-25.md`
 
 ## Full Pipeline (End-to-End)
 
@@ -181,6 +188,7 @@ Always ask questions using clickable checkboxes/interactive options, even for si
 | `DataSets/configs/tosca/subdivide_mesh/mesh_multilevel_clrf_v2_mmp/` + `models/configs/subdivide_mesh/v2_mmp/` | **Active** — `tosca_mm_clrf_v2_84_mmp` (2026-07-15): v2 geometry, EXACT mmp geodesic PE, saved-vs-model cap split (saved 59/119/200 = absolute max ⇒ 0 culling; model 24/48/83 at load after dropout), 84 shapes × 9 levels. Supersedes `mesh_multilevel_clrf_tight` (which culled 7.7% of ring-4 patches at generation) |
 | `mesh_multilevel_clrf_v2_mmp_r1min/` + `models/.../v2_mmp_r1min/` | **Active** — `tosca_mm_clrf_v2_84_mmp_r1min` (2026-07-16): sibling of v2_84_mmp with `use_r1_min_val: true` so dropout protects the geo-min anchor (r1_min is dropout-only, NOT a model feature); dropout p0.5/ratio1.0; built via per-(shape,level) fan-out |
 | `GenerateData/sphere_mesh/` + `DataSets/configs/sphere/mesh_multilevel/` + `scripts/sphere_mesh/patches/` | **Active** - sphere mesh-vertex track (geometry 2026-07-16, `sphere_mm_80` PATCHES 2026-07-17): 80 noisy unit spheres × 10 independent pyacvd levels (435200→850), ANALYTIC geodesic GT, 128 sources/level; validated 80/80. Patches: mmp geodesic_center PE, `use_r1_min_val: true`, saved caps 38/71/108 (0 culling) / model caps 16/34/58 (~p99.9 valid), ~8.0 M examples/ring, float32 |
+| `--base_mode iso_force_rand` + `DataSets/configs/sphere/mesh_multilevel_iso/` + `models/configs/sphere/mesh_multilevel_iso/` + `scripts/sphere_mesh/iso/` | **Active** - `sphere_iso_mm_80` (2026-07-26): ISOTROPIC sibling track — 80 force-relaxed spheres (DistMesh-style, random init, HARD gates edge-CV<10% + min-angle≥25°) × 12 levels (+coarse 425/212), 960/960 attempt-0, worst CV 0.082; PROPORTIONAL patches (8.0M/ring exactly, ∝V, iters 2501→1); saved caps 23/45/73 / model 16/34/57; model configs set `geo_pe_scale: max_neighbors`. Validated end-to-end (80/80 + deep + dataset + proportionality). See `plans/report_sphere_iso_track_2026-07-25.md` |
 | `models/configs/new_data_4_sources/` | **Active** — current primary experiment |
 | `models/configs/new_data_4_sources_uniform/` | **Active** — compared vs above |
 | `models/configs/combined_polynomial_ring3.yaml` | **Active** — main combined config |

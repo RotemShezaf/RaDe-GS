@@ -82,6 +82,18 @@ Plan/report: `plans/{plan,report}_local_geodesic_neighbors_2026-06-30.md`.
 Scripts: `scripts/tosca/subdivide_mesh/mesh_multilevel_clrf_tight/`. Report:
 `plans/report_clrf81_geodesic_pe_2026-06-30.md`.
 
+### geo_pe_scale (2026-07-26, sphere_iso track)
+
+`model.geo_pe_scale` multiplies the LOAD-NORMALIZED `geodesic_center` scalar inside
+`GeodesicScalarEncoding.forward` BEFORE the sinusoid (sort/features/labels/loss
+untouched). Values: float | `max_neighbors` (resolves to the SAVED per-ring cap =
+`patch_max_neighbors`, NOT the model cap) | `learnable` (softplus-positive scalar,
+init = resolved preset, logged during training). **Absent ⇒ 1.0 ⇒ byte-identical.**
+Resolution in `train_gaussian_patch_transformer.py`; the RESOLVED numeric is saved
+to the checkpoint companion YAML so ModelHandler/FM inference mirror it
+automatically (conflicting manual override raises). CLS/prefix-PE rule unchanged
+(neighbor tokens only). Tests: `models/tests/test_geo_pe_scale.py` (11).
+
 ### Attention Types
 - `standard` — Vanilla multi-head (default, current best)
 - `geodesic` — Graph-based geodesic distance score (NeurIPS 2022 approach)

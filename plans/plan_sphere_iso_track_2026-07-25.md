@@ -1,6 +1,9 @@
 # Plan: Isotropic Sphere Track + PE Scaling + Proportional Patches (`sphere_iso_mm_80`) — 2026-07-25
 
-Status: **AWAITING PLAN REVIEW** (scoped via a 50-question session, 2026-07-25).
+Status: **DONE** (2026-07-26). Method approved at the Q43 checkpoint
+(`iso_force_rand` @200, min-angle gate 25 deg); dataset generated, patched and
+validated end-to-end. Final report:
+[report_sphere_iso_track_2026-07-25.md](report_sphere_iso_track_2026-07-25.md).
 Branch: `feat/sphere-iso` (branched after the 2026-07-25 repo cleanup commit).
 Predecessors: [report_sphere_mesh_track_2026-07-16.md](report_sphere_mesh_track_2026-07-16.md),
 [report_sphere_patches_2026-07-17.md](report_sphere_patches_2026-07-17.md).
@@ -236,6 +239,28 @@ APPROVAL (this is the Q43 checkpoint).
 ### Phase 5 — Docs & report
 - Final report `plans/report_sphere_iso_track_2026-07-25.md`; CLAUDE.md/README
   updates; memory index update.
+
+### Phase 4/5 RESULTS (2026-07-26)
+
+- **Caps (Q39)**: saved 23/45/73 = EXACT ring maxima over all 960 levels
+  (validate_sphere --ring_sizes; r1 max 7); model 16/34/57 = ~p99.9 of the
+  valid-neighbour distribution (18.9M patches/ring, 12 shapes x 12 levels;
+  >=99.87% of valid neighbours kept). Far tighter than noisy sphere_mm_80
+  (38/71/108 / 16/34/58) - isotropy shrinks the irregular-vertex tail.
+- **Patches**: 960 proportional jobs on 31 slots (gipdeep6/7/9/10/12),
+  combine OK: EXACTLY 8,000,000 examples/ring, widths 121/231/371
+  (= cap*5+6, 0 culling), float32, 23 GB total in `all/`.
+- **Validation (Q45) - ALL PASS**:
+  (a) 80/80 shapes, extended iso gate battery (incl. hard CV + min-angle);
+  (b) deep 1M-triple geodesic check on 8 shapes (triangle + Euclid-LB at
+      float32 rounding, 0 Inf/NaN) - `_deep_geodesic_8shape.json`;
+  (c) validate_dataset.py: widths/dtype/NaN/labels/loader model-caps/geo-cap
+      monotonicity - PASS (extended for proportional allocation);
+  (d) proportionality: on-disk counts == allocation EXACTLY, all rings.
+- **Model configs (Q28)**: `models/configs/sphere/mesh_multilevel_iso/`
+  ring3+ring4 with `model.geo_pe_scale: max_neighbors`; train scripts
+  `scripts/sphere_mesh/iso/train/`. NOT launched (Q44).
+- geo_pe_scale implementation + 11-test pytest landed earlier (Phase 3).
 
 ## Risks / notes
 - pyacvd on an icosphere base may still produce irregular valence (ACVD does not

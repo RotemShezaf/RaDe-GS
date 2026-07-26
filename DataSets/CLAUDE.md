@@ -385,6 +385,28 @@ Mirrors `mesh_multilevel_clrf_v2_mmp_r1min` (EXACT **mmp** geodesic_center PE,
 - Levels are NOT nested and have no bary_map.npz; the geodesic label is exact by construction.
   Plan: `plans/plan_sphere_patches_2026-07-17.md`.
 
+### `sphere_iso_mm_80` - ISOTROPIC sphere track, PROPORTIONAL patches (2026-07-26)
+
+SIBLING of `sphere_mm_80` on the new iso geometry (`TrainData/Sphere/mesh_multilevel_iso/`,
+80 force-relaxed spheres x 12 levels incl. coarse 425/212; see GenerateData/CLAUDE.md).
+Recipe identical (mmp geodesic_center PE, `use_r1_min_val: true`, `cap_drop_policy:
+farthest`, float32, ONE `all/` file per ring) with THREE deltas:
+- **PROPORTIONAL allocation (Q29-Q33)**: per-(shape,level) examples ∝ ACTUAL vertex
+  count, total EXACTLY 8,000,000/ring (iters 2501@435200 -> 1@212, no floor), via
+  per-job `--num_iterations` from `gaussian_sources/proportional_iters.json`.
+  **GOTCHA: the config merge is config-wins for numerics** ⇒ the base config sets
+  `num_iterations: null` so the CLI value survives.
+- **Caps re-derived on iso geometry**: saved 23/45/73 = EXACT ring maxima over all
+  960 levels (0 culling; much tighter than noisy 38/71/108 - isotropy shrinks the
+  irregular tail); model 16/34/57 = ~p99.9 valid-neighbour (18.9M patches/ring
+  sampled; >=99.87% valid kept). Widths cap*5+6 = 121/231/371 (~23 GB total).
+- Model configs (`models/configs/sphere/mesh_multilevel_iso/`) set
+  **`model.geo_pe_scale: max_neighbors`** (multiplies the geodesic_center PE input
+  by the SAVED cap; see models/CLAUDE.md).
+Configs: `DataSets/configs/sphere/mesh_multilevel_iso/` (combined GENERATED from the
+base). Scripts: `scripts/sphere_mesh/iso/`. Validated end-to-end (dataset + loader +
+proportionality PASS). Report: `plans/report_sphere_iso_track_2026-07-25.md`.
+
 ### `tosca_mm_clrf_v2_84_mmp_r1min` — r1_min dropout protection (2026-07-16)
 
 SIBLING of `tosca_mm_clrf_v2_84_mmp` with ONE change: **`use_r1_min_val: true`**. Appends the

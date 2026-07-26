@@ -43,7 +43,15 @@ def main():
     saved_map = cfg["patch_max_neighbors"]["euclidean"]
     model_map = cfg["model_ring_size_mapping"]["euclidean"]
     all_dir = Path(cfg["data_sources"][0]["output_dir"])
-    exp_total = a.n_shapes * a.n_levels * cfg["num_iterations"] * cfg["num_train_points"]
+    if cfg.get("num_iterations") is not None:      # flat allocation (sphere_mm_80)
+        exp_total = (a.n_shapes * a.n_levels
+                     * cfg["num_iterations"] * cfg["num_train_points"])
+    else:                                          # proportional (sphere_iso_mm_80)
+        alloc_json = (Path(a.combined).parent / "gaussian_sources"
+                      / "proportional_iters.json")
+        alloc = json.loads(alloc_json.read_text())
+        exp_total = alloc["realized_examples"]
+        print(f"proportional allocation: expected total from {alloc_json}")
 
     res = {"combined": a.combined, "all_dir": str(all_dir), "ENTRY": ENTRY,
            "TRAILING": TRAILING, "use_r1_min_val": use_r1, "expected_total": exp_total,
