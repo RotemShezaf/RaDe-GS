@@ -57,7 +57,8 @@ def exact_ring_sizes(F: np.ndarray, V: int, rings=(1, 2, 3, 4)) -> dict:
 
 
 def validate_level(level_dir: Path, targets_by_level: dict, rng: np.random.Generator,
-                   n_samples: int, ring_sizes: bool) -> dict:
+                   n_samples: int, ring_sizes: bool,
+                   iso_gates: dict = None) -> dict:
     import trimesh
 
     name = level_dir.name                     # level_<N>_v<count>
@@ -97,8 +98,15 @@ def validate_level(level_dir: Path, targets_by_level: dict, rng: np.random.Gener
 
     from GenerateData.sphere_mesh.sphere_mesh_lib import face_min_angles_deg
     ang = face_min_angles_deg(V, F)
-    rep["min_angle_deg"] = float(ang.min())            # WARN-only
+    rep["min_angle_deg"] = float(ang.min())            # WARN-only (uv track)
     rep["frac_angle_lt10"] = float((ang < 10).mean())  # WARN-only
+
+    if iso_gates:  # sphere_iso track (Q14/Q15): CV + min-angle are HARD
+        from GenerateData.sphere_mesh.sphere_mesh_lib import edge_length_metrics
+        rep.update(edge_length_metrics(V, F))  # all Q3 metrics reported
+        checks["edge_cv"] = rep["edge_cv"] <= iso_gates["edge_cv_gate"]
+        checks["min_angle"] = (
+            rep["min_angle_deg"] >= iso_gates["min_angle_gate_deg"])
 
     nz = np.load(level_dir / "normals.npz")["normals"]
     checks["normals_are_positions"] = bool(
@@ -166,6 +174,9 @@ def main(argv=None) -> int:
     shape_dir = Path(args.root) / args.shape
     manifest = json.loads((shape_dir / "manifest_sphere.json").read_text())
     targets_by_level = {i + 1: t for i, t in enumerate(manifest["targets"])}
+    iso_gates = ({"edge_cv_gate": manifest["edge_cv_gate"],
+                  "min_angle_gate_deg": manifest["min_angle_gate_deg"]}
+                 if manifest.get("base_mode", "uv") != "uv" else None)
     rng = np.random.default_rng(args.seed)
 
     levels = sorted(shape_dir.glob("level_*_v*"),
@@ -173,7 +184,7 @@ def main(argv=None) -> int:
     out = {"shape": args.shape, "n_levels": len(levels), "levels": []}
     for ld in levels:
         rep = validate_level(ld, targets_by_level, rng, args.n_samples,
-                             args.ring_sizes)
+                             args.ring_sizes, iso_gates=iso_gates)
         out["levels"].append(rep)
         status = "PASS" if rep["pass"] else "FAIL"
         print(f"[{args.shape}] {ld.name}: {status} "

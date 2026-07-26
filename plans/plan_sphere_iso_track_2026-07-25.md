@@ -200,6 +200,29 @@ APPROVAL (this is the Q43 checkpoint).
   init at resolved preset; ModelHandler/propagator read it from checkpoint.
 - pytest (Q46b) incl. absent-key byte-identity on an existing checkpoint config.
 
+### Phase 2 RESULTS (2026-07-26)
+
+- **Approved at the Q43 checkpoint: `iso_force_rand` @ 200 iters; min-angle
+  hard gate 25 deg.**
+- Phase 2a wiring (commit dd31c4b): `build_iso_base` / `build_level_iso` /
+  `check_level_quality_iso` + CLI `--base_mode {uv,iso_force_rand,
+  iso_force_fib}`, 12-level `ISO_TARGETS`, default iso out_root
+  `TrainData/Sphere/mesh_multilevel_iso/`; uv path byte-identical (manifest
+  included). 11 new pytest cases; full sphere suite 26 passed; byte-repro
+  verified across runs.
+- Phase 2c production (commit 77b332e launcher): 80 shapes x 12 levels on
+  gipdeep6/9/10/12 (16-way srun). **80/80 manifests ok, 960/960 levels, 0
+  retries (every level passed on attempt 0 => byte-reproducible), 25.5 CPU-h.**
+  Isotropy across all 960 levels: edge-CV mean 0.0731 / max 0.0823 (gate
+  0.10); min-angle min 31.54 deg / mean 38.4 (gate 25).
+- Proportional allocation (Q29-Q33) computed on the ACTUAL dirname counts:
+  sum V = 69,614,960; realized examples/ring = 8,000,000 exactly (drift
+  +0.00%); iters 2501 (435200) -> 1 (212); 0 zero-allocation levels.
+  `DataSets/configs/sphere/mesh_multilevel_iso/gaussian_sources/
+  proportional_iters.json` + `spheres_all.txt`.
+- `validate_sphere.py` extended with the iso hard gates (edge_cv +
+  min_angle from the manifest gate values; manifest-driven, uv unchanged).
+
 ### Phase 4 — Proportional patch dataset
 - Allocation utility + per-(shape,level) `num_iterations` in the launcher
   (`scripts/sphere_mesh/iso/generate_patches_perlevel.sh` + configs).
