@@ -1,0 +1,77 @@
+# sphere_iso_mm_80 geo ring4 (2026-07-26) — iso sibling of the sphere_mm_80 config.
+# Deltas vs sphere_mm_80 (plan Q28): (1) model.geo_pe_scale: max_neighbors —
+# multiplies the geodesic_center PE input by the SAVED ring-4 cap (73);
+# (2) isotropic force-relaxed geometry (12 levels incl. coarse 425/212);
+# (3) PROPORTIONAL patches (~8M/ring split by V). Architecture/optimizer identical.
+#
+#   * saved cap 73 (ring4, exact iso ring max => 0 culling); model geo-caps to 57 at LOAD.
+#   * model cap 57 = ~p99.9 of the measured ISO ring4 VALID-neighbour distribution
+#     (valid mean 30.6 / p99.9 57 / max 68) => >=99.87% of valid neighbours kept.
+#   => transformer seq-len: 1 (CLS) + 57. point_attributes [] => CLS PE = 0.
+#
+# Usage:
+#   python models/train_gaussian_patch_transformer.py \
+#     --train_config models/configs/sphere/mesh_multilevel_iso/combined_sphere_iso_mm_80_geo_ring4.yaml
+dataset:
+  dataset_config: DataSets/configs/sphere/mesh_multilevel_iso/combined_sphere_iso_mm_80.yaml
+  max_examples: null
+  ring: 4
+  subset_seed: 42
+  train_split: 0.8
+  transforms:
+  - name: GaussianPatchCanonicalRotate
+  - max_dropout_ratio: 1.0
+    max_valid_ratio: 1.0
+    min_valid: 1
+    name: SparseContextDropout
+    p: 0.5
+    p_dropout: 1
+  use_r1_min: true             # route r1_min_val to SparseContextDropout (protects geo-min anchor; NOT a model input)
+early_stopping_cfg:
+  early_stopping: true
+  min_delta: 0.0
+  patience: 20
+infrastructure:
+  # 18 = 20 allocated CPUs (gipdeep10) - 2 for the main/pin_memory threads. Loading is
+  # EAGER (train_gaussian_patch_transformer forces lazy_loading=False; NFS mmap per-item
+  # is slow) => train ring (17.5 GB f32) + val ring (~17.5 GB) ≈ 35 GB, trivial vs the
+  # node's ~965 GB free, so workers are CPU-bound, not RAM-bound.
+  num_workers: 18
+  save_dir: ./checkpoints/sphere/mesh_multilevel_iso/sphere_iso_mm_80_geo_ring4
+  save_every: 10
+logging:
+  log_file: ./checkpoints/sphere/mesh_multilevel_iso/sphere_iso_mm_80_geo_ring4/train.log
+  use_wandb: true
+  wandb_project: gaussian-patch-transformer
+  wandb_run_name: sphere-iso-mm-80-geo-ring4
+model:
+  attn_dropout: 0.0001
+  drop_path_rate: 0.0001
+  dropout: 0.0001
+  embed_dim: 128
+  encoder_depth: 4
+  encoder_type: linear
+  mlp_ratio: 4.0
+  num_heads: 8
+  point_attributes: []
+  pool: max
+  geo_pe_scale: max_neighbors   # resolves to the SAVED ring cap (73); Q19 default
+  pos_encoding_type: geodesic_center
+  sort_by: geodesic
+  # geodesic_center is PE/sort-ONLY. 'drop' physically REMOVES the column before the
+  # neighbour encoder (input dim 5 -> 4: xyz + source_geo). Checkpoints are NOT
+  # interchangeable with the legacy 'zero' mode (different encoder weight shape).
+  geo_center_mode: drop
+training:
+  batch_size: 512
+  blended_mse_lambda: 1
+  gradient_clip_norm: 1.0
+  huber_delta: 1.0
+  learning_rate: 0.00015
+  loss_type: mse
+  min_learning_rate: 0.5e-06
+  num_epochs: 150            # was 100; raised to clear the resume guard (start_epoch=100) and give the warm-restart cosine a 50-epoch T_max
+  resume_learning_rate: 5.0e-06  # warm-restart base LR on --resume (checkpoint LR is 5e-7=eta_min => would freeze); gentle so it fine-tunes a converged model without a destructive kick
+  seed: 42
+  warmup_epochs: 10
+  weight_decay: 5.0e-05

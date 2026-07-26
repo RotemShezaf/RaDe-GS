@@ -7,10 +7,14 @@
 #     numerics, and the per-(shape,level) launcher passes --num_iterations
 #     from gaussian_sources/proportional_iters.json (examples PROPORTIONAL to
 #     the level's vertex count, Q29-Q33; total ~8M/ring).
-#   * CAPS: PLACEHOLDER values copied from sphere_mm_80 - RE-DERIVED on the
-#     iso geometry (exact all-vertex ring-maxima scan + valid-neighbor
-#     analysis, Q39) BEFORE any patch generation. Do not generate until the
-#     Phase-4 caps step rewrites this block.
+#   * CAPS RE-DERIVED on the iso geometry (Q39, 2026-07-26):
+#     saved  = EXACT all-vertex ring maxima over all 960 levels
+#              (validate_sphere --ring_sizes): r1=7 r2=23 r3=45 r4=73 => 0 culling
+#              (much tighter than noisy sphere_mm_80's 14/38/71/108 - isotropy).
+#     model  = ~p99.9 of the VALID-neighbour distribution (18.9M patches
+#              sampled, _valid_count_topo on 12 shapes x 12 levels:
+#              r2 mean 9.1/p99.9 16/max 21; r3 18.3/34/42; r4 30.6/57/68)
+#              => caps 16/34/57 keep >=99.87% of valid neighbours.
 # See plans/plan_sphere_iso_track_2026-07-25.md.
 dataset_class: GaussianPatchDataset
 input_type: mesh
@@ -41,29 +45,29 @@ rings:
 - 3
 - 4
 
-# SAVED (on-disk) width = EXACT dataset-wide max (see header). Mean ring
-# sizes are ~19/39/67 (near-regular valence-6); the max includes the rare
-# irregular-vertex tail.
+# SAVED (on-disk) width = EXACT dataset-wide max over all 960 iso levels
+# (see header). Mean ring sizes are ~18/36/60 (near-regular valence-6); the
+# iso maxima are far tighter than the noisy track's (23/45/73 vs 38/71/108).
 patch_max_neighbors:
   euclidean:
-    2: 38
-    3: 71
-    4: 108
+    2: 23
+    3: 45
+    4: 73
 ring_size_mapping:
   euclidean:
-    2: 38
-    3: 71
-    4: 108
+    2: 23
+    3: 45
+    4: 73
 
 # MODEL cap (transformer seq-len), applied at LOAD after dropout, BEFORE
-# normalization. Chosen from the measured sphere VALID-neighbour-count distribution
-# (11.5 M patches sampled: valid = dvert[src,nbr] <= dvert[src,pt] over topology rings
-# + 128 sources; scripts/sphere_mesh/patches/_valid_count_topo.py, 2026-07-17):
-#   valid: ring2 mean 9.4 / p99.9 15 / max 26 ; ring3 mean 19.4 / p99.9 33 / max 52
-#          ring4 mean 33.1 / p99.9 59 / max 84   (only ~half the ring is ever visited).
+# normalization. Chosen from the measured ISO valid-neighbour-count distribution
+# (18.9 M patches/ring sampled: valid = dvert[src,nbr] <= dvert[src,pt] over topology
+# rings + 128 sources; scripts/sphere_mesh/patches/_valid_count_topo.py, 2026-07-26):
+#   valid: ring2 mean 9.1 / p99.9 16 / max 21 ; ring3 mean 18.3 / p99.9 34 / max 42
+#          ring4 mean 30.6 / p99.9 57 / max 68   (only ~half the ring is ever visited).
 # The geo-cap sorts invalid/padding rows LAST, so it only drops a VALID neighbour when
-# valid_count > cap. At {16, 34, 58} it truncates ~0.05% / ~0.09% / ~0.12% of patches
-# (>=99.97% of valid neighbours kept) -- ~p99.9 per ring. Applied AFTER dropout, keeps
+# valid_count > cap. At {16, 34, 57} it truncates ~0.07% / ~0.10% / ~0.12% of patches
+# (>=99.87% of valid neighbours kept) -- ~p99.9 per ring. Applied AFTER dropout, keeps
 # the CLOSEST by geodesic-from-center, so ring-1 + the geo-min anchor always survive.
 # NOTE: this is model_ring_size_mapping (the MODEL cap the loader reads); ring_size_mapping
 # is UNUSED here because patch_max_neighbors is present and overrides it for the saved cap.
@@ -71,7 +75,7 @@ model_ring_size_mapping:
   euclidean:
     2: 16
     3: 34
-    4: 58
+    4: 57
 cap_drop_policy: farthest
 
 attributes:
