@@ -220,13 +220,81 @@ class ModelHandler:
         if has_geo_center:
             config['pos_encoding_type'] = 'geodesic_center'
             config['sort_by'] = 'geodesic'
+            # geo_pe_scale_learnable (2026-07-25) IS structural: a learnable
+            # scale registers `geo_center_pos_embed._scale_raw` as a Parameter,
+            # while a constant scale is a plain attribute absent from the state
+            # dict. Infer it from the state dict so load_state_dict cannot fail
+            # on an unexpected/missing key (the trained value is restored from
+            # the checkpoint; only the flag has to match here).
+            config['geo_pe_scale_learnable'] = \
+                'geo_center_pos_embed._scale_raw' in sd
         print(f"Inferred config: {config}")
         return config
+
+    def _resolve_geo_pe_scale(self) -> None:
+        """Resolve a preset-string ``geo_pe_scale`` in ``self.config`` to a float.
+
+        Training YAMLs may carry ``model.geo_pe_scale: max_neighbors`` or
+        ``: learnable`` (2026-07-25, sphere_iso track). The model constructor
+        needs a number, so mirror the training-time resolution here using the
+        SAME helper (``models.utils.resolve_geo_pe_scale``) and the dataset
+        config referenced by the training YAML.
+
+        For ``learnable`` the resolved number is only the INIT of a parameter
+        that ``load_state_dict`` immediately overwrites with the trained value,
+        so a missing dataset config degrades to 1.0 with a warning. For a
+        constant scale the number is used as-is at inference and MUST be right,
+        so an unresolvable preset raises instead of silently mispredicting.
+        """
+        import yaml as _yaml
+        from models.utils import resolve_geo_pe_scale
+
+        raw = self.config.get('geo_pe_scale')
+        if not isinstance(raw, str):
+            return  # already numeric (or absent ⇒ constructor default 1.0)
+
+        dataset_cfg_path = self.get_dataset_config_path()
+        dataset_config, resolved_path = None, None
+        if dataset_cfg_path:
+            repo_root = Path(__file__).resolve().parents[2]
+            for cand in (Path(dataset_cfg_path), repo_root / dataset_cfg_path):
+                if cand.exists():
+                    dataset_config = _yaml.safe_load(cand.read_text())
+                    resolved_path = cand
+                    break
+
+        ring = (self._raw_yaml or {}).get('dataset', {}).get('ring')
+        if dataset_config is None or ring is None:
+            if raw == 'learnable' or self.config.get('geo_pe_scale_learnable'):
+                print(f"Warning: geo_pe_scale={raw!r} but the dataset config "
+                      f"({dataset_cfg_path}) / ring could not be resolved; "
+                      f"using init 1.0 (the trained value is restored from the "
+                      f"checkpoint, so this is safe for a learnable scale).")
+                self.config['geo_pe_scale'] = 1.0
+                self.config['geo_pe_scale_learnable'] = True
+                return
+            raise ValueError(
+                f"geo_pe_scale={raw!r} needs the training dataset config to "
+                f"resolve (patch_max_neighbors[ring]), but dataset_config="
+                f"{dataset_cfg_path!r} / ring={ring!r} could not be loaded. "
+                f"Pass the correct --train_config, or set a numeric "
+                f"geo_pe_scale in the model YAML.")
+
+        method = ('mahalanobis' if dataset_config.get('use_mahalanobis', False)
+                  else 'euclidean')
+        scale, learnable = resolve_geo_pe_scale(raw, dataset_config, ring, method)
+        # The state-dict-inferred flag (if any) is authoritative for the
+        # module's structure; the preset only supplies the numeric init.
+        learnable = bool(self.config.get('geo_pe_scale_learnable', learnable))
+        self.config['geo_pe_scale'] = scale
+        self.config['geo_pe_scale_learnable'] = learnable
+        print(f"Resolved geo_pe_scale={raw!r} -> {scale} "
+              f"(learnable={learnable}) via {resolved_path}")
 
     def load_model(self, model_path: Union[str, Path]):
         """
         Load a model from a checkpoint file.
-        
+
         Args:
             model_path: Path to the checkpoint file
         """
@@ -263,14 +331,20 @@ class ModelHandler:
                 # silently defaulting to 'index' (see _infer_config_from_state_dict).
                 structural_keys = {'attributes', 'max_neighbors', 'embed_dim',
                                    'encoder_depth', 'encoder_type', 'pool',
-                                   'num_heads', 'point_attributes'}
+                                   'num_heads', 'point_attributes',
+                                   'geo_pe_scale_learnable'}
                 structural_keys |= inferred.keys() & {'pos_encoding_type', 'sort_by'}
                 merged = {**yaml_cfg, **{k: v for k, v in inferred.items()
                                          if k in structural_keys}}
                 self.config = merged
             else:
                 self.config = inferred
-        
+
+        # geo_pe_scale may be a PRESET STRING in the training YAML
+        # ('max_neighbors' / 'learnable'); resolve it to a number before the
+        # model constructor, which requires a float.
+        self._resolve_geo_pe_scale()
+
         # Create model
         self.model = create_gaussian_patch_transformer(config=self.config)
         

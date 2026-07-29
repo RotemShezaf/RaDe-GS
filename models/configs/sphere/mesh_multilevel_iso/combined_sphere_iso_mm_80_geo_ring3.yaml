@@ -1,6 +1,7 @@
 # sphere_iso_mm_80 geo ring3 (2026-07-26) — iso sibling of the sphere_mm_80 config.
-# Deltas vs sphere_mm_80 (plan Q28): (1) model.geo_pe_scale: max_neighbors —
-# multiplies the geodesic_center PE input by the SAVED ring-3 cap (45);
+# Deltas vs sphere_mm_80 (plan Q28): (1) model.geo_pe_scale: learnable —
+# softplus-positive scalar multiplying the geodesic_center PE input, INIT to
+# the SAVED ring-3 cap (45), then trained;
 # (2) isotropic force-relaxed geometry (12 levels incl. coarse 425/212);
 # (3) PROPORTIONAL patches (~8M/ring split by V). Architecture/optimizer identical.
 #
@@ -51,7 +52,7 @@ model:
   num_heads: 8
   point_attributes: []
   pool: max
-  geo_pe_scale: max_neighbors   # resolves to the SAVED ring cap (45); Q19 default
+  geo_pe_scale: learnable   # softplus scalar, init = SAVED ring cap (45), trained
   pos_encoding_type: geodesic_center
   sort_by: geodesic
   geo_center_mode: drop

@@ -36,6 +36,7 @@ from args import parse_train_args, args_to_dict
 from const import build_transforms
 from GaussianPatchTransformer import create_gaussian_patch_transformer
 from trainer import Trainer, EarlyStopping
+from utils import resolve_geo_pe_scale
 from DataSets.gaussian_dataset import (
     GaussianPatchDataset,
     GaussianPatchSubsetDataset,
@@ -265,25 +266,14 @@ def main():
     # accepts a number, 'max_neighbors' (the SAVED per-ring cap — patch_max_neighbors,
     # NOT the model cap) or 'learnable' (softplus scalar, init = the resolved
     # 'max_neighbors' preset). Absent key ⇒ 1.0 ⇒ byte-identical old behavior.
-    # The RESOLVED numeric is written back onto args so the checkpoint companion
-    # YAML carries it and inference (ModelHandler) mirrors training automatically.
-    def _saved_cap() -> float:
-        _saved_map = dataset_config.get("patch_max_neighbors") \
-            or dataset_config["ring_size_mapping"]
-        return float(_saved_map[method][args.ring])
-
+    # Shared with inference: ModelHandler.load_model calls the SAME
+    # resolve_geo_pe_scale on the training YAML it's given, so a checkpoint
+    # trained with a preset re-resolves consistently instead of crashing on
+    # the raw string (there is no separate "companion YAML" — inference reuses
+    # this exact train_config file via --train_config).
     _raw_scale = getattr(args, "geo_pe_scale", None)
-    geo_pe_scale_learnable = bool(getattr(args, "geo_pe_scale_learnable", False))
-    if _raw_scale is None:
-        geo_pe_scale = 1.0
-    elif isinstance(_raw_scale, str) and _raw_scale == "max_neighbors":
-        geo_pe_scale = _saved_cap()
-    elif isinstance(_raw_scale, str) and _raw_scale == "learnable":
-        geo_pe_scale, geo_pe_scale_learnable = _saved_cap(), True
-    else:
-        geo_pe_scale = float(_raw_scale)
-    if geo_pe_scale <= 0.0:
-        raise ValueError(f"geo_pe_scale must be > 0, got {geo_pe_scale}")
+    geo_pe_scale, geo_pe_scale_learnable = resolve_geo_pe_scale(
+        _raw_scale, dataset_config, args.ring, method)
     args.geo_pe_scale_preset = _raw_scale if isinstance(_raw_scale, str) else None
     args.geo_pe_scale = geo_pe_scale
     args.geo_pe_scale_learnable = geo_pe_scale_learnable

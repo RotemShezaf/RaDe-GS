@@ -6,7 +6,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import math
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 _SDPA_AVAILABLE = hasattr(F, 'scaled_dot_product_attention')
 
@@ -267,6 +267,42 @@ class SpatialPositionalEncoding(nn.Module):
         pe_raw = sinusoidal(rel_xyz, self.pe_features, self.pe_periods)
         pe_raw = pe_raw.flatten(-3)  # (B, N, 3 * pe_features * 2)
         return self.proj(pe_raw)  # (B, N, embed_dim)
+
+
+def resolve_geo_pe_scale(raw_scale, dataset_config: dict, ring: int,
+                         method: str = "euclidean") -> Tuple[float, bool]:
+    """Resolve a ``model.geo_pe_scale`` YAML value to ``(scale, learnable)``.
+
+    Shared by training (``train_gaussian_patch_transformer.py``) and inference
+    (``ModelHandler.load_model``) so a checkpoint trained with a preset
+    ('max_neighbors' / 'learnable') can be re-loaded from the SAME training
+    YAML without duplicating this resolution logic (and drifting).
+
+    ``raw_scale`` is the raw YAML value: ``None`` -> 1.0 (byte-identical
+    default); a number -> used as-is; ``'max_neighbors'`` -> the dataset's
+    SAVED per-ring cap (``patch_max_neighbors``, falling back to
+    ``ring_size_mapping``); ``'learnable'`` -> the same saved-cap value as the
+    INIT of a softplus-positive learnable scalar (the actual trained value is
+    restored by ``load_state_dict`` afterward — the init here only has to be
+    a valid positive float, never the final learned number).
+    """
+    def _saved_cap() -> float:
+        saved_map = dataset_config.get("patch_max_neighbors") \
+            or dataset_config["ring_size_mapping"]
+        return float(saved_map[method][ring])
+
+    learnable = False
+    if raw_scale is None:
+        scale = 1.0
+    elif isinstance(raw_scale, str) and raw_scale == "max_neighbors":
+        scale = _saved_cap()
+    elif isinstance(raw_scale, str) and raw_scale == "learnable":
+        scale, learnable = _saved_cap(), True
+    else:
+        scale = float(raw_scale)
+    if scale <= 0.0:
+        raise ValueError(f"geo_pe_scale must be > 0, got {scale}")
+    return scale, learnable
 
 
 class GeodesicScalarEncoding(nn.Module):

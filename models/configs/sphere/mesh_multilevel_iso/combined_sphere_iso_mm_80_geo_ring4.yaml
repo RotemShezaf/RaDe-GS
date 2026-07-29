@@ -1,6 +1,7 @@
 # sphere_iso_mm_80 geo ring4 (2026-07-26) — iso sibling of the sphere_mm_80 config.
-# Deltas vs sphere_mm_80 (plan Q28): (1) model.geo_pe_scale: max_neighbors —
-# multiplies the geodesic_center PE input by the SAVED ring-4 cap (73);
+# Deltas vs sphere_mm_80 (plan Q28): (1) model.geo_pe_scale: learnable —
+# softplus-positive scalar multiplying the geodesic_center PE input, INIT to
+# the SAVED ring-4 cap (73), then trained;
 # (2) isotropic force-relaxed geometry (12 levels incl. coarse 425/212);
 # (3) PROPORTIONAL patches (~8M/ring split by V). Architecture/optimizer identical.
 #
@@ -30,13 +31,13 @@ dataset:
 early_stopping_cfg:
   early_stopping: true
   min_delta: 0.0
-  patience: 20
+  patience: 30
 infrastructure:
-  # 18 = 20 allocated CPUs (gipdeep10) - 2 for the main/pin_memory threads. Loading is
+  # 34 = 36 allocated CPUs (gipdeep10) - 2 for the main/pin_memory threads. Loading is
   # EAGER (train_gaussian_patch_transformer forces lazy_loading=False; NFS mmap per-item
   # is slow) => train ring (17.5 GB f32) + val ring (~17.5 GB) ≈ 35 GB, trivial vs the
   # node's ~965 GB free, so workers are CPU-bound, not RAM-bound.
-  num_workers: 18
+  num_workers: 34
   save_dir: ./checkpoints/sphere/mesh_multilevel_iso/sphere_iso_mm_80_geo_ring4
   save_every: 10
 logging:
@@ -55,7 +56,7 @@ model:
   num_heads: 8
   point_attributes: []
   pool: max
-  geo_pe_scale: max_neighbors   # resolves to the SAVED ring cap (73); Q19 default
+  geo_pe_scale: learnable   # softplus scalar, init = SAVED ring cap (73), trained
   pos_encoding_type: geodesic_center
   sort_by: geodesic
   # geodesic_center is PE/sort-ONLY. 'drop' physically REMOVES the column before the
