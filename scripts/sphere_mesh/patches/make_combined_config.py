@@ -40,6 +40,14 @@ def main():
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--sel", default=SEL)
     ap.add_argument("--out_root", default=OUT_ROOT)
+    ap.add_argument("--source_name", default="sphere_mm_all")
+    ap.add_argument("--name", default="sphere_mm_80 (noisy unit spheres, "
+                                      "analytic geodesic, mmp PE, 10 levels)",
+                    help="dataset.name for the combined config")
+    ap.add_argument("--n_shapes", type=int, default=80)
+    ap.add_argument("--header", default=None,
+                    help="override the generated-file header comment "
+                         "(newlines allowed; '# ' prefixes added per line)")
     a = ap.parse_args()
 
     cfg = yaml.safe_load(Path(a.base).read_text())
@@ -48,24 +56,26 @@ def main():
     cfg["dataset_class"] = "CombinedGaussianPatchDataset"
     cfg["output_dir"] = a.out_root
     cfg["data_sources"] = [{
-        "name": "sphere_mm_all",
+        "name": a.source_name,
         "gaussian_output": a.sel,
         "geodesic_data": None,
         "iteration": None,
         "output_dir": f"{a.out_root}/all",
     }]
     cfg["dataset"] = {
-        "name": "sphere_mm_80 (noisy unit spheres, analytic geodesic, mmp PE, 10 levels)",
+        "name": a.name,
         "type": "Sphere-mesh",
         "n_categories": 1,
-        "n_shapes": 80,
+        "n_shapes": a.n_shapes,
     }
     # Base-only per-shape launcher scalars are meaningless in the combined config.
     for k in ("gaussian_output", "geodesic_data", "iteration"):
         cfg.pop(k, None)
 
+    header = HEADER if a.header is None else (
+        "".join(f"# {line}\n" for line in a.header.splitlines()))
     out = Path(a.out)
-    out.write_text(HEADER + yaml.safe_dump(cfg, sort_keys=True, default_flow_style=False))
+    out.write_text(header + yaml.safe_dump(cfg, sort_keys=True, default_flow_style=False))
     print(f"wrote {out}")
 
 

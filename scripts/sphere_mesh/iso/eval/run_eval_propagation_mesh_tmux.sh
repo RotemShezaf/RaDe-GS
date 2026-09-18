@@ -46,6 +46,11 @@
 #   --refine_passes N   Post-FM refinement passes (default: 0)
 #   --max_parallel N    Max concurrent jobs (default: = --gpus)
 #   --skip_existing     Skip (sphere,level) whose propagation_debug.npz exists
+#   --level_major       LEVEL-major job order (all spheres at the 1st level in
+#                       --levels, then the 2nd, ...); pass --levels coarsest-first
+#   --boost             Forward --boost (model-predicted geo-center PE; output
+#                       + log dirs get a _boost suffix)
+#   --boost_batch_size N  Forwarded --boost_batch_size (default 1024)
 #   --dry_run           Print command without executing
 
 set -e
@@ -70,6 +75,9 @@ MAX_VISITED=""
 REFINE_PASSES="0"
 MAX_PARALLEL=0
 SKIP_EXISTING=false
+LEVEL_MAJOR=false
+BOOST=false             # forward --boost to the worker (model-predicted geo-center PE)
+BOOST_BATCH_SIZE=""
 DRY_RUN=false
 CPUS_PER_GPU=6
 
@@ -94,6 +102,9 @@ while [[ $# -gt 0 ]]; do
         --refine_passes) REFINE_PASSES="$2"; shift 2 ;;
         --max_parallel)  MAX_PARALLEL="$2"; shift 2 ;;
         --skip_existing) SKIP_EXISTING=true; shift  ;;
+        --level_major)   LEVEL_MAJOR=true;  shift   ;;
+        --boost)         BOOST=true;        shift   ;;
+        --boost_batch_size) BOOST_BATCH_SIZE="$2"; shift 2 ;;
         --dry_run)       DRY_RUN=true;      shift   ;;
         --help|-h)
             sed -n '2,/^set -e/p' "$0" | grep '^#' | sed 's/^# \?//'
@@ -133,6 +144,9 @@ WORKER_ARGS="--model $MODEL \
 [ -n "$MODEL_PATH" ]        && WORKER_ARGS="$WORKER_ARGS --model_path $MODEL_PATH"
 [ -n "$MAX_VISITED" ]       && WORKER_ARGS="$WORKER_ARGS --max_visited $MAX_VISITED"
 [ "$SKIP_EXISTING" = true ] && WORKER_ARGS="$WORKER_ARGS --skip_existing"
+[ "$LEVEL_MAJOR" = true ]   && WORKER_ARGS="$WORKER_ARGS --level_major"
+[ "$BOOST" = true ]         && WORKER_ARGS="$WORKER_ARGS --boost"
+[ -n "$BOOST_BATCH_SIZE" ]  && WORKER_ARGS="$WORKER_ARGS --boost_batch_size $BOOST_BATCH_SIZE"
 
 # Resolve conda base on the LOGIN node and embed the absolute path: inside the
 # srun `bash -c` (non-login shell) conda may not be on PATH, so `$(conda info
@@ -165,6 +179,7 @@ echo "  Seed mode:     $SEED_MODE"
 echo "  Max visited:   ${MAX_VISITED:-<all vertices>}"
 echo "  Max parallel:  $MAX_PARALLEL (one per GPU)"
 echo "  Skip existing: $SKIP_EXISTING"
+echo "  Job order:     $([ "$LEVEL_MAJOR" = true ] && echo 'LEVEL-major (levels as listed)' || echo 'sphere-major')"
 echo ""
 echo "  srun command:"
 echo "    $SRUN_CMD"

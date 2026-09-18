@@ -46,6 +46,10 @@
 #   --refine_passes N   Post-FM refinement passes (default: 0)
 #   --skip_existing     Skip a (shape,level) only if its COMPLETE result exists
 #                       (propagation_debug.npz; decided by run_eval_propagation.py)
+#   --level_major       Order jobs LEVEL-major (all shapes at the 1st --levels entry,
+#                       then the 2nd, …) instead of the default shape-major. Pass
+#                       --levels coarsest-first (e.g. "9,8,7,…,1") to get complete
+#                       per-level results early and the expensive fine levels last.
 #   --dry_run           Print commands without executing
 
 set -e
@@ -69,6 +73,7 @@ REFINE_PASSES="0"
 MAX_PARALLEL=0
 DRY_RUN=false
 SKIP_EXISTING=false
+LEVEL_MAJOR=false
 CONDA_ENV="geo_splat"
 
 while [[ $# -gt 0 ]]; do
@@ -88,6 +93,7 @@ while [[ $# -gt 0 ]]; do
         --max_parallel)  MAX_PARALLEL="$2"; shift 2 ;;
         --dry_run)       DRY_RUN=true;      shift   ;;
         --skip_existing) SKIP_EXISTING=true; shift  ;;
+        --level_major)   LEVEL_MAJOR=true;  shift   ;;
         --help|-h)
             sed -n '2,/^set -e/p' "$0" | grep '^#' | sed 's/^# \?//'
             exit 0 ;;
@@ -155,20 +161,35 @@ should_run() {
 declare -a SEL_TAGS=()
 declare -a SEL_DIRS=()
 ALL_SHAPES=$(cd "$MESH_ROOT_ABS" && ls -d */ 2>/dev/null | sed 's#/##' | sort)
-for shape in $ALL_SHAPES; do
-    should_run "$shape" || continue
+
+_add_job() {   # $1 = shape, $2 = level
+    local shape="$1" lvl="$2" level_dir rel_dir
+    level_dir=$(ls -d "$MESH_ROOT_ABS/$shape/level_${lvl}_v"* 2>/dev/null | head -1)
+    [ -z "$level_dir" ] && { echo "  [skip] $shape level_$lvl — no dir"; return; }
+    [ -f "$level_dir/mesh.ply" ] || { echo "  [skip] ${shape}_level_${lvl} — no mesh.ply"; return; }
+    [ -f "$level_dir/gt_geodesic.npz" ] || { echo "  [skip] ${shape}_level_${lvl} — no gt_geodesic.npz"; return; }
+    # Pass dir relative to project root (run_eval_propagation.py cd's there;
+    # an absolute path leaks /home/... into the eval_output tree).
+    rel_dir="${level_dir#$SCRIPT_DIR/}"
+    SEL_TAGS+=("${shape}_level_${lvl}")
+    SEL_DIRS+=("$rel_dir")
+}
+
+if [ "$LEVEL_MAJOR" = true ]; then
+    # LEVEL-major: all shapes at --levels[0], then all at --levels[1], … Pass the
+    # levels coarsest-first to finish whole levels early (cheap ones first).
     for lvl in $LEVELS; do
-        level_dir=$(ls -d "$MESH_ROOT_ABS/$shape/level_${lvl}_v"* 2>/dev/null | head -1)
-        [ -z "$level_dir" ] && { echo "  [skip] $shape level_$lvl — no dir"; continue; }
-        [ -f "$level_dir/mesh.ply" ] || { echo "  [skip] ${shape}_level_${lvl} — no mesh.ply"; continue; }
-        [ -f "$level_dir/gt_geodesic.npz" ] || { echo "  [skip] ${shape}_level_${lvl} — no gt_geodesic.npz"; continue; }
-        # Pass dir relative to project root (run_eval_propagation.py cd's there;
-        # an absolute path leaks /home/... into the eval_output tree).
-        rel_dir="${level_dir#$SCRIPT_DIR/}"
-        SEL_TAGS+=("${shape}_level_${lvl}")
-        SEL_DIRS+=("$rel_dir")
+        for shape in $ALL_SHAPES; do
+            should_run "$shape" || continue
+            _add_job "$shape" "$lvl"
+        done
     done
-done
+else
+    for shape in $ALL_SHAPES; do
+        should_run "$shape" || continue
+        for lvl in $LEVELS; do _add_job "$shape" "$lvl"; done
+    done
+fi
 TOTAL_JOBS=${#SEL_TAGS[@]}
 
 echo "============================================================"
@@ -188,6 +209,7 @@ echo "  Seed mode:      $SEED_MODE"
 echo "  Max visited:    ${MAX_VISITED:-<all vertices>}"
 echo "  Refine passes:  $REFINE_PASSES"
 echo "  Skip existing:  $SKIP_EXISTING"
+echo "  Job order:      $([ "$LEVEL_MAJOR" = true ] && echo 'LEVEL-major (levels in --levels order)' || echo 'shape-major')"
 echo "  Total jobs:     $TOTAL_JOBS"
 echo "============================================================"
 echo ""

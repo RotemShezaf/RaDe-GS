@@ -372,6 +372,14 @@ Non-obvious (all found the hard way, 2026-07-16):
 Output: `TrainData/Sphere/mesh_multilevel/sphere<i>/level_<N>_v<count>/{mesh.ply,
 gt_geodesic.npz, normals.npz, source_map.npz}` + `manifest_sphere.json` +
 `validate_sphere.json`. Orchestration/validators: `scripts/sphere_mesh/`.
+
+**`iso_log` ladder (2026-08-05):** `--targets` accepts ANY custom ladder — the
+`sphere_iso_log` track builds 100 shapes × 16 LOG-spaced levels (6800→14, ratio
+≈1.510; `--base_mode iso_force_rand --dvert_dtype float64`, out_root
+`TrainData/Sphere/mesh_multilevel_iso_log`). All 1600 levels passed the hard iso
+gates (worst CV 0.094, worst min-angle 34.85°; 1598/1600 attempt-0). Launcher:
+`scripts/sphere_mesh/iso_log/generate_iso_log_tmux.sh`. See
+`plans/plan_sphere_iso_log16_2026-08-04.md`.
 Plan/report: `plans/{plan,report}_sphere_mesh_track_2026-07-16.md`.
 
 ### Isotropic sibling track `--base_mode iso_force_rand` (sphere_iso, 2026-07-26)
@@ -394,6 +402,18 @@ glassy at CV~0.17). Production: 80x12 all attempt-0 (byte-reproducible), worst
 CV 0.082, worst min-angle 31.5 deg. Tests:
 `GenerateData/sphere_mesh/tests/test_iso_generation.py`.
 Plan/report: `plans/{plan,report}_sphere_iso_track_2026-07-25.md`.
+
+**dvert dtype (2026-07-31):** `analytic_geodesic(..., out_dtype)` /
+`save_level(..., dvert_dtype)` / `build_shape(..., dvert_dtype)` +
+`create_sphere_levels.py --dvert_dtype {float32,float64}` control the STORED
+dtype of `gt_geodesic.npz:dvert` (math was always float64; default float32 =
+byte-identical; manifest records `dvert_dtype`). The existing iso dataset was
+upgraded IN PLACE to float64 (all 100 spheres × 16 levels, ~44→89 GB) by
+`scripts/sphere_mesh/iso/upgrade_dvert_f64.py` — analytic recompute from the
+float64 mesh + same source indices, verify-before-write (stored f32 must equal
+the f32-rounding of the recompute), atomic tmp+rename, resumable; a mismatch is
+REFUSED and reported (suspicious-data policy). Tests:
+`tests/test_dvert_dtype.py`. Plan: `plans/plan_sphere_iso_f64_k4_2026-07-31.md`.
 
 ---
 

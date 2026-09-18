@@ -82,6 +82,26 @@ Plan/report: `plans/{plan,report}_local_geodesic_neighbors_2026-06-30.md`.
 Scripts: `scripts/tosca/subdivide_mesh/mesh_multilevel_clrf_tight/`. Report:
 `plans/report_clrf81_geodesic_pe_2026-06-30.md`.
 
+### compute_dtype (2026-07-31, sphere_iso_f64_k4 track)
+
+`model.compute_dtype` (also `--compute_dtype` CLI) sets the MODEL's precision,
+decoupled from the dataset's `dtype` (see DataSets/CLAUDE.md → "Pipeline float
+precision"). Absent ⇒ follows the dataset dtype. Modes:
+- **`float64`** (only valid on a `dtype: float64` dataset): `model.double()` runs
+  BEFORE the optimizer is built — true end-to-end f64. **12.4× slower** on the
+  gipdeep GPUs (A40/A6000/L40S/3090 are 1/32–1/64 FP64;
+  `scripts/sphere_mesh/iso_f64_k4/benchmark_dtype.py`,
+  `plans/benchmark_dtype_f64_k4_2026-07-31.json`).
+- **`float32` on a float64 dataset = BOUNDARY-CAST mode (~free, 1.01×)**: the
+  Trainer's `_boundary_cast` casts inputs to the model dtype at the model boundary
+  and casts predictions back, so the loss/metrics run at DATA (f64) precision.
+- `float64` compute on a `float32` dataset is REJECTED (adds no precision).
+Inference needs no flag: `ModelHandler.load_model` reads the CHECKPOINT WEIGHTS'
+dtype and doubles the module BEFORE `load_state_dict` (else `copy_` silently
+downcasts a f64-trained model); `predict()` boundary-casts and returns the input
+dtype. Tests: `models/tests/test_dtype_training.py`,
+`geodesic_propagation/tests/test_dtype_inference.py`.
+
 ### geo_pe_scale (2026-07-26, sphere_iso track)
 
 `model.geo_pe_scale` multiplies the LOAD-NORMALIZED `geodesic_center` scalar inside
@@ -93,6 +113,28 @@ Resolution in `train_gaussian_patch_transformer.py`; the RESOLVED numeric is sav
 to the checkpoint companion YAML so ModelHandler/FM inference mirror it
 automatically (conflicting manual override raises). CLS/prefix-PE rule unchanged
 (neighbor tokens only). Tests: `models/tests/test_geo_pe_scale.py` (11).
+
+**Dataset-side factor (`geo_center_norm_scale`, D6, 2026-08-01):** when the DATASET
+config sets `geo_center_norm_scale` (the loader multiplies the `geodesic_center`
+column by the factor at Stage-2 normalization, at DATA precision — see
+DataSets/CLAUDE.md), `resolve_geo_pe_scale` resolves the `max_neighbors`/`learnable`
+presets to **1.0** (learnable keeps learnability, init 1 — trains around 1 instead
+of around the cap) and RAISES on an explicit numeric `geo_pe_scale ≠ 1`
+(double-scaling guard; numeric 1.0 is allowed since checkpoint companion configs
+store the resolved numeric). Effective PE input is identical —
+`enc(scale=1)(x·cap) == enc(scale=cap)(x)` bitwise; the point is running the ×cap
+product in f64 BEFORE the `_f32c` boundary cast. Used by the
+`sphere_iso_mm_80_f64_k4` configs. Tests:
+`models/tests/test_geo_center_norm_scale_model.py` (8).
+
+**`sphere_iso_log` models (2026-08-05):** four ring-4 configs under
+`models/configs/sphere/mesh_multilevel_iso_log/` (one per allocation variant
+`uniform/k1/k2/k4` — the allocation-power study,
+plan_sphere_iso_log16_2026-08-04). **`encoder_depth: 2`** is the only
+architecture delta; `compute_dtype: float32` boundary-cast on the f64 datasets,
+`geo_pe_scale: learnable` (init resolves to 1.0 via the dataset-side factor),
+seq-len 1 CLS + 60 (model cap), hyperparams = the f64_k4 recipe. The datasets
+differ only in `proportional_power` (0/1/2/4) and use `num_sources: 1`.
 
 ### Attention Types
 - `standard` — Vanilla multi-head (default, current best)

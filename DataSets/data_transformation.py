@@ -331,8 +331,9 @@ class GaussianPatchRandomFlip(object):
         bsize = neighborhood.size()[0]
         
         for i in range(bsize):
-            # Determine which axes to flip for this example
-            flip_mask = torch.zeros(3, dtype=torch.float32, device=neighborhood.device)
+            # Determine which axes to flip for this example (dtype follows the
+            # data so float64 pipelines stay float64 end-to-end)
+            flip_mask = torch.zeros(3, dtype=neighborhood.dtype, device=neighborhood.device)
             for axis in self.flip_axes:
                 if np.random.random() < self.flip_prob:
                     flip_mask[axis] = 1.0
@@ -535,8 +536,10 @@ class GaussianPatchCanonicalRotate(object):
             norm_all = kwargs.get('normalize_all_neighbors', True)
             center_of_mass = self._compute_center_of_mass(xyz_coords, geodesic=geodesic, normalize_all_neighbors=norm_all)
             
-            # Compute canonical rotation matrix
-            target = self.target_direction.to(neighborhood.device)
+            # Compute canonical rotation matrix (target follows the data dtype:
+            # torch.cross/matmul require matching dtypes in float64 pipelines)
+            target = self.target_direction.to(device=neighborhood.device,
+                                              dtype=neighborhood.dtype)
             R = canonical_rotation(center_of_mass, target)
             
             # Convert rotation matrix to quaternion for composing with existing rotations

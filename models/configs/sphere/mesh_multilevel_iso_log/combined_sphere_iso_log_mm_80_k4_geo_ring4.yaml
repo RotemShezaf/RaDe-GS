@@ -1,0 +1,76 @@
+# sphere_iso_log_mm_80_k4 geo ring4 — 2-LAYER, BOUNDARY-CAST f32 (2026-08-05).
+# One of FOUR sibling configs (uniform/k1/k2/k4) that differ ONLY in the dataset
+# (allocation power V^4); plan_sphere_iso_log16_2026-08-04. Deltas vs the
+# f64_k4 ring4 recipe:
+#   (1) dataset = sphere_iso_log_mm_80_k4: 16 LOG levels 6800->14, num_sources 1,
+#       dtype float64, examples proportional to V^4 (8M/ring, no floor).
+#   (2) model.encoder_depth: 2 (decision L10; embed/heads/mlp unchanged).
+#   (3) model.compute_dtype: float32 => boundary-cast mode (f64 data/norm/loss,
+#       f32 model arithmetic — benchmarked FREE vs f32, 1.01x; decision L4).
+#   Saved cap 72 => geo-cap to 60 at LOAD; seq-len 1 CLS + 60.
+#   geo_center_norm_scale: max_neighbors in the dataset config => the x72 runs
+#   in f64 in the DATA path and geo_pe_scale: learnable inits at 1.0.
+#
+# Usage:
+#   python models/train_gaussian_patch_transformer.py \
+#     --train_config models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_geo_ring4.yaml
+dataset:
+  dataset_config: DataSets/configs/sphere/mesh_multilevel_iso_log_k4/combined_sphere_iso_log_mm_80_k4.yaml
+  max_examples: null
+  ring: 4
+  subset_seed: 42
+  train_split: 0.8
+  transforms:
+  - name: GaussianPatchCanonicalRotate
+  - max_dropout_ratio: 1.0
+    max_valid_ratio: 1.0
+    min_valid: 1
+    name: SparseContextDropout
+    p: 0.5
+    p_dropout: 1
+  use_r1_min: true             # route r1_min_val to SparseContextDropout (protects geo-min anchor; NOT a model input)
+early_stopping_cfg:
+  early_stopping: true
+  min_delta: 0.0
+  patience: 30
+infrastructure:
+  num_workers: 30
+  save_dir: ./checkpoints/sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_geo_ring4
+  save_every: 10
+logging:
+  log_file: ./checkpoints/sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_geo_ring4/train.log
+  use_wandb: true
+  wandb_project: gaussian-patch-transformer
+  wandb_run_name: sphere-iso-log-mm-80-k4-geo-ring4
+model:
+  attn_dropout: 0.0001
+  compute_dtype: float32    # boundary-cast mode on the f64 dataset (see header)
+  drop_path_rate: 0.0001
+  dropout: 0.0001
+  embed_dim: 128
+  encoder_depth: 2          # decision L10: 2 layers (was 4)
+  encoder_type: linear
+  mlp_ratio: 4.0
+  num_heads: 8
+  point_attributes: []
+  pool: max
+  # The dataset config sets geo_center_norm_scale: max_neighbors, so the x72
+  # (saved ring cap) is applied to the geodesic_center column at Stage-2
+  # normalization IN FLOAT64 (data path, before the boundary cast) and the
+  # learnable PE scalar INIT resolves to 1.0.
+  geo_pe_scale: learnable   # softplus scalar, init resolves to 1.0, trained
+  pos_encoding_type: geodesic_center
+  sort_by: geodesic
+  geo_center_mode: drop
+training:
+  batch_size: 512
+  blended_mse_lambda: 1
+  gradient_clip_norm: 1.0
+  huber_delta: 1.0
+  learning_rate: 0.00015
+  loss_type: mse
+  min_learning_rate: 0.5e-06
+  num_epochs: 150
+  seed: 42
+  warmup_epochs: 10
+  weight_decay: 5.0e-05

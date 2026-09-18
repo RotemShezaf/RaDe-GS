@@ -267,7 +267,39 @@ SHARED_CONFIG_KEYS = [
     'patch_max_neighbors',
     'model_ring_size_mapping',
     'cap_drop_policy',
+    # Pipeline float precision (plan_sphere_iso_f64_k4_2026-07-31): 'float32'
+    # (default, absent ⇒ byte-identical) | 'float64'. Governs the on-disk patch
+    # dtype at generation, the loader tensor dtype, and (via the train config)
+    # the default model compute dtype.
+    'dtype',
+    # Allocation exponent k for proportional patch budgets (examples ∝ V^k);
+    # documentation/single-source-of-truth for compute_proportional_iters.py.
+    'proportional_power',
+    # geo-PE factor applied to the geodesic_center column at Stage-2
+    # normalization (moved out of model.geo_pe_scale so it runs at DATA
+    # precision, before any model boundary cast); float | 'max_neighbors'
+    # (= SAVED per-ring cap). Load-time key (plan_sphere_iso_f64_k4 D6).
+    'geo_center_norm_scale',
 ]
+
+# Allowed values for the dataset-config 'dtype' key.
+_ALLOWED_DTYPES = ('float32', 'float64')
+
+
+def resolve_dtype(config: Dict) -> str:
+    """Resolve the dataset-config ``dtype`` key to 'float32' | 'float64'.
+
+    Absent or None ⇒ 'float32' (the historical behavior). Any other value
+    raises so a typo cannot silently fall back to float32.
+    """
+    val = config.get('dtype') if config else None
+    if val is None:
+        return 'float32'
+    val = str(val)
+    if val not in _ALLOWED_DTYPES:
+        raise ValueError(
+            f"dataset config 'dtype' must be one of {_ALLOWED_DTYPES}, got '{val}'")
+    return val
 
 
 def merge_source_config(master_config: Dict, source: Dict) -> Dict:

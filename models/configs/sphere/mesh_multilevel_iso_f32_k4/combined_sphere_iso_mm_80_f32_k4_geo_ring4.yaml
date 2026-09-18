@@ -1,0 +1,77 @@
+# sphere_iso_mm_80_f32_k4 geo ring4 — FLOAT32 control of the dtype experiment
+# (2026-08-01, plan_sphere_iso_f64_k4 Phase 9 / D7).
+# IDENTICAL to combined_sphere_iso_mm_80_f64_k4_geo_ring4_f32c.yaml except the
+# dataset: sphere_iso_mm_80_f32_k4 = the SAME V^4 training examples stored (and
+# loaded, normalized, lossed) in FLOAT32. Comparing this run to the f32c run
+# isolates the pipeline float-precision impact (same examples, same f32 model
+# arithmetic — only the data/normalization/loss precision differs); comparing
+# either to the iso baseline (sphere_iso_mm_80_geo_ring4, ∝V) isolates the V^4
+# allocation impact.
+#   * geo_center_norm_scale: max_neighbors (D6) in the dataset config — here
+#     the ×73 simply runs in float32; geo_pe_scale: learnable inits at 1.0.
+#   * architecture/optimizer IDENTICAL to the iso ring4 baseline (saved cap 73
+#     => geo-cap to 57 at LOAD; seq-len 1 CLS + 57; 150 ep, lr 1.5e-4, seed 42).
+#
+# Usage:
+#   python models/train_gaussian_patch_transformer.py \
+#     --train_config models/configs/sphere/mesh_multilevel_iso_f32_k4/combined_sphere_iso_mm_80_f32_k4_geo_ring4.yaml
+dataset:
+  dataset_config: DataSets/configs/sphere/mesh_multilevel_iso_f32_k4/combined_sphere_iso_mm_80_f32_k4.yaml
+  max_examples: null
+  ring: 4
+  subset_seed: 42
+  train_split: 0.8
+  transforms:
+  - name: GaussianPatchCanonicalRotate
+  - max_dropout_ratio: 1.0
+    max_valid_ratio: 1.0
+    min_valid: 1
+    name: SparseContextDropout
+    p: 0.5
+    p_dropout: 1
+  use_r1_min: true             # route r1_min_val to SparseContextDropout (protects geo-min anchor; NOT a model input)
+early_stopping_cfg:
+  early_stopping: true
+  min_delta: 0.0
+  patience: 30
+infrastructure:
+  num_workers: 48              # cpus−2 at the 50-CPU gipdeep13 allocation (D7c)
+  save_dir: ./checkpoints/sphere/mesh_multilevel_iso_f32_k4/sphere_iso_mm_80_f32_k4_geo_ring4
+  save_every: 10
+logging:
+  log_file: ./checkpoints/sphere/mesh_multilevel_iso_f32_k4/sphere_iso_mm_80_f32_k4_geo_ring4/train.log
+  use_wandb: true
+  wandb_project: gaussian-patch-transformer
+  wandb_run_name: sphere-iso-mm-80-f32-k4-geo-ring4
+model:
+  attn_dropout: 0.0001
+  compute_dtype: float32    # plain float32 on float32 data (every cast a no-op)
+  drop_path_rate: 0.0001
+  dropout: 0.0001
+  embed_dim: 128
+  encoder_depth: 4
+  encoder_type: linear
+  mlp_ratio: 4.0
+  num_heads: 8
+  point_attributes: []
+  pool: max
+  # D6: the dataset config sets geo_center_norm_scale: max_neighbors, so the x73
+  # (saved ring cap) is applied to the geodesic_center column at Stage-2
+  # normalization (in float32 here — the control) and the learnable PE scalar
+  # INIT resolves to 1.0, exactly as in the f64_k4 sibling.
+  geo_pe_scale: learnable   # softplus scalar, init resolves to 1.0 (see D6 above), trained
+  pos_encoding_type: geodesic_center
+  sort_by: geodesic
+  geo_center_mode: drop
+training:
+  batch_size: 512
+  blended_mse_lambda: 1
+  gradient_clip_norm: 1.0
+  huber_delta: 1.0
+  learning_rate: 0.00015
+  loss_type: mse
+  min_learning_rate: 0.5e-06
+  num_epochs: 150
+  seed: 42
+  warmup_epochs: 10
+  weight_decay: 5.0e-05

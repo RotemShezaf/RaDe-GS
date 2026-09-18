@@ -1929,6 +1929,19 @@ def merge_config_with_args(config: Dict, args: argparse.Namespace) -> argparse.N
         args.model_ring_size_mapping = config['model_ring_size_mapping']
     if 'cap_drop_policy' in config and config['cap_drop_policy'] is not None:
         args.cap_drop_policy = config['cap_drop_policy']
+    # Pipeline float precision (opt-in, 2026-07-31): validated here so a typo
+    # fails at generation time, then echoed into the merged config.yaml.
+    if 'dtype' in config and config['dtype'] is not None:
+        from DataSets.utils.config_utils import resolve_dtype
+        args.dtype = resolve_dtype(config)
+    # Allocation exponent (documentation key; consumed by
+    # compute_proportional_iters.py, echoed for provenance).
+    if 'proportional_power' in config and config['proportional_power'] is not None:
+        args.proportional_power = float(config['proportional_power'])
+    # geo-PE factor at Stage-2 normalization (load-time key, D6); echoed into
+    # the merged config.yaml so anything reading it back mirrors the loader.
+    if 'geo_center_norm_scale' in config and config['geo_center_norm_scale'] is not None:
+        args.geo_center_norm_scale = config['geo_center_norm_scale']
 
     # Mesh-track keys (input_type: mesh uses mesh-topology rings + mesh_root)
     if 'input_type' in config and config['input_type'] is not None:

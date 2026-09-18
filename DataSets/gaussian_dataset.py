@@ -138,6 +138,15 @@ class GaussianPatchDataset(Dataset):
         # how ring neighborhoods are built.
         self.input_type = self.config.get('input_type', 'point_cloud')
 
+        # Pipeline float precision (opt-in 'dtype' config key, 2026-07-31):
+        # 'float32' (default, byte-identical to the historical behavior) or
+        # 'float64'. Every tensor this dataset emits — eager/lazy loads,
+        # get_item_from_raw, subset materialization — uses this dtype.
+        from DataSets.utils.config_utils import resolve_dtype
+        self.dtype_str = resolve_dtype(self.config)
+        self.np_dtype = np.float32 if self.dtype_str == 'float32' else np.float64
+        self.torch_dtype = torch.float32 if self.dtype_str == 'float32' else torch.float64
+
         # Get data directory from config
         if 'output_dir' not in self.config:
             raise ValueError("Config file must contain 'output_dir' field")
@@ -220,7 +229,36 @@ class GaussianPatchDataset(Dataset):
             return None
         self._xyz_off = _attr_off("xyz")
         self._geo_center_off = _attr_off("geodesic_center")
-        
+
+        # geo_center_norm_scale (opt-in, plan_sphere_iso_f64_k4 Phase 8/D6):
+        # factor multiplied into the geodesic_center column at Stage-2
+        # normalization (and divided back out in _denormalize_results). Moves
+        # the geo-PE input factor (model geo_pe_scale) into the DATA path so it
+        # runs at the dataset dtype (f64 on a `dtype: float64` dataset) BEFORE
+        # any model boundary cast. Absent -> 1.0 (byte-identical);
+        # 'max_neighbors' = the SAVED per-ring cap (same preset semantics as
+        # model.geo_pe_scale); else a positive float.
+        raw_gc_scale = self.config.get('geo_center_norm_scale')
+        if raw_gc_scale is None:
+            self.geo_center_norm_scale = 1.0
+        else:
+            if self._geo_center_off is None:
+                raise ValueError(
+                    "geo_center_norm_scale requires 'geodesic_center' in the "
+                    f"requested attributes, got {self.attributes}")
+            if isinstance(raw_gc_scale, str):
+                if raw_gc_scale != 'max_neighbors':
+                    raise ValueError(
+                        "geo_center_norm_scale must be a positive number or "
+                        f"'max_neighbors', got '{raw_gc_scale}'")
+                self.geo_center_norm_scale = float(self.saved_max_neighbors)
+            else:
+                self.geo_center_norm_scale = float(raw_gc_scale)
+            if not self.geo_center_norm_scale > 0.0:
+                raise ValueError(
+                    f"geo_center_norm_scale must be > 0, got "
+                    f"{self.geo_center_norm_scale}")
+
         # Load metadata if available
         self.metadata = None
         metadata_path = self.data_dir / 'generation_metadata.json'
@@ -314,13 +352,15 @@ class GaussianPatchDataset(Dataset):
         else:
             # Eager load – read entire file into RAM as a torch.Tensor.
             # Files are commonly stored as float64 which doubles RAM usage
-            # for no benefit (model trains in float32).  Cast in-place to
-            # float32 BEFORE wrapping in torch so we never hold both copies
-            # simultaneously; this halves resident set size and avoids the
-            # RSS spike that otherwise pushes the process into swap.
+            # for no benefit when the pipeline dtype is float32 (the default).
+            # Cast in-place to the CONFIGURED dtype (self.np_dtype; 'dtype'
+            # config key, default float32) BEFORE wrapping in torch so we
+            # never hold both copies simultaneously; this halves resident set
+            # size and avoids the RSS spike that otherwise pushes the process
+            # into swap.
             examples_np = np.load(target_file)
-            if examples_np.dtype != np.float32:
-                examples_np = examples_np.astype(np.float32, copy=False)
+            if examples_np.dtype != self.np_dtype:
+                examples_np = examples_np.astype(self.np_dtype, copy=False)
             examples = torch.from_numpy(examples_np)
             load_mode = f'eager (dtype={examples.dtype})'
         
@@ -547,14 +587,16 @@ class GaussianPatchDataset(Dataset):
         forces the closest set (inference)."""
         saved_n = neighborhood.shape[0]
         valid = neighborhood[:, -1] != self.mask_constant
+        # Keys keep the neighborhood's own dtype (float64 pipelines must not
+        # lose sort-tie precision to a float32 downcast).
         if self._geo_center_off is not None:
-            key = neighborhood[:, self._geo_center_off].clone().float()
+            key = neighborhood[:, self._geo_center_off].clone()
         elif self._xyz_off is not None:
             c = point_features[self._xyz_off:self._xyz_off + 3]
             key = torch.linalg.norm(
-                neighborhood[:, self._xyz_off:self._xyz_off + 3] - c, dim=1).float()
+                neighborhood[:, self._xyz_off:self._xyz_off + 3] - c, dim=1)
         else:
-            key = torch.arange(saved_n, dtype=torch.float32)  # no distance -> keep order
+            key = torch.arange(saved_n, dtype=neighborhood.dtype)  # no distance -> keep order
         if (not deterministic) and self.cap_drop_policy == 'random':
             key = torch.rand(saved_n)
         key = key.masked_fill(~valid, float('inf'))          # invalid/padding sort last
@@ -578,11 +620,12 @@ class GaussianPatchDataset(Dataset):
             - valid_mask: (max_neighbors,) boolean tensor, True for valid neighbors, False for masked/padded
         """
         # When lazy_loading is True self.examples is an np.memmap – read
-        # a single row from disk and convert to a float32 tensor.
-        # When lazy_loading is False self.examples is already a torch.Tensor
-        # in RAM so this is a simple indexing operation.
+        # a single row from disk and convert to a tensor in the configured
+        # pipeline dtype (self.torch_dtype; float32 unless config dtype says
+        # otherwise). When lazy_loading is False self.examples is already a
+        # torch.Tensor in RAM so this is a simple indexing operation.
         if self.lazy_loading:
-            example = torch.from_numpy(np.array(self.examples[idx])).float()
+            example = torch.from_numpy(np.array(self.examples[idx])).to(self.torch_dtype)
         else:
             example = self.examples[idx]
         
@@ -877,7 +920,8 @@ class GaussianPatchDataset(Dataset):
         # (previously in _normalize_xyz_geodesic)
         # ──────────────────────────────────────────────────────────────────
         # Collect per-sample max_dist for norm_params.
-        max_dist_per_sample = torch.ones(batch_size, device=neighborhood.device)
+        max_dist_per_sample = torch.ones(batch_size, device=neighborhood.device,
+                                         dtype=neighborhood.dtype)
 
         if "xyz" in attr_offsets:
             xyz_offset, _ = attr_offsets["xyz"]
@@ -936,6 +980,10 @@ class GaussianPatchDataset(Dataset):
                 if "geodesic_center" in attr_offsets:
                     gc_off = attr_offsets["geodesic_center"][0]
                     nbhd[real_mask, gc_off] /= max_dist
+                    if self.geo_center_norm_scale != 1.0:
+                        # geo-PE factor at DATA precision (geo_center_norm_scale,
+                        # D6): inverse applied in _denormalize_results.
+                        nbhd[real_mask, gc_off] *= self.geo_center_norm_scale
 
                 neighborhood[b] = nbhd
                 point_features[b] = pf
@@ -1028,6 +1076,8 @@ class GaussianPatchDataset(Dataset):
                     break
                 gc_off += {"xyz": 3, "rotation": 4, "normals": 3, "scale": 3, "sh": 3, "_aug_normals": 3}.get(attr, 1)
             neighborhood[real_mask, gc_off] *= max_dist
+            if self.geo_center_norm_scale != 1.0:
+                neighborhood[real_mask, gc_off] /= self.geo_center_norm_scale
         target = target * max_dist
 
         return neighborhood, point_features, target
@@ -1063,9 +1113,9 @@ class GaussianPatchDataset(Dataset):
             is ``True``, a fifth element ``norm_params`` is appended.
         """
         if isinstance(raw_example, np.ndarray):
-            example = torch.from_numpy(raw_example).float()
+            example = torch.from_numpy(raw_example).to(self.torch_dtype)
         else:
-            example = raw_example.float() if raw_example.dtype != torch.float32 else raw_example
+            example = raw_example.to(self.torch_dtype) if raw_example.dtype != self.torch_dtype else raw_example
 
         # Extract neighbor features using precomputed indices
         neighbor_features = example[self.neighbor_indices]
@@ -1227,10 +1277,10 @@ class GaussianPatchSubsetDataset(GaussianPatchDataset):
             indices, _ = indices.sort()  # keep storage order for cache locality
 
             if self.lazy_loading:
-                # memmap → materialise the subset into a Tensor
+                # memmap → materialise the subset into a Tensor (configured dtype)
                 self.examples = torch.from_numpy(
                     np.array(self.examples[indices.numpy()])
-                ).float()
+                ).to(self.torch_dtype)
                 self.lazy_loading = False  # now in-memory
             else:
                 self.examples = self.examples[indices]

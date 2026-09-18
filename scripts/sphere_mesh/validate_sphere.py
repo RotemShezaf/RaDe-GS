@@ -168,8 +168,18 @@ def main(argv=None) -> int:
     ap.add_argument("--n_samples", type=int, default=200_000)
     ap.add_argument("--ring_sizes", action="store_true",
                     help="also compute EXACT max ring-k sizes (for caps)")
+    ap.add_argument("--levels", default=None,
+                    help="comma/space-separated level indices to validate "
+                         "(default: ALL levels present). With this flag the "
+                         "report goes to validate_sphere_levels_<a_b_c>.json so "
+                         "the full-run validate_sphere.json is not clobbered, "
+                         "and completeness is judged over the REQUESTED levels.")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args(argv)
+    want_levels = None
+    if args.levels:
+        want_levels = sorted({int(t) for t in
+                              args.levels.replace(",", " ").split()})
 
     shape_dir = Path(args.root) / args.shape
     manifest = json.loads((shape_dir / "manifest_sphere.json").read_text())
@@ -181,7 +191,12 @@ def main(argv=None) -> int:
 
     levels = sorted(shape_dir.glob("level_*_v*"),
                     key=lambda p: int(p.name.split("_")[1]))
+    if want_levels is not None:
+        levels = [p for p in levels
+                  if int(p.name.split("_")[1]) in want_levels]
     out = {"shape": args.shape, "n_levels": len(levels), "levels": []}
+    if want_levels is not None:
+        out["requested_levels"] = want_levels
     for ld in levels:
         rep = validate_level(ld, targets_by_level, rng, args.n_samples,
                              args.ring_sizes, iso_gates=iso_gates)
@@ -195,10 +210,15 @@ def main(argv=None) -> int:
             bad = [k for k, v in rep["checks"].items() if not v]
             print(f"    failed checks: {bad}")
 
-    out["n_expected_levels"] = len(manifest["targets"])
-    out["all_levels_present"] = len(levels) == len(manifest["targets"])
+    n_expected = (len(want_levels) if want_levels is not None
+                  else len(manifest["targets"]))
+    out["n_expected_levels"] = n_expected
+    out["all_levels_present"] = len(levels) == n_expected
     out["pass"] = out["all_levels_present"] and all(l["pass"] for l in out["levels"])
-    with open(shape_dir / "validate_sphere.json", "w") as f:
+    out_name = ("validate_sphere.json" if want_levels is None else
+                "validate_sphere_levels_"
+                + "_".join(str(l) for l in want_levels) + ".json")
+    with open(shape_dir / out_name, "w") as f:
         json.dump(out, f, indent=2)
     print(f"[{args.shape}] OVERALL: {'PASS' if out['pass'] else 'FAIL'}")
     return 0 if out["pass"] else 1

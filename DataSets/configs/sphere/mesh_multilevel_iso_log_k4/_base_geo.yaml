@@ -1,0 +1,92 @@
+# Per-shape launcher base: sphere_iso_log_mm_80_k4 (2026-08-05)
+#   sphere_iso_log track (plan_sphere_iso_log16_2026-08-04): 100 iso_force_rand
+#   spheres x 16 LOG-spaced levels between the old level-7 resolution (6800) and
+#   the old level-16 resolution (14), ratio ~1.510, INCLUSIVE endpoints:
+#   6800,4502,2981,1973,1306,865,573,379,251,166,110,73,48,32,21,14.
+#   Geometry TrainData/Sphere/mesh_multilevel_iso_log (dvert FLOAT64 at build,
+#   1600/1600 gates PASS, worst CV 0.094 / min-angle 34.85 deg).
+#   FOUR sibling datasets differ ONLY in allocation power (this one: proportional, V^4):
+#   examples PROPORTIONAL to V^4, budget 8,000,000/ring, EXACT no floor (L6),
+#   num_sources-aware effective examples/iter (min(20, V-1); level_16 = 13).
+#   * num_sources: 1 - ONE source per generation iteration (decision L9).
+#   * dtype: float64 + boundary-cast f32 models (decision L4).
+#   * selector spans levels 1..16 of spheres 0..79 ONLY - sphere80..99 are
+#     EVAL-ONLY and MUST NOT enter the selector/allocation.
+#   num_iterations is NULL here ON PURPOSE: the merge is config-wins for
+#   numerics, and the per-(shape,level) launcher passes --num_iterations from
+#   gaussian_sources/proportional_iters.json (power=4, num_sources=1).
+#   CAPS re-derived EXACTLY on this geometry (decision L11): saved 22/44/72 =
+#   exact ring maxima over all 1600 levels (0 culling); model 17/35/60 = p99.9
+#   of the VALID-neighbour distribution (12.9M sampled patches).
+# See plans/plan_sphere_iso_log16_2026-08-04.md.
+dataset_class: GaussianPatchDataset
+input_type: mesh
+mesh_root: TrainData/Sphere/mesh_multilevel_iso_log
+gaussian_output: null
+geodesic_data: null
+output_dir: null
+iteration: null
+num_iterations: null   # per-job CLI (proportional V^4, see header)
+num_sources: 1
+num_train_points: 20
+seed: 42
+use_mahalanobis: false
+disable_outlier_filtering: true
+normalize_per_patch: false
+normalize_from_center: true
+normalize_all_neighbors: false
+use_r1_min_val: true
+
+# -- float64 pipeline + V^4 allocation ---------------------------------------
+dtype: float64
+proportional_power: 4
+
+# -- geo-PE factor in the DATA path (D6 semantics, carried from f64_k4) -------
+# The loader multiplies the geodesic_center column by the SAVED per-ring cap
+# (22/44/72) at Stage-2 normalization - in float64, BEFORE any model boundary
+# cast - and divides it back out at denormalization. The model configs keep
+# geo_pe_scale: learnable, whose INIT resolves to 1.0.
+geo_center_norm_scale: max_neighbors
+
+# -- geodesic-from-center neighbours (sort/cull + geodesic_center PE) ---------
+use_geodesic_neighbors: true
+geodesic_method: mmp          # EXACT (submesh MMP); fmm = approximate/biased.
+geodesic_margin: 2
+geodesic_n_threads: 4
+
+rings:
+- 2
+- 3
+- 4
+
+# SAVED (on-disk) width = EXACT dataset-wide max over all 1600 iso_log levels
+# (aggregate_sphere_report exact scan, 2026-08-05) => 0 culling.
+patch_max_neighbors:
+  euclidean:
+    2: 22
+    3: 44
+    4: 72
+ring_size_mapping:
+  euclidean:
+    2: 22
+    3: 44
+    4: 72
+
+# MODEL cap (transformer seq-len), applied at LOAD after dropout, BEFORE
+# normalization - p99.9 of the VALID-neighbour distribution
+# (_valid_count_isolog.json; load-time choice, changing it needs NO regen).
+model_ring_size_mapping:
+  euclidean:
+    2: 17
+    3: 35
+    4: 60
+cap_drop_policy: farthest
+
+attributes:
+- xyz
+- geodesic_center
+nn_mean: 1
+mask_constant: -10.0
+dataset:
+  name: sphere_iso_log_mm_80_k4 base (iso_log spheres, analytic f64 geodesic, mmp PE, V^4)
+  type: Sphere-mesh

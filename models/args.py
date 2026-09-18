@@ -75,6 +75,13 @@ DEFAULTS = {
     # True  – prepend a learnable [CLS] token to the sequence (default, original behaviour)
     # False – no CLS token; prediction head receives only pooled neighbor features
     "use_cls_token": True,
+    # Model compute precision (2026-07-31, plan_sphere_iso_f64_k4).
+    # None (default) ⇒ follow the DATASET config 'dtype' (float32 unless the
+    # dataset opts into float64). "float32" with a float64 dataset = the
+    # boundary-cast mode: data/normalization/loss stay float64, the model
+    # computes in float32 (inputs cast at the model boundary). "float64"
+    # forces a double-precision model.
+    "compute_dtype": None,
 
     # Training
     "num_epochs": 100,
@@ -208,6 +215,13 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no_cls_token", dest="use_cls_token", action="store_false",
         help="Disable the [CLS] token; prediction head uses only pooled features"
+    )
+    parser.add_argument(
+        "--compute_dtype", type=str, default=None,
+        choices=["float32", "float64"],
+        help="Model compute precision. Default: follow the dataset config "
+             "'dtype'. float32 with a float64 dataset = boundary-cast mode "
+             "(data/loss float64, model float32)."
     )
 
     # ── Training ───────────────────────────────────────────────────────

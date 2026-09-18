@@ -1,0 +1,71 @@
+# Combined training config: sphere_iso_mm_80_f64_k4  (GENERATED from the f64_k4 _base_geo.yaml
+# by scripts/sphere_mesh/patches/make_combined_config.py -- DO NOT hand-edit; edit the
+# base and regenerate so caps / dtype / power cannot drift.)
+#   FLOAT64 + V^4 sibling of sphere_iso_mm_80 (plan_sphere_iso_f64_k4_2026-07-31):
+#   dtype: float64 end-to-end; proportional_power: 4 => exact V^4 allocation,
+#   NO floor (levels 5..16 = 0 examples); selector levels 1..16, spheres 0..79
+#   ONLY (sphere80..99 EVAL-ONLY, D5); gt dvert upgraded to float64 in place.
+#   Saved caps 23/45/73 (0 culling) / model caps 16/34/57. use_r1_min_val: true.
+#   geo_center_norm_scale: max_neighbors (D6, 2026-08-01) — the loader applies the
+#   geo-PE factor (saved cap) to the geodesic_center column at Stage-2
+#   normalization IN FLOAT64 (before any model boundary cast); the model
+#   geo_pe_scale presets therefore resolve to init 1.0.
+# See plans/plan_sphere_iso_f64_k4_2026-07-31.md.
+attributes:
+- xyz
+- geodesic_center
+cap_drop_policy: farthest
+data_sources:
+- gaussian_output: DataSets/configs/sphere/mesh_multilevel_iso_f64_k4/gaussian_sources/spheres_all.txt
+  geodesic_data: null
+  iteration: null
+  name: sphere_iso_f64_k4_all
+  output_dir: TrainData/datasets/gaussian_patches/sphere_iso_mm_80_f64_k4/all
+dataset:
+  n_categories: 1
+  n_shapes: 80
+  name: sphere_iso_mm_80_f64_k4 (iso spheres, FLOAT64 pipeline, analytic f64 GT, mmp
+    PE, V^4 allocation, levels 1..16, spheres 0..79)
+  type: Sphere-mesh
+dataset_class: CombinedGaussianPatchDataset
+disable_outlier_filtering: true
+dtype: float64
+geo_center_norm_scale: max_neighbors
+geodesic_margin: 2
+geodesic_method: mmp
+geodesic_n_threads: 4
+input_type: mesh
+mask_constant: -10.0
+mesh_root: TrainData/Sphere/mesh_multilevel_iso
+model_ring_size_mapping:
+  euclidean:
+    2: 16
+    3: 34
+    4: 57
+nn_mean: 1
+normalize_all_neighbors: false
+normalize_from_center: true
+normalize_per_patch: false
+num_iterations: null
+num_sources: 4
+num_train_points: 20
+output_dir: TrainData/datasets/gaussian_patches/sphere_iso_mm_80_f64_k4
+patch_max_neighbors:
+  euclidean:
+    2: 23
+    3: 45
+    4: 73
+proportional_power: 4
+ring_size_mapping:
+  euclidean:
+    2: 23
+    3: 45
+    4: 73
+rings:
+- 2
+- 3
+- 4
+seed: 42
+use_geodesic_neighbors: true
+use_mahalanobis: false
+use_r1_min_val: true

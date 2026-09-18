@@ -140,10 +140,64 @@ Isotropic sibling: iso geometry benchmark + fleet + PROPORTIONAL patches + train
 | `iso/generate_patches_perlevel_iso.sh` | 960 per-(shape,level) srun jobs passing per-job `--num_iterations` |
 | `iso/check_proportionality.py` | Q45(d): on-disk counts == allocation exactly |
 | `iso/train/train_geo_ring{3,4}{,_tmux}.sh` | Train iso models (geo_pe_scale: max_neighbors; NOT launched) |
+| `iso/eval/run_eval_propagation_mesh_{all,tmux}.sh` | FM eval fleet (SRUN_GPU_SPLIT); `--boost [--boost_batch_size N]` forwards the model-predicted geo-center PE option (results + logs get a `_boost` suffix — see `plans/plan_boost_geo_center_2026-08-01.md`) |
 
 Validation reuses `validate_sphere.py` (now applies iso HARD gates manifest-driven,
 `--root .../mesh_multilevel_iso`) + `patches/validate_dataset.py` (extended for
 proportional allocation).
+
+### `sphere_iso_mm_80_f64_k4` (`sphere_mesh/iso_f64_k4/`, 2026-07-31)
+
+FLOAT64 + V⁴ sibling of `sphere_iso_mm_80` (same geometry root; see
+[README](sphere_mesh/iso_f64_k4/README.md) + `plans/plan_sphere_iso_f64_k4_2026-07-31.md`).
+
+| Script | Purpose |
+|---|---|
+| `iso/upgrade_dvert_f64.py` | one-time in-place gt dvert f32→f64 (analytic recompute, verify-before-write ≤2e-7, atomic, resumable; run 2026-07-31 on all 100 spheres × 16 levels) |
+| `iso/compute_proportional_iters.py --power 4` | V^k allocation (+`--config`/`--shapes_range`/`--levels_range` fences; spheres 80–99 EVAL-ONLY) |
+| `iso_f64_k4/generate_patches_perlevel_f64_k4.sh` | 320 non-zero (shape,level) srun jobs → `combine_to_all.py --dtype float64` (~46 GB) |
+| `iso_f64_k4/benchmark_dtype.py` | GPU dtype benchmark: f64/f32 boundary-cast 1.01× (free), f64/f64 12.4× slower (L40S) |
+| `iso_f64_k4/train/train_geo_ring4{,_f32c,_ring3}{,_tmux}.sh` | full-f64 / boundary-cast / ring3 training (NOT launched) |
+
+Eval on the unseen `sphere80..99` reuses `iso/eval/run_eval_propagation_mesh_*` with
+`--train_config`/`--model_path` pointed at the f64_k4 configs (see the README).
+Patch validation: `patches/validate_dataset.py` (expects the config `dtype`) +
+`iso/check_proportionality.py` (echoes the allocation power).
+
+### `sphere_iso_mm_80_f32_k4` (`sphere_mesh/iso_f32_k4/`, 2026-08-01)
+
+FLOAT32 CONTROL of the dtype experiment (plan Phase 9 / D7): the SAME V⁴
+training examples — f64_k4 `_parts` re-combined `--dtype float32` (~23 GB) —
+with a config identical except `dtype: float32`. Training it vs the f64_k4
+`_f32c` isolates pipeline float precision; vs the iso baseline (∝V) isolates
+the V⁴ allocation. See [README](sphere_mesh/iso_f32_k4/README.md).
+
+| Script | Purpose |
+|---|---|
+| `iso_f32_k4/combine_f32_from_f64_parts.sh` | rebuild the f32 `all/` from the shared f64 parts + patch provenance dtype |
+| `iso_f32_k4/train/train_geo_ring4{,_tmux}.sh` | train the f32 control (defaults gipdeep13, 1 GPU, 50 CPU) |
+
+Both Phase-9 arms (this + `iso_f64_k4/train/train_geo_ring4_f32c_tmux.sh
+--node gipdeep13 --cpus 50`) LAUNCHED 2026-08-01, identical baseline
+hyperparams. Eval deferred (conventions locked in the plan).
+
+### `sphere_iso_log` (`sphere_mesh/iso_log/`, 2026-08-05)
+
+LOG-ladder allocation-power study (plan_sphere_iso_log16_2026-08-04): new
+geometry (100 spheres × 16 LOG levels 6800→14, dvert f64 at build) + FOUR patch
+datasets `sphere_iso_log_mm_80_{uniform,k1,k2,k4}` (∝V⁰/V¹/V²/V⁴, 8M/ring,
+num_sources 1) + four 2-layer ring-4 f32c trainings. See
+[README](sphere_mesh/iso_log/README.md).
+
+| Script | Purpose |
+|---|---|
+| `iso_log/generate_iso_log_tmux.sh` | 100-shape geometry fleet (`--base_mode iso_force_rand --targets <16 log counts> --dvert_dtype float64`) |
+| `iso/compute_proportional_iters.py --power {0,1,2,4} --num_sources 1` | V^k allocation with the num_sources-aware effective examples/iter (per-tag `examples` map in the JSON) |
+| `iso_log/generate_patches_perlevel_iso_log.sh --variant <v>` | per-(shape,level) srun fleet for ONE variant, then `combine_to_all.py --dtype float64` |
+| `iso_log/train/train_geo_ring4{,_tmux}.sh --variant <v>` | ring-4 training (2 layers, boundary-cast; default gipdeep13, 1 GPU + 32 CPU) |
+
+Validation reuses `validate_spheres_tmux.sh --root .../mesh_multilevel_iso_log
+--ring_sizes`, `patches/validate_dataset.py`, `iso/check_proportionality.py`.
 
 ---
 

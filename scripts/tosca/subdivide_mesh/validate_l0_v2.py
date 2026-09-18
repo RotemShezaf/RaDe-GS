@@ -16,7 +16,7 @@ Usage:
         --root TrainData/TOSCA/mesh_multilevel_subset_cascade_ladder_rf_v2
 """
 from __future__ import annotations
-import argparse, json, sys, os, glob
+import argparse, json, sys, os, glob, re
 from pathlib import Path
 import numpy as np
 
@@ -35,6 +35,15 @@ def _level_key(d: Path):
     return -int(d.name.split("_v")[-1])
 
 
+_CORE_RE = re.compile(r"^level_(\d+)_v\d+$")
+
+
+def _core_idx(d: Path):
+    """Core level index N of ``level_<N>_v<count>`` (None for the level_ex* extras)."""
+    m = _CORE_RE.match(d.name)
+    return int(m.group(1)) if m else None
+
+
 def main() -> int:
     import trimesh
     from scipy.spatial import cKDTree
@@ -47,7 +56,17 @@ def main() -> int:
     ap.add_argument("--tri_samples", type=int, default=200000)
     ap.add_argument("--haus_l0_samples", type=int, default=60000)
     ap.add_argument("--max_boundary_frac", type=float, default=0.04)
+    ap.add_argument("--levels", default="",
+                    help="comma/space-separated CORE level indices to validate (e.g. '8,9'). "
+                         "Default = every non-L0 level. When set, the nesting chain is seeded "
+                         "from the level immediately FINER than the first selected one (those "
+                         "finer levels were validated by the full run) and the report is "
+                         "written to a level-scoped JSON so validate_v2.json is not clobbered.")
     args = ap.parse_args()
+
+    sel_levels = None
+    if args.levels.strip():
+        sel_levels = {int(x) for x in args.levels.replace(",", " ").split()}
 
     sdir = Path(args.root) / args.shape
     l0dir = next(sdir.glob("level_0_v*"))
@@ -67,18 +86,44 @@ def main() -> int:
 
     levels = sorted([d for d in sdir.glob("level_*_v*") if not d.name.startswith("level_0_")],
                     key=_level_key)
+
+    # --levels: validate only the selected CORE levels. The nesting chain still needs a
+    # starting set, so seed prev_set from the level immediately FINER than the first
+    # selected one (one cheap KD query — no Hausdorff/CGAL work for the skipped levels).
+    prev_set = set(int(i) for i in range(len(V0)))    # L0 index set (finest ancestor)
+    if sel_levels is not None:
+        keep = [i for i, d in enumerate(levels) if _core_idx(d) in sel_levels]
+        if not keep:
+            print(f"[validate_v2] {args.shape}: no level matches --levels {sorted(sel_levels)} "
+                  f"(have {[d.name for d in levels]})")
+            return 2
+        first = min(keep)
+        if first > 0:
+            seed = levels[first - 1]
+            m_s = trimesh.load(str(seed / "mesh.ply"), process=False)
+            _, seed_l0 = l0tree.query(np.asarray(m_s.vertices, np.float64), k=1)
+            prev_set = set(int(i) for i in seed_l0)
+            print(f"[validate_v2] nesting chain seeded from {seed.name} "
+                  f"({len(prev_set):,} L0 indices)")
+        levels = levels[first:]
+
     print(f"=== validate_v2 {args.shape}  ({len(levels)} non-L0 levels, L0={len(V0):,}) "
-          f"bbox_diag={diag:.2f} L0_loops={l0_loops} ===")
+          f"bbox_diag={diag:.2f} L0_loops={l0_loops}"
+          f"{'  levels=' + str(sorted(sel_levels)) if sel_levels else ''} ===")
     hdr = (f"{'level':>16} {'V':>8} {'onL0%':>8} {'hausMx%':>8} {'nest_esc':>8} {'src_ok':>6} "
            f"{'nBnd%':>6} {'folds':>5} {'<10d%':>6} {'minAng':>6} {'nm':>3} {'cmp':>3} "
            f"{'sc>20':>5} {'inf%':>5} {'symm':>7} {'triV':>5} {'baryE':>7} {'OK':>3}")
     print(hdr); print("-" * len(hdr))
 
-    prev_set = set(int(i) for i in range(len(V0)))    # L0 index set (finest ancestor)
     all_ok, rows = True, []
     for ld in levels:
         m = trimesh.load(str(ld / "mesh.ply"), process=False)
         V = np.asarray(m.vertices, np.float64); F = np.asarray(m.faces, np.int64)
+        if sel_levels is not None and _core_idx(ld) not in sel_levels:
+            # not selected: only advance the nesting chain (cheap), no metrics/report
+            _, l0idx_skip = l0tree.query(V, k=1)
+            prev_set = set(int(i) for i in l0idx_skip)
+            continue
         gz = np.load(ld / "gt_geodesic.npz"); dvert = gz["dvert"].astype(np.float64)
         src_loc = gz["source_vertex_indices"].astype(np.int64)
         bz = np.load(ld / "bary_map.npz")
@@ -136,8 +181,10 @@ def main() -> int:
               f"{bary_err:>7.1e} {'OK' if ok else 'XX':>3}")
 
     print(f"\n[validate_v2] {args.shape}: {'ALL PASS' if all_ok else 'FAILURES'}")
-    out = sdir / "validate_v2.json"
+    out = (sdir / f"validate_v2_levels_{'_'.join(str(x) for x in sorted(sel_levels))}.json"
+           if sel_levels else sdir / "validate_v2.json")
     out.write_text(json.dumps({"shape": args.shape, "root": args.root, "all_ok": bool(all_ok),
+                               "levels_filter": sorted(sel_levels) if sel_levels else None,
                                "l0_verts": int(len(V0)), "l0_loops": int(l0_loops),
                                "bbox_diag": float(diag), "levels": rows}, indent=1))
     print(f"[validate_v2] wrote {out}")

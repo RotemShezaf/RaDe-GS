@@ -1093,6 +1093,11 @@ def process_single_source(
     for ring in args.rings:
         print(f"\n--- Ring {ring} (combined) ---")
         combined = np.vstack(all_examples_per_ring[ring])
+        # Opt-in on-disk dtype ('dtype' config key). Absent ⇒ save as generated
+        # (float64, the historical behavior).
+        save_dtype = getattr(args, 'dtype', None)
+        if save_dtype is not None and combined.dtype != np.dtype(save_dtype):
+            combined = combined.astype(save_dtype, copy=False)
         out_name = f"gaussian_examples_ring{ring}_n{len(combined)}.npy"
         out_path = output_dir / out_name
         np.save(out_path, combined)
@@ -1167,6 +1172,11 @@ def process_single_source(
         'patch_max_neighbors':     getattr(args, 'patch_max_neighbors', None),
         'model_ring_size_mapping': getattr(args, 'model_ring_size_mapping', None),
         'cap_drop_policy':         getattr(args, 'cap_drop_policy', 'farthest'),
+        # Pipeline float precision (opt-in; None ⇒ float32 loader default)
+        'dtype':                   getattr(args, 'dtype', None),
+        'proportional_power':      getattr(args, 'proportional_power', None),
+        # geo-PE factor at Stage-2 normalization (load-time, D6; None ⇒ 1.0)
+        'geo_center_norm_scale':   getattr(args, 'geo_center_norm_scale', None),
     }
     config_path = output_dir / 'config.yaml'
     with open(config_path, 'w') as f:

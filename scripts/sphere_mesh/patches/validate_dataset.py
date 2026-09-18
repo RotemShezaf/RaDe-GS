@@ -4,7 +4,8 @@ Per ring, checks:
   1. ON-DISK WIDTH == saved_cap*ENTRY + TRAILING  (proves generation culled NOTHING)
      ENTRY = xyz(3)+geodesic_center(1)+source_geo(1) = 5
      TRAILING = p_features(xyz 3 + geo_center 1 = 4) + r1_min(1 if use_r1_min_val) + target(1)
-  2. dtype (expect float32) + no NaN / Inf on a sample; labels finite and >= 0
+  2. dtype (expect the config 'dtype', default float32) + no NaN / Inf on a sample;
+     labels finite and >= 0
   3. total example count vs expected (80 shapes x 10 levels x num_iterations x num_train_points)
   4. LOADER (CombinedGaussianPatchDataset) returns the MODEL cap rows, NaN/Inf clean,
      and the geo-cap keeps the CLOSEST neighbours (geodesic_center non-decreasing among
@@ -37,6 +38,7 @@ def main():
 
     cfg = yaml.safe_load(Path(a.combined).read_text())
     attrs = cfg["attributes"]
+    exp_dtype = str(cfg.get("dtype") or "float32")   # pipeline dtype (opt-in float64)
     ENTRY = point_feat_dim(attrs) + 1                     # + source geodesic
     use_r1 = bool(cfg.get("use_r1_min_val", False))
     TRAILING = point_feat_dim(attrs) + (1 if use_r1 else 0) + 1   # p_features + r1_min? + target
@@ -74,8 +76,8 @@ def main():
         if cols != exp_cols:
             res["problems"].append(f"ring{r}: width {cols} != expected {exp_cols} "
                                    f"(saved {saved} => CULLING or layout drift!)")
-        if str(arr.dtype) != "float32":
-            res["problems"].append(f"ring{r}: dtype {arr.dtype} != float32")
+        if str(arr.dtype) != exp_dtype:
+            res["problems"].append(f"ring{r}: dtype {arr.dtype} != {exp_dtype}")
         if n != exp_total:
             res["problems"].append(f"ring{r}: count {n:,} != expected {exp_total:,}")
         # Contiguous BLOCK reads (strided single-row reads over NFS are pathologically
@@ -107,7 +109,12 @@ def main():
             ok = nb.shape[0] == model
             info = {"item_rows": int(nb.shape[0]), "expected_rows": model, "rows_ok": bool(ok),
                     "n_valid": int(vm.sum()), "len": len(ds),
+                    "item_dtype": str(nb.dtype),
                     "nan": bool(torch.isnan(nb).any()), "inf": bool(torch.isinf(nb).any())}
+            exp_torch = getattr(torch, exp_dtype)
+            if nb.dtype != exp_torch:
+                res["problems"].append(
+                    f"ring{r}: loader item dtype {nb.dtype} != {exp_torch}")
             # geo-cap monotonic: geodesic_center col (index 3) non-decreasing among valid rows
             gc_ok = True
             if "geodesic_center" in attrs and attrs.index("geodesic_center") == 1:

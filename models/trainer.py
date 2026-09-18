@@ -132,7 +132,28 @@ class Trainer:
         self.current_epoch = 0
         self.best_val_mae = float('inf')
         self.best_val_metrics: Optional[Dict[str, float]] = None
-    
+
+    def _model_dtype(self) -> torch.dtype:
+        """The model's parameter dtype (float32 unless model.double() was applied)."""
+        return next(self.model.parameters()).dtype
+
+    def _boundary_cast(self, neighborhood, point_features, targets):
+        """Cast float inputs to the MODEL dtype at the model boundary.
+
+        float64-data / float32-model (boundary-cast mode,
+        plan_sphere_iso_f64_k4_2026-07-31): the batch arrives in the dataset
+        dtype; the model computes in its own precision; ``targets`` keep the
+        DATA dtype so the loss/metrics are computed at data precision (the
+        prediction is up-cast back before the loss). When batch and model
+        dtypes match (the default) every cast is a no-op.
+        """
+        mdt = self._model_dtype()
+        if neighborhood.is_floating_point() and neighborhood.dtype != mdt:
+            neighborhood = neighborhood.to(mdt)
+        if point_features.is_floating_point() and point_features.dtype != mdt:
+            point_features = point_features.to(mdt)
+        return neighborhood, point_features, targets
+
     def train_batch(
         self,
         neighborhood: torch.Tensor,
@@ -159,11 +180,15 @@ class Trainer:
         point_features = point_features.to(self.device)
         targets = targets.to(self.device)
         valid_mask = valid_mask.to(self.device)
-        
+        neighborhood, point_features, targets = self._boundary_cast(
+            neighborhood, point_features, targets)
+
         # Forward pass
         self.optimizer.zero_grad()
         predictions = self.model(neighborhood, point_features, valid_mask)
-        
+        if predictions.dtype != targets.dtype:
+            predictions = predictions.to(targets.dtype)  # loss at DATA precision
+
         # Compute loss
         loss = self.model.get_loss(predictions, targets, loss_type=self.loss_type, huber_delta=self.huber_delta, blended_mse_lambda=self.blended_mse_lambda)
         
@@ -210,9 +235,13 @@ class Trainer:
         point_features = point_features.to(self.device)
         targets = targets.to(self.device)
         valid_mask = valid_mask.to(self.device)
-        
+        neighborhood, point_features, targets = self._boundary_cast(
+            neighborhood, point_features, targets)
+
         with torch.no_grad():
             predictions = self.model(neighborhood, point_features, valid_mask)
+            if predictions.dtype != targets.dtype:
+                predictions = predictions.to(targets.dtype)
             loss = self.model.get_loss(predictions, targets, loss_type=self.loss_type, huber_delta=self.huber_delta, blended_mse_lambda=self.blended_mse_lambda)
             metrics = self.model.get_metrics(predictions, targets)
         
@@ -538,7 +567,9 @@ class Trainer:
                 neighborhood = neighborhood.to(self.device)
                 point_features = point_features.to(self.device)
                 valid_mask = valid_mask.to(self.device)
-                
+                neighborhood, point_features, _ = self._boundary_cast(
+                    neighborhood, point_features, targets)
+
                 preds = self.model(neighborhood, point_features, valid_mask)
                 predictions.append(preds.cpu())
         

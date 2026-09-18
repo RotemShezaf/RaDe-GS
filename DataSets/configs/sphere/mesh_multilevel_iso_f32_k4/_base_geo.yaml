@@ -1,0 +1,88 @@
+# Per-shape launcher base: sphere_iso_mm_80_f32_k4 (2026-08-01)
+#   FLOAT32 control of sphere_iso_mm_80_f64_k4 (plan_sphere_iso_f64_k4 Phase 9
+#   / D7): SAME V^4 patches — the all/ files are the f64_k4 `_parts` re-combined
+#   with `combine_to_all.py --dtype float32` (identical training examples, only
+#   the stored dtype differs) — so training f32_k4 vs f64_k4(_f32c) ISOLATES the
+#   pipeline float-precision impact from the V^4 allocation impact.
+#   Identical to the f64_k4 base in every respect except `dtype: float32`:
+#   * proportional_power: 4 (examples ∝ V^4, exact, no floor; only levels 1..4
+#     carry data; levels 5..16 are in the selector with 0 allocation).
+#   * selector spans levels 1..16 of spheres 0..79 ONLY - sphere80..99 are
+#     EVAL-ONLY (D5) and MUST NOT enter the selector/allocation.
+#   * geo_center_norm_scale: max_neighbors (D6) - the geo-PE factor (saved
+#     ring cap) applied to the geodesic_center column at Stage-2 normalization;
+#     here it simply runs in float32 (that precision difference is the point
+#     of the comparison). Model geo_pe_scale presets resolve to init 1.0.
+#   NO patch generation happens from this base (the parts are shared with
+#   f64_k4); it exists so the combined config regenerates from one source of
+#   truth. num_iterations NULL as in the siblings (config-wins merge).
+#   CAPS UNCHANGED (saved 23/45/73 exact ring maxima; model 16/34/57 ~p99.9).
+# See plans/plan_sphere_iso_f64_k4_2026-07-31.md (Phase 9).
+dataset_class: GaussianPatchDataset
+input_type: mesh
+mesh_root: TrainData/Sphere/mesh_multilevel_iso
+gaussian_output: null
+geodesic_data: null
+output_dir: null
+iteration: null
+num_iterations: null   # per-job CLI (proportional V^4, see header)
+num_sources: 4
+num_train_points: 20
+seed: 42
+use_mahalanobis: false
+disable_outlier_filtering: true
+normalize_per_patch: false
+normalize_from_center: true
+normalize_all_neighbors: false
+use_r1_min_val: true
+
+# -- float32 pipeline (the CONTROL of the f64_k4 dtype experiment) ------------
+dtype: float32
+proportional_power: 4
+
+# -- geo-PE factor in the DATA path (D6) --------------------------------------
+geo_center_norm_scale: max_neighbors
+
+# -- geodesic-from-center neighbours (sort/cull + geodesic_center PE) ---------
+use_geodesic_neighbors: true
+geodesic_method: mmp          # EXACT (submesh MMP); fmm = approximate/biased.
+geodesic_margin: 2
+geodesic_n_threads: 4
+
+rings:
+- 2
+- 3
+- 4
+
+# SAVED (on-disk) width = EXACT dataset-wide max over the 960 production iso
+# levels (sphere_iso_mm_80 header). Under V^4 only levels 1..4 are allocated,
+# all inside that scan => still 0 culling.
+patch_max_neighbors:
+  euclidean:
+    2: 23
+    3: 45
+    4: 73
+ring_size_mapping:
+  euclidean:
+    2: 23
+    3: 45
+    4: 73
+
+# MODEL cap (transformer seq-len), applied at LOAD after dropout, BEFORE
+# normalization - same ~p99.9 valid-neighbour caps as sphere_iso_mm_80
+# (load-time choice; changing it needs NO regeneration).
+model_ring_size_mapping:
+  euclidean:
+    2: 16
+    3: 34
+    4: 57
+cap_drop_policy: farthest
+
+attributes:
+- xyz
+- geodesic_center
+nn_mean: 1
+mask_constant: -10.0
+dataset:
+  name: sphere_iso_mm_80_f32_k4 base (iso spheres, float32 control, mmp PE, V^4)
+  type: Sphere-mesh

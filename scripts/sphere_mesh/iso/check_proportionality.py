@@ -29,12 +29,17 @@ def main(argv=None) -> int:
 
     alloc = json.load(open(args.alloc))
     iters, tpi = alloc["iters"], alloc["targets_per_iter"]
+    # num_sources-aware allocations (sphere_iso_log) carry a per-tag
+    # "examples" map (iters x EFFECTIVE examples/iter, which is < tpi on
+    # levels with V - num_sources < tpi); older JSONs fall back to n_it * tpi.
+    expected_examples = alloc.get("examples")
     rings = [int(r) for r in args.rings.split(",")]
     parts = Path(args.parts)
 
     bad, missing, total = [], [], {r: 0 for r in rings}
     for tag, n_it in iters.items():
-        expected = n_it * tpi
+        expected = (expected_examples[tag] if expected_examples is not None
+                    else n_it * tpi)
         if expected == 0:
             continue
         shape, lv = tag.split("/")
@@ -48,7 +53,8 @@ def main(argv=None) -> int:
             if n != expected:
                 bad.append((tag, r, n, expected))
 
-    print(f"[prop-check] {len(iters)} allocations x {len(rings)} rings")
+    print(f"[prop-check] {len(iters)} allocations x {len(rings)} rings "
+          f"(power={alloc.get('power', 1.0):g})")
     for r in rings:
         print(f"  ring{r}: on-disk total = {total[r]:,} "
               f"(allocated {alloc['realized_examples']:,})")

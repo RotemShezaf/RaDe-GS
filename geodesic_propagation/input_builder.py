@@ -31,6 +31,7 @@ import torch
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple, Union
 import sys
+import time
 
 # Add project root to path
 project_root = Path(__file__).resolve().parent.parent
@@ -100,6 +101,7 @@ class GaussianInputBuilder:
         # --- Mesh-track inputs (input_type == "mesh") ---
         faces: Optional[np.ndarray] = None,
         input_type: Optional[str] = None,
+        geo_threads: int = -1,
     ):
         """
         Initialize the input builder.
@@ -199,8 +201,11 @@ class GaussianInputBuilder:
         self.normals = normals
         self.sdfs = sdfs
         self.normalization_factor = float(normalization_factor)
+        # Stage-1 normalization scale keeps the dataset's pipeline dtype
+        # (float32 default; float64 when the dataset config opts in).
+        self._np_dtype = getattr(self.dataset, 'np_dtype', np.float32)
         self.per_point_nn_distances = (
-            np.asarray(per_point_nn_distances, dtype=np.float32)
+            np.asarray(per_point_nn_distances, dtype=self._np_dtype)
             if per_point_nn_distances is not None else None
         )
 
@@ -210,6 +215,9 @@ class GaussianInputBuilder:
             or getattr(self.dataset, 'input_type', None)
             or self.dataset.config.get('input_type', 'point_cloud'))
         self.faces = np.asarray(faces, dtype=np.int64) if faces is not None else None
+        # OpenMP thread count for the C++ geodesic-from-center solver
+        # (compute_mesh_geodesic_neighbors); -1 = all cores.
+        self.geo_threads = int(geo_threads)
 
         # ── Resolve kNN / adaptive params from config ──
         _cfg = self.dataset.config
@@ -449,7 +457,7 @@ class GaussianInputBuilder:
 
         self.ring1_neighbors = ring1_nbrs
         self.normalization_factor = float(mean_nn_dist)
-        self.per_point_nn_distances = np.asarray(per_point_nn_dist, dtype=np.float32)
+        self.per_point_nn_distances = np.asarray(per_point_nn_dist, dtype=self._np_dtype)
 
         # --- Ring-k ---
         ring_nbrs: Dict[int, np.ndarray] = {}
@@ -531,9 +539,15 @@ class GaussianInputBuilder:
             )
             margin = int(self.dataset.config.get('geodesic_margin', 2))
             gmethod = str(self.dataset.config.get('geodesic_method', 'fmm'))
+            _t0 = time.perf_counter()
             rn, gc = compute_mesh_geodesic_neighbors(
                 self.positions, self.faces, self.num_points,
-                ring=self.ring, margin=margin, n_threads=-1, method=gmethod)
+                ring=self.ring, margin=margin, n_threads=self.geo_threads,
+                method=gmethod)
+            self.geo_center_seconds = time.perf_counter() - _t0
+            print(f"    [geo_center] {gmethod} for {self.num_points:,} centers "
+                  f"(threads={self.geo_threads}) [{self.geo_center_seconds:.2f}s]",
+                  flush=True)
             self.ring_neighbors = rn
             self.geo_center = gc
         else:
@@ -542,7 +556,7 @@ class GaussianInputBuilder:
                 for i in range(self.num_points)
             }
         ppd = mean_edge_length_per_vertex(self.positions, self.faces)
-        self.per_point_nn_distances = np.asarray(ppd, dtype=np.float32)
+        self.per_point_nn_distances = np.asarray(ppd, dtype=self._np_dtype)
         self.normalization_factor = float(ppd.mean())
 
     # ------------------------------------------------------------------
@@ -797,9 +811,12 @@ class GaussianInputBuilder:
         current_normalization = build_info['current_normalization']
         max_dist = build_info['max_dist']
 
-        target_tensor = torch.tensor(float(raw_pred))
         nbhd_cpu = neighborhood.cpu()
         pf_cpu = point_features.cpu()
+        # Denormalize at DATA precision (D7e): torch.tensor(float) would default
+        # to float32 and round a float64 pipeline's prediction BEFORE the
+        # max_dist multiply; anchor the dtype to the (data-dtype) neighborhood.
+        target_tensor = torch.tensor(float(raw_pred), dtype=nbhd_cpu.dtype)
 
         # Step 1: undo _normalize_patches (undo max_dist scaling)
         nbhd_dn, pf_dn, target_dn = self.dataset._denormalize_results(

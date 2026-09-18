@@ -1,0 +1,76 @@
+# sphere_iso_mm_80_f64_k4 geo ring3 — FULL FLOAT64 (2026-07-31).
+# Sibling of mesh_multilevel_iso/combined_sphere_iso_mm_80_geo_ring3.yaml with
+# THREE deltas (plan_sphere_iso_f64_k4_2026-07-31):
+#   (1) dataset = sphere_iso_mm_80_f64_k4: FLOAT64 pipeline (dtype: float64 in
+#       the dataset config => loader emits f64) + V^4 proportional patches
+#       (levels 1..4 only carry data; spheres 0..79; sphere80..99 EVAL-ONLY).
+#   (2) model.compute_dtype: float64 => model.double() — TRUE end-to-end f64.
+#       NOTE gipdeep GPUs (A40/A6000/L40S/3090) run FP64 at 1/32-1/64 rate;
+#       benchmark first (scripts/sphere_mesh/iso_f64_k4/benchmark_dtype.py) or
+#       use the _f32c sibling (boundary-cast mode) if throughput matters.
+#   (3) architecture/optimizer otherwise IDENTICAL to the iso ring3 config
+#       (saved cap 45 => geo-cap to 34 at LOAD; seq-len 1 CLS + 34).
+#
+# Usage:
+#   python models/train_gaussian_patch_transformer.py \
+#     --train_config models/configs/sphere/mesh_multilevel_iso_f64_k4/combined_sphere_iso_mm_80_f64_k4_geo_ring3.yaml
+dataset:
+  dataset_config: DataSets/configs/sphere/mesh_multilevel_iso_f64_k4/combined_sphere_iso_mm_80_f64_k4.yaml
+  max_examples: null
+  ring: 3
+  subset_seed: 42
+  train_split: 0.8
+  transforms:
+  - name: GaussianPatchCanonicalRotate
+  - max_dropout_ratio: 1.0
+    max_valid_ratio: 1.0
+    min_valid: 1
+    name: SparseContextDropout
+    p: 0.5
+    p_dropout: 1
+  use_r1_min: true             # route r1_min_val to SparseContextDropout (protects geo-min anchor; NOT a model input)
+early_stopping_cfg:
+  early_stopping: true
+  min_delta: 0.0
+  patience: 30
+infrastructure:
+  num_workers: 34
+  save_dir: ./checkpoints/sphere/mesh_multilevel_iso_f64_k4/sphere_iso_mm_80_f64_k4_geo_ring3
+  save_every: 10
+logging:
+  log_file: ./checkpoints/sphere/mesh_multilevel_iso_f64_k4/sphere_iso_mm_80_f64_k4_geo_ring3/train.log
+  use_wandb: true
+  wandb_project: gaussian-patch-transformer
+  wandb_run_name: sphere-iso-mm-80-f64-k4-geo-ring3
+model:
+  attn_dropout: 0.0001
+  compute_dtype: float64    # FULL f64 model (see header; _f32c sibling = boundary-cast)
+  drop_path_rate: 0.0001
+  dropout: 0.0001
+  embed_dim: 128
+  encoder_depth: 4
+  encoder_type: linear
+  mlp_ratio: 4.0
+  num_heads: 8
+  point_attributes: []
+  pool: max
+  # D6 (2026-08-01): the dataset config sets geo_center_norm_scale: max_neighbors,
+  # so the x45 (saved ring-3 cap) is applied to the geodesic_center column at
+  # Stage-2 normalization IN FLOAT64 (data path, before any boundary cast) and the
+  # learnable PE scalar INIT resolves to 1.0 (trains around 1 instead of around 45).
+  geo_pe_scale: learnable   # softplus scalar, init resolves to 1.0 (see D6 above), trained
+  pos_encoding_type: geodesic_center
+  sort_by: geodesic
+  geo_center_mode: drop
+training:
+  batch_size: 512
+  blended_mse_lambda: 1
+  gradient_clip_norm: 1.0
+  huber_delta: 1.0
+  learning_rate: 0.00015
+  loss_type: mse
+  min_learning_rate: 0.5e-06
+  num_epochs: 150
+  seed: 42
+  warmup_epochs: 10
+  weight_decay: 5.0e-05

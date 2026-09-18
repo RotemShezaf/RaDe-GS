@@ -20,6 +20,7 @@ geodesic_propagation/
 ├── fast_marching.py      ← Core FM algorithm + create_propagator() factory
 ├── input_builder.py      ← Builds model inputs (two-stage normalization)
 ├── priority_queue.py     ← Min-heap wavefront (lazy deletion)
+├── parallel_propagation.py ← Lockstep mini-propagations (the --boost stage)
 ├── __init__.py
 │
 ├── evaluate_geodesic.py          ← CLI: FM propagation + optional GT compare
@@ -173,6 +174,35 @@ column match training exactly. `ModelHandler` auto-detects the
 `pos_encoding_type=geodesic_center` + `sort_by=geodesic` + attributes (so a
 companion YAML is not strictly required). Opt-in; absent ⇒ unchanged. See
 DataSets/CLAUDE.md + `plans/{plan,report}_local_geodesic_neighbors_2026-06-30.md`.
+
+### Boost (`--boost`, model-predicted geodesic-from-center) — 2026-08-01
+
+`run_eval_propagation.py --boost` (mesh track + `use_geodesic_neighbors` only)
+replaces the MMP `geo_center` table — neighbor **sort**, **cull**, and the
+`geodesic_center` **PE** — with **model predictions**. Hypothesis: the model was
+trained on analytic GT (sphere track), so its geodesic-from-center predictions
+can beat the polyhedral mesh-MMP values, improving main-FM accuracy.
+
+Flow: (1) MMP table computed as usual (it feeds the boost-stage patches);
+(2) `parallel_propagation.LockstepMiniPropagator.boost_geo_center()` runs one
+**mini FM propagation per vertex** (center = source at 0, NO ring-1 Euclidean
+seeding, full `propagate_batch` semantics incl. reverse-map re-prediction and
+the Euclidean/max-visited floor, stop when all `ring_neighbors[c]` visited) —
+mini-props run **lockstep in chunks** (`--boost_chunk`, default 8192) so model
+forwards form large GPU batches (`--boost_batch_size`, default 1024, independent
+of `--batch_size`); (3) the table is swapped in (MMP fallback for any
+non-finite entry), neighbors re-sorted ascending by the boosted values, and the
+main FM eval runs on it. Lockstep is bit-identical to sequential (mini-props
+share no mutable state; asserted in `tests/test_parallel_propagation.py`).
+
+Outputs: eval dir gets a **`_boost` suffix** (never clobbers normal runs);
+`boosted_geo_center.npz` (CSR: indptr / neighbor_indices / boosted / mmp /
+from_model + stats) is saved beside `propagation_debug.npz`; the log prints
+boost-vs-MMP MAE, a per-ring split (sampled), and — on unit spheres
+(auto-detected) — MAE of both tables vs **analytic** `arccos`. `--geo_threads`
+(default -1 = all cores) caps the C++ MMP OpenMP threads. Strictly opt-in;
+without `--boost` the path is byte-identical. See
+`plans/{plan,report}_boost_geo_center_2026-08-01.md`.
 
 ### Recursive KNN (`use_recursive_knn`)
 

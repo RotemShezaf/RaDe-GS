@@ -1,0 +1,71 @@
+# `sphere_iso_log` — 16 LOG-spaced levels + 4-way allocation-power study
+
+Plan: [plans/plan_sphere_iso_log16_2026-08-04.md](../../../plans/plan_sphere_iso_log16_2026-08-04.md)
+
+The track: 100 `iso_force_rand` spheres × **16 levels log-spaced INCLUSIVE
+between the old level-7 resolution (6800) and the old level-16 resolution (14)**
+(ratio ≈1.510: 6800, 4502, 2981, 1973, 1306, 865, 573, 379, 251, 166, 110, 73,
+48, 32, 21, 14), analytic GT with **dvert float64 at build time**, 128 FPS
+sources/level (capped at V). On top of it, FOUR patch datasets that differ ONLY
+in allocation power — `sphere_iso_log_mm_80_{uniform,k1,k2,k4}` = examples
+∝ V⁰/V¹/V²/V⁴ (8M/ring each, EXACT no floor) — and four ring-4 training configs
+(**2 encoder layers**, **num_sources 1**, f64 data + boundary-cast f32 model).
+
+Geometry root: `TrainData/Sphere/mesh_multilevel_iso_log/`
+Configs: `DataSets/configs/sphere/mesh_multilevel_iso_log_{uniform,k1,k2,k4}/`
+Models:  `models/configs/sphere/mesh_multilevel_iso_log/`
+Patches: `TrainData/datasets/gaussian_patches/sphere_iso_log_mm_80_{variant}/`
+
+Caps (re-derived EXACTLY on this geometry, 2026-08-05): saved **22/44/72**
+(= exact ring maxima over all 1600 levels ⇒ 0 culling; widths cap×5+6 =
+116/226/366), model **17/35/60** (p99.9 of the valid-neighbour distribution,
+`_valid_count_isolog.json`, 12.9M sampled patches).
+
+`num_sources: 1` ⇒ the per-iteration example count is `min(20, V-1)` (13 at the
+14-vertex level_16); `compute_proportional_iters.py --num_sources 1` accounts
+for this (per-tag `examples` map in the JSON, honored by
+`check_proportionality.py`).
+
+## Workflow
+
+```bash
+# 1. Geometry (100 shapes, srun fan-out, resumable):
+bash scripts/sphere_mesh/iso_log/generate_iso_log_tmux.sh --num_shapes 100
+
+# 2. Validate + exact cap scan + aggregate:
+bash scripts/sphere_mesh/validate_spheres_tmux.sh \
+    --root TrainData/Sphere/mesh_multilevel_iso_log --num_shapes 100 --ring_sizes
+python scripts/sphere_mesh/aggregate_sphere_report.py --expected 100 \
+    --root TrainData/Sphere/mesh_multilevel_iso_log
+python scripts/sphere_mesh/patches/_valid_count_topo.py \
+    --root TrainData/Sphere/mesh_multilevel_iso_log \
+    --out TrainData/Sphere/mesh_multilevel_iso_log/_valid_count_isolog.json
+
+# 3. Allocations (one per variant; power 0/1/2/4):
+python scripts/sphere_mesh/iso/compute_proportional_iters.py \
+    --mesh_root TrainData/Sphere/mesh_multilevel_iso_log \
+    --total 8000000 --power <P> --num_sources 1 \
+    --shapes_range 0-79 --levels_range 1-16 --expect_shapes 80 --expect_levels 16 \
+    --out_dir DataSets/configs/sphere/mesh_multilevel_iso_log_<variant>/gaussian_sources
+
+# 4. Patches (one fleet per variant; per-(shape,level) srun jobs + f64 combine):
+bash scripts/sphere_mesh/iso_log/generate_patches_perlevel_iso_log.sh \
+    --variant k1 --node_slots "gipdeep7:20"
+
+# 5. Validate each dataset + proportionality:
+python scripts/sphere_mesh/patches/validate_dataset.py \
+    --combined DataSets/configs/sphere/mesh_multilevel_iso_log_k1/combined_sphere_iso_log_mm_80_k1.yaml \
+    --n_shapes 80 --n_levels 16 --out /tmp/val_isolog_k1.json
+python scripts/sphere_mesh/iso/check_proportionality.py \
+    --parts TrainData/datasets/gaussian_patches/sphere_iso_log_mm_80_k1/_parts \
+    --alloc DataSets/configs/sphere/mesh_multilevel_iso_log_k1/gaussian_sources/proportional_iters.json
+
+# 6. Train (all four concurrently on gipdeep13, 1 GPU + 32 CPU each):
+for v in uniform k1 k2 k4; do
+  bash scripts/sphere_mesh/iso_log/train/train_geo_ring4_tmux.sh --variant $v
+done
+```
+
+Eval (later): spheres 80..99 (EVAL-ONLY), reuse
+`scripts/sphere_mesh/iso/eval/run_eval_propagation_mesh_tmux.sh` with
+`--train_config`/`--model_path` pointed at the iso_log configs.

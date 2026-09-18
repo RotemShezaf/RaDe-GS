@@ -75,9 +75,44 @@ doubling, +-2%, **NOT nested**); every vertex lies on the unit sphere to <1e-12
   (geodesic_center PE input multiplier: float | max_neighbors | learnable; absent ⇒ 1.0).
   Data `TrainData/Sphere/mesh_multilevel_iso/` + `.../gaussian_patches/sphere_iso_mm_80/`;
   scripts `scripts/sphere_mesh/iso/`. See `plans/report_sphere_iso_track_2026-07-25.md`.
+- **FLOAT64 + V⁴ sibling `sphere_iso_mm_80_f64_k4` (2026-07-31):** same iso geometry,
+  four deltas — (1) **`dtype: float64`** (opt-in dataset-config key, absent ⇒ f32
+  byte-identical) runs the WHOLE pipeline float64: gt `dvert` upgraded to f64 in place
+  (`scripts/sphere_mesh/iso/upgrade_dvert_f64.py`, analytic recompute, verify-before-write),
+  f64 patches (~46 GB), f64 loader tensors, model per `model.compute_dtype`
+  (`float64` = full f64 model, **12.4× slower** on gipdeep GPUs; `float32` =
+  boundary-cast mode — f64 data/normalization/loss, f32 model, **1.01× = free**;
+  see `plans/benchmark_dtype_f64_k4_2026-07-31.json`); (2) **`proportional_power: 4`**
+  — examples ∝ V⁴, EXACT no floor (levels 1–4 get 4687/293/18/1 iters per shape,
+  levels 5–16 get 0), via `compute_proportional_iters.py --power`; (3) selector =
+  levels 1..16 × `sphere0..79` ONLY (**`sphere80..99` are EVAL-ONLY**);
+  (4) **`geo_center_norm_scale: max_neighbors`** (D6, 2026-08-01) — the geo-PE
+  factor (saved ring cap) is applied to the `geodesic_center` column at Stage-2
+  normalization IN FLOAT64 (before any model boundary cast, inverse at denorm;
+  load-time, no patch regen) and the model `geo_pe_scale: learnable` init
+  resolves to 1.0 (dataset-aware `resolve_geo_pe_scale`, double-scaling guard).
+  Configs
+  `DataSets/configs/sphere/mesh_multilevel_iso_f64_k4/` + models
+  `models/configs/sphere/mesh_multilevel_iso_f64_k4/` (ring4 f64 / ring4_f32c /
+  ring3); scripts `scripts/sphere_mesh/iso_f64_k4/`.
+  See `plans/plan_sphere_iso_f64_k4_2026-07-31.md`.
+- **LOG-ladder allocation study `sphere_iso_log` (2026-08-05):** NEW geometry
+  `TrainData/Sphere/mesh_multilevel_iso_log/` — 100 iso_force_rand spheres × **16
+  levels LOG-spaced 6800→14** (old level-7→level-16 range, inclusive, ratio ≈1.51;
+  1600/1600 gates PASS), dvert f64 AT BUILD (`--dvert_dtype float64`), caps
+  re-derived (saved 22/44/72 exact / model 17/35/60 p99.9). FOUR patch datasets
+  `sphere_iso_log_mm_80_{uniform,k1,k2,k4}` differ ONLY in allocation power
+  (∝V⁰/V¹/V²/V⁴, 8M/ring, no floor: k2 zeroes levels 12–16, k4 levels 7–16) with
+  **`num_sources: 1`** (allocation JSONs use the num_sources-aware effective
+  examples/iter = min(20, V−1)); four 2-LAYER ring-4 boundary-cast trainings
+  (`models/configs/sphere/mesh_multilevel_iso_log/`) launched on gipdeep13
+  2026-08-05. Scripts `scripts/sphere_mesh/iso_log/`. See
+  `plans/plan_sphere_iso_log16_2026-08-04.md`.
 - Plan/report: `plans/{plan,report}_sphere_mesh_track_2026-07-16.md`,
   `plans/plan_sphere_patches_2026-07-17.md`,
-  `plans/{plan,report}_sphere_iso_track_2026-07-25.md`
+  `plans/{plan,report}_sphere_iso_track_2026-07-25.md`,
+  `plans/plan_sphere_iso_f64_k4_2026-07-31.md`,
+  `plans/plan_sphere_iso_log16_2026-08-04.md`
 
 ## Full Pipeline (End-to-End)
 
@@ -189,6 +224,8 @@ Always ask questions using clickable checkboxes/interactive options, even for si
 | `mesh_multilevel_clrf_v2_mmp_r1min/` + `models/.../v2_mmp_r1min/` | **Active** — `tosca_mm_clrf_v2_84_mmp_r1min` (2026-07-16): sibling of v2_84_mmp with `use_r1_min_val: true` so dropout protects the geo-min anchor (r1_min is dropout-only, NOT a model feature); dropout p0.5/ratio1.0; built via per-(shape,level) fan-out |
 | `GenerateData/sphere_mesh/` + `DataSets/configs/sphere/mesh_multilevel/` + `scripts/sphere_mesh/patches/` | **Active** - sphere mesh-vertex track (geometry 2026-07-16, `sphere_mm_80` PATCHES 2026-07-17): 80 noisy unit spheres × 10 independent pyacvd levels (435200→850), ANALYTIC geodesic GT, 128 sources/level; validated 80/80. Patches: mmp geodesic_center PE, `use_r1_min_val: true`, saved caps 38/71/108 (0 culling) / model caps 16/34/58 (~p99.9 valid), ~8.0 M examples/ring, float32 |
 | `--base_mode iso_force_rand` + `DataSets/configs/sphere/mesh_multilevel_iso/` + `models/configs/sphere/mesh_multilevel_iso/` + `scripts/sphere_mesh/iso/` | **Active** - `sphere_iso_mm_80` (2026-07-26): ISOTROPIC sibling track — 80 force-relaxed spheres (DistMesh-style, random init, HARD gates edge-CV<10% + min-angle≥25°) × 12 levels (+coarse 425/212), 960/960 attempt-0, worst CV 0.082; PROPORTIONAL patches (8.0M/ring exactly, ∝V, iters 2501→1); saved caps 23/45/73 / model 16/34/57; model configs set `geo_pe_scale: max_neighbors`. Validated end-to-end (80/80 + deep + dataset + proportionality). See `plans/report_sphere_iso_track_2026-07-25.md` |
+| `dtype: float64` + `proportional_power` + `DataSets/configs/sphere/mesh_multilevel_iso_f64_k4/` + `models/configs/sphere/mesh_multilevel_iso_f64_k4/` + `scripts/sphere_mesh/iso_f64_k4/` | **Active** - `sphere_iso_mm_80_f64_k4` (2026-07-31): FLOAT64 + V⁴ sibling of `sphere_iso_mm_80`. `dtype` (dataset config, opt-in) = float64 through gen→combine→loader→train→inference; `model.compute_dtype` picks full-f64 model (12.4× slower) vs boundary-cast f32 model (free); `proportional_power: 4` = examples ∝ V⁴ EXACT/no-floor (only levels 1–4 carry data); gt dvert upgraded to f64 in place (all 100 spheres × 16 levels); spheres 80–99 EVAL-ONLY. See `plans/plan_sphere_iso_f64_k4_2026-07-31.md` |
+| `TrainData/Sphere/mesh_multilevel_iso_log` + `DataSets/configs/sphere/mesh_multilevel_iso_log_{uniform,k1,k2,k4}/` + `models/configs/sphere/mesh_multilevel_iso_log/` + `scripts/sphere_mesh/iso_log/` | **Active** - `sphere_iso_log` (2026-08-05): allocation-power study on a 16-level LOG ladder (6800→14, ratio 1.51, 100 spheres, dvert f64 at build, 1600/1600 gates PASS); caps re-derived 22/44/72 saved / 17/35/60 model; 4 datasets ∝V⁰/V¹/V²/V⁴ (8M/ring, num_sources 1, f64; validate + proportionality PASS ×4); 4 2-layer ring4 f32c trainings launched on gipdeep13. See `plans/plan_sphere_iso_log16_2026-08-04.md` |
 | `models/configs/new_data_4_sources/` | **Active** — current primary experiment |
 | `models/configs/new_data_4_sources_uniform/` | **Active** — compared vs above |
 | `models/configs/combined_polynomial_ring3.yaml` | **Active** — main combined config |
@@ -213,4 +250,23 @@ Always ask questions using clickable checkboxes/interactive options, even for si
 - **Recursive KNN (opt-in `use_recursive_knn`)**: the geodesic-solver paper's KNNᵢ,ₖ (arXiv:2602.22275v1 §5.3 Eq 15) — ring-1 uses a small fixed `recursive_k` (default 6, Euclidean **or** Mahalanobis) and higher rings come from the existing recursive union, so a ring-i patch is exactly KNNᵢ,₆. It is **thin reuse** (`get_neighborhood_by_ring` already equals Eq 15; the option just shrinks ring-1's k), takes **precedence over adaptive kNN**, is wired into both patch generation and FM inference, and is **strictly opt-in** (absent keys ⇒ unchanged). See `DataSets/CLAUDE.md` → "Recursive KNN".
 - **Geodesic neighbors (opt-in `use_geodesic_neighbors`, mesh track, 2026-06-30)**: a C++ localized FMM solver (`distance/external/local_geodesic/`, pybind11, reuses the repo FMM math; build `bash build.sh`) computes per-vertex **geodesic-from-center** distances to ring-R neighbors, early-terminating within ring-(R+2) (~3.6 s for 217k verts; **exact match to the repo full FMM**; Spearman ≈0.99 vs exact VTP). With the flag on, the mesh track **sorts/culls neighbors by geodesic instead of Euclidean** and adds a `geodesic_center` patch column + transformer `pos_encoding_type: geodesic_center` (sort/PE only, NOT a learned feature). THREE distances now coexist: geodesic-from-source (label), Euclidean-from-center (legacy sort), geodesic-from-center (new). Strictly opt-in (absent ⇒ unchanged), mesh-track only, train+inference mirrored. See `plans/{plan,report}_local_geodesic_neighbors_2026-06-30.md`, `distance/external/local_geodesic/README.md`, `DataSets/CLAUDE.md`.
 - **Pipeline bias fixes (opt-in, 2026-07-14)**: three strictly-opt-in fixes (absent keys ⇒ byte-identical). See `plans/{plan,report}_pipeline_bias_fixes_2026-07-14.md`. (1) **Exact geodesic PE**: `local_geodesic.compute_ring_geodesics(method=)` adds `"mmp"`/`"vtp"` (exact, submesh-based) beside `"fmm"`; **MMP is exact (== full-mesh gdist, 0 unreachable) AND faster than FMM at fine levels** — set dataset-config `geodesic_method: mmp` for bias-free geodesic-from-center. **VTP is unreliable on bounded submeshes** (boundary +Inf/wrong finite) — use MMP. (2) **CLS-token PE** (`_prefix_pe`): no point token ⇒ CLS PE = 0 (fixes `index` silently giving `pe[0]`); point token ⇒ point PE = 0 + learned `cls_pos`. (3) **Saved-vs-model neighbour caps**: dataset-config `patch_max_neighbors` (save absolute max) + `model_ring_size_mapping` (model cap); the dataset geo-caps `saved→model` by closest-geodesic-from-center **after dropout, before normalization** (`cap_drop_policy: farthest|random`), mirrored deterministically at inference. Found (unfixed) `_denormalize_results` xyz-offset bug — see the report.
+- **Boost — model-predicted geodesic-from-center PE (opt-in `--boost`, 2026-08-01)**: `run_eval_propagation.py --boost` (mesh track + `use_geodesic_neighbors` only) replaces the MMP `geo_center` table (sort + cull + `geodesic_center` PE) with **model predictions**: one mini FM propagation per vertex (center = source, NO ring-1 seeding, stop when all ring-R neighbors visited), run **lockstep in chunks** (`geodesic_propagation/parallel_propagation.py`) so model forwards form large GPU batches (`--boost_batch_size`/`--boost_chunk`); MMP is still computed first (feeds the boost-stage patches) and is the per-entry fallback. Output dir gets a `_boost` suffix; `boosted_geo_center.npz` + boost-vs-MMP-vs-analytic diagnostics saved. `--geo_threads` caps the C++ MMP OpenMP threads. Strictly opt-in. See `plans/{plan,report}_boost_geo_center_2026-08-01.md`.
+- **Pipeline float precision (`dtype`, opt-in, 2026-07-31)**: dataset-config
+  `dtype: float32|float64` (absent ⇒ float32, byte-identical). float64 flows
+  end-to-end: patch parts saved f64 (`combine_to_all.py --dtype float64`), loader
+  emits f64 tensors, normalization/denormalization + FM bookkeeping f64, model per
+  `model.compute_dtype` — `float64` doubles the model (before the optimizer; 12.4×
+  slower on the FP64-poor gipdeep GPUs), `float32` = **boundary-cast mode** (inputs
+  cast at the model boundary, predictions cast back, loss at data precision, ~free).
+  Inference mirrors automatically: `ModelHandler` doubles the model from the
+  CHECKPOINT-WEIGHT dtype before `load_state_dict` (a f64 checkpoint loaded into an
+  f32 module would silently downcast). `compute_dtype: float64` on an f32 dataset is
+  rejected. Tests: `DataSets/tests/test_dtype_flag.py`,
+  `models/tests/test_dtype_training.py`, `geodesic_propagation/tests/test_dtype_inference.py`.
+- **Proportional-power allocation (`proportional_power`, opt-in, 2026-07-31)**:
+  `compute_proportional_iters.py --power k` splits the example budget ∝ V^k (k=1
+  bit-identical to the shipped ∝V allocation; NO floor — with k=4 and doubling levels
+  the per-level ratio is 16× so levels ≥5 legitimately round to 0). The dataset-config
+  key documents k; `--config` cross-checks it; `--shapes_range/--levels_range` fence
+  out eval shapes (spheres 80–99) and extra levels.
 - **Mesh refinement = isotropic, not butterfly (2026-06-24)**: a butterfly-subdivision embedding (`--embed_method butterfly`) was built and benchmarked vs the CGAL isotropic protected remesh on 16 sweeps (`plans/report_embedding_comparison.md`). Both pin Gaussians byte-exact and match GT topology, but butterfly yields 2–10% slivers (vs <0.8%) which hang MMP — so **isotropic stays the default**. Isotropic drops ~0.04% of Gaussians (CGAL dup-coord, *not* orphans); those are recovered by `transfer_geodesic_to_gaussians` **barycentric mode** (re-projects every Gaussian, no mesh-vertex needed). See `GenerateData/CLAUDE.md` + `plans/plan_butterfly_embed_tosca_2026-06-24.md`.

@@ -407,6 +407,120 @@ Configs: `DataSets/configs/sphere/mesh_multilevel_iso/` (combined GENERATED from
 base). Scripts: `scripts/sphere_mesh/iso/`. Validated end-to-end (dataset + loader +
 proportionality PASS). Report: `plans/report_sphere_iso_track_2026-07-25.md`.
 
+### `sphere_iso_mm_80_f64_k4` - FLOAT64 pipeline + V⁴ allocation (2026-07-31)
+
+SIBLING of `sphere_iso_mm_80` (SAME iso geometry root) with three deltas
+(plan_sphere_iso_f64_k4_2026-07-31):
+- **`dtype: float64`** (see "Pipeline float precision" below): gt `dvert` upgraded to
+  f64 IN PLACE for all 100 spheres × 16 levels (`scripts/sphere_mesh/iso/
+  upgrade_dvert_f64.py` — analytic recompute from the f64 mesh, verify-before-write,
+  atomic, resumable), patch parts stay f64 through `combine_to_all.py --dtype float64`
+  (widths cap*5+6 = 121/231/371, ~46 GB), loader emits f64 tensors.
+- **`proportional_power: 4`**: examples ∝ V⁴, EXACT with NO floor
+  (`compute_proportional_iters.py --power 4 --shapes_range 0-79 --levels_range 1-16`):
+  per shape level_1=4687 iters (93.75%), level_2=293, level_3=18, level_4=1, **levels
+  5..16 = 0** (in the selector with 0 allocation; the launcher skips them). 320
+  non-zero jobs, 7,998,400 examples/ring.
+- **Selector fences**: levels 1..16 × `sphere0..79` ONLY — **`sphere80..99` are
+  EVAL-ONLY** and MUST NOT enter the selector/allocation.
+- **`geo_center_norm_scale: max_neighbors`** (D6, 2026-08-01; see the dedicated
+  section below): the geo-PE factor (saved per-ring cap) is applied to the
+  `geodesic_center` column at Stage-2 normalization IN FLOAT64 (before any model
+  boundary cast); the model configs' `geo_pe_scale: learnable` init resolves to 1.0.
+Caps UNCHANGED (saved 23/45/73 / model 16/34/57): only levels 1..4 receive patches
+(inside the original 960-level exact scan); coarse levels 13..16 were exact-scanned
+anyway (ring maxima ≤ 13/18/22, far under the caps). Configs:
+`DataSets/configs/sphere/mesh_multilevel_iso_f64_k4/`; scripts:
+`scripts/sphere_mesh/iso_f64_k4/` (README has the full workflow); model configs:
+`models/configs/sphere/mesh_multilevel_iso_f64_k4/` (`compute_dtype: float64` full-f64
++ `_f32c` boundary-cast sibling — benchmark: full f64 12.4× slower, boundary FREE).
+
+### `sphere_iso_mm_80_f32_k4` - FLOAT32 control of the dtype experiment (2026-08-01)
+
+Phase-9/D7 CONTROL of `sphere_iso_mm_80_f64_k4`: **the SAME V⁴ training examples**
+(the f64_k4 `_parts` re-combined via `combine_to_all.py --dtype float32`, ~23 GB,
+spot-verified bitwise == f32-cast of the f64 files) with a config identical except
+**`dtype: float32`** — training f32_k4 vs f64_k4-`_f32c` isolates the pipeline
+float-precision impact (same examples, same f32 model arithmetic; only
+data/normalization/loss precision differs); either vs the iso baseline (∝V)
+isolates the V⁴ allocation. Same D6 `geo_center_norm_scale: max_neighbors` (the
+×cap simply runs in f32 — the point of the control), caps, selector fences
+(spheres 80..99 EVAL-ONLY). Configs `DataSets/configs/sphere/mesh_multilevel_iso_f32_k4/`
+(combined GENERATED); model `models/configs/sphere/mesh_multilevel_iso_f32_k4/`;
+scripts `scripts/sphere_mesh/iso_f32_k4/`. Validated PASS (f32 on-disk, counts ==
+V⁴ allocation, loader caps, 0 NaN/Inf).
+
+### `sphere_iso_log_mm_80_{uniform,k1,k2,k4}` - LOG-ladder allocation-power study (2026-08-05)
+
+FOUR sibling datasets on NEW geometry `TrainData/Sphere/mesh_multilevel_iso_log/`
+(100 iso_force_rand spheres × 16 levels LOG-spaced INCLUSIVE between the old
+level-7 and level-16 resolutions: 6800, 4502, 2981, 1973, 1306, 865, 573, 379,
+251, 166, 110, 73, 48, 32, 21, 14 — ratio ≈1.510; dvert FLOAT64 at build time,
+1600/1600 gates PASS). They differ ONLY in the allocation power
+(`proportional_power`): examples ∝ **V⁰ (uniform) / V¹ / V² / V⁴**, budget
+8M/ring each, EXACT no floor (k2 zeroes levels 12–16, k4 zeroes levels 7–16; k1
+and uniform cover every level). Recipe otherwise = `sphere_iso_mm_80_f64_k4`
+(dtype float64, mmp geodesic_center PE, `use_r1_min_val: true`, D6
+`geo_center_norm_scale: max_neighbors`, `cap_drop_policy: farthest`,
+spheres 80..99 EVAL-ONLY) with TWO deltas:
+- **`num_sources: 1`** (decision L9): ONE source per generation iteration —
+  labels are single-source distances, not min-of-4. Examples/iter is still
+  `num_train_points` (20) EXCEPT on levels with V − 1 < 20 (level_16: 13/iter);
+  `compute_proportional_iters.py --num_sources 1` accounts for this (per-tag
+  `examples` map in the JSON, honored by `check_proportionality.py`).
+- **Caps re-derived on the iso_log geometry** (decision L11): saved
+  `{2:22, 3:44, 4:72}` = EXACT ring maxima over all 1600 levels (0 culling;
+  widths cap×5+6 = 116/226/366); model `{2:17, 3:35, 4:60}` = p99.9 of the
+  valid-neighbour distribution (12.9M sampled patches).
+On-disk counts EXACTLY match the allocations (uniform 7,988,240 / k1 7,997,200 /
+k2 8,000,000 / k4 7,998,400; ~43 GB f64 each). Configs
+`DataSets/configs/sphere/mesh_multilevel_iso_log_{variant}/` (combined GENERATED);
+models `models/configs/sphere/mesh_multilevel_iso_log/` (**encoder_depth 2**,
+`compute_dtype: float32` boundary-cast); scripts + README
+`scripts/sphere_mesh/iso_log/`. Validated PASS ×4 (dataset + proportionality).
+See `plans/plan_sphere_iso_log16_2026-08-04.md`.
+
+## Pipeline float precision — `dtype` (opt-in, 2026-07-31)
+
+Dataset-config key **`dtype: float32|float64`** (absent ⇒ `float32`, byte-identical;
+any other value raises). In `SHARED_CONFIG_KEYS` so it reaches combined sub-datasets.
+- **Generation** (`create_tosca_training_patches.py`): math is always f64; the key sets
+  the SAVED dtype of the combined per-source file, and is echoed into the merged
+  `config.yaml` (+ `proportional_power`) for provenance.
+- **Loader** (`GaussianPatchDataset`): `self.dtype_str/np_dtype/torch_dtype`; eager
+  cast, lazy per-row cast, `get_item_from_raw`, subset materialization, and the
+  geo-cap sort keys all follow the configured dtype. Transforms are dtype-faithful
+  (CanonicalRotate target casts to the data dtype; flip masks likewise).
+- **Training**: `model.compute_dtype` (see models/CLAUDE.md) — full-f64 model or
+  boundary-cast f32 model on f64 data (Trainer `_boundary_cast`; loss/metrics at
+  DATA precision). `compute_dtype: float64` on a float32 dataset is REJECTED.
+- **Inference**: `GaussianInputBuilder.per_point_nn_distances` follows
+  `dataset.np_dtype`; `ModelHandler` doubles the model from the CHECKPOINT-WEIGHT
+  dtype BEFORE `load_state_dict` and boundary-casts `predict()` back to the input
+  dtype. FM scratch was already float64.
+- Tests: `DataSets/tests/test_dtype_flag.py` (incl. bitwise f32 back-compat and a
+  denorm round-trip <1e-12 rel in f64 vs ~1e-5 in f32).
+
+### `geo_center_norm_scale` — geo-PE factor in the data path (opt-in, 2026-08-01, D6)
+
+Dataset-config key **`geo_center_norm_scale: float | max_neighbors`** (absent ⇒ 1.0,
+byte-identical; `max_neighbors` = the SAVED per-ring cap, same preset semantics as
+`model.geo_pe_scale`; in `SHARED_CONFIG_KEYS`; echoed into the merged generation
+config for provenance). The loader multiplies the `geodesic_center` column by the
+resolved factor at **Stage-2 normalization** (right after the `/= max_dist`), at the
+**dataset dtype** — i.e. in float64 on a `dtype: float64` dataset, BEFORE any model
+boundary cast — and divides it back out in `_denormalize_results`.
+`get_item_from_raw` shares `_normalize_patches`, so FM inference mirrors
+automatically. **LOAD-time key: changing it needs NO patch regeneration.**
+Model side: `resolve_geo_pe_scale` is dataset-aware — with a dataset factor ≠ 1 the
+`max_neighbors`/`learnable` presets resolve the PE scale/init to **1.0** (the factor
+already lives in the data; `enc(scale=1)(x·cap) == enc(scale=cap)(x)` exactly), and
+an explicit numeric `geo_pe_scale ≠ 1` raises (double-scaling guard). Set on
+`sphere_iso_mm_80_f64_k4` (`geo_center_norm_scale: max_neighbors`) so the ×cap runs
+in f64 before the `_f32c` boundary cast. Tests:
+`DataSets/tests/test_geo_center_norm_scale.py`,
+`models/tests/test_geo_center_norm_scale_model.py`.
+
 ### `tosca_mm_clrf_v2_84_mmp_r1min` — r1_min dropout protection (2026-07-16)
 
 SIBLING of `tosca_mm_clrf_v2_84_mmp` with ONE change: **`use_r1_min_val: true`**. Appends the

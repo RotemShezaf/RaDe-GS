@@ -285,21 +285,43 @@ def resolve_geo_pe_scale(raw_scale, dataset_config: dict, ring: int,
     INIT of a softplus-positive learnable scalar (the actual trained value is
     restored by ``load_state_dict`` afterward — the init here only has to be
     a valid positive float, never the final learned number).
+
+    Dataset-side factor (``geo_center_norm_scale``, plan_sphere_iso_f64_k4 D6):
+    when the dataset config carries a resolved ``geo_center_norm_scale != 1``,
+    the loader ALREADY multiplies the geodesic_center column by that factor at
+    Stage-2 normalization (at data precision) — so here the presets
+    ``'max_neighbors'``/``'learnable'`` resolve to **1.0** (learnable keeps its
+    learnability, init 1), keeping the EFFECTIVE PE input identical while the
+    product runs in the data path. An explicit numeric ``geo_pe_scale != 1``
+    combined with a dataset factor != 1 raises (double scaling).
     """
     def _saved_cap() -> float:
         saved_map = dataset_config.get("patch_max_neighbors") \
             or dataset_config["ring_size_mapping"]
         return float(saved_map[method][ring])
 
+    raw_data_scale = dataset_config.get("geo_center_norm_scale")
+    if raw_data_scale is None:
+        data_scale = 1.0
+    elif isinstance(raw_data_scale, str) and raw_data_scale == "max_neighbors":
+        data_scale = _saved_cap()
+    else:
+        data_scale = float(raw_data_scale)
+
     learnable = False
     if raw_scale is None:
         scale = 1.0
     elif isinstance(raw_scale, str) and raw_scale == "max_neighbors":
-        scale = _saved_cap()
+        scale = 1.0 if data_scale != 1.0 else _saved_cap()
     elif isinstance(raw_scale, str) and raw_scale == "learnable":
-        scale, learnable = _saved_cap(), True
+        scale, learnable = (1.0 if data_scale != 1.0 else _saved_cap()), True
     else:
         scale = float(raw_scale)
+        if data_scale != 1.0 and scale != 1.0:
+            raise ValueError(
+                f"geo_pe_scale={scale} together with the dataset config's "
+                f"geo_center_norm_scale={data_scale} would double-scale the "
+                f"geodesic_center PE input; set one of the two to 1")
     if scale <= 0.0:
         raise ValueError(f"geo_pe_scale must be > 0, got {scale}")
     return scale, learnable

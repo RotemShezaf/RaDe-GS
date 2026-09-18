@@ -278,6 +278,26 @@ def main():
     args.geo_pe_scale = geo_pe_scale
     args.geo_pe_scale_learnable = geo_pe_scale_learnable
 
+    # ── Pipeline precision (2026-07-31, plan_sphere_iso_f64_k4) ───────
+    # data_dtype: the dataset config 'dtype' key (float32 unless it opts in).
+    # compute_dtype: model precision — model config 'compute_dtype' if set,
+    # else follows data_dtype. float64-data + float32-compute = boundary-cast
+    # mode (the Trainer casts inputs at the model boundary and computes the
+    # loss in the data dtype). float32-data + float64-compute is rejected —
+    # it cannot add precision and would only slow training.
+    from DataSets.utils.config_utils import resolve_dtype
+    data_dtype = resolve_dtype(dataset_config)
+    compute_dtype = getattr(args, "compute_dtype", None) or data_dtype
+    if compute_dtype not in ("float32", "float64"):
+        raise ValueError(f"compute_dtype must be float32|float64, got {compute_dtype}")
+    if compute_dtype == "float64" and data_dtype == "float32":
+        raise ValueError(
+            "compute_dtype: float64 with a float32 dataset adds no precision "
+            "(labels/features are already float32); set the dataset config "
+            "'dtype: float64' first")
+    args.data_dtype = data_dtype
+    args.compute_dtype = compute_dtype
+
     # Resolve point_attributes
     point_attributes = args.point_attributes  # None | [] | list-of-strings
 
@@ -328,6 +348,17 @@ def main():
         logger.info(f"  geo_pe_scale:    {args.geo_pe_scale:g}"
                     f"{' (learnable init)' if args.geo_pe_scale_learnable else ''}"
                     f"{f' [preset {args.geo_pe_scale_preset}]' if args.geo_pe_scale_preset else ''}")
+    # Cast the model to the compute precision BEFORE the optimizer is built so
+    # AdamW state tensors match the parameter dtype. float32 (the default) is
+    # a no-op; the Trainer handles the float64-data/float32-model boundary.
+    if args.compute_dtype == "float64":
+        model = model.double()
+    if args.data_dtype != "float32" or args.compute_dtype != "float32":
+        logger.info(f"  data_dtype:      {args.data_dtype}")
+        logger.info(f"  compute_dtype:   {args.compute_dtype}"
+                    + ("  (boundary-cast mode: float64 data, float32 model)"
+                       if args.compute_dtype == "float32" and args.data_dtype == "float64"
+                       else ""))
     model.print_model_info()
 
     # ── Optimizer & scheduler ─────────────────────────────────────────

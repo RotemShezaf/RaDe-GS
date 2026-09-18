@@ -345,6 +345,18 @@ def force_relax_sphere(V: np.ndarray, n_iters: int = 200,
 # --- sphere_iso production settings (Phase-1 benchmark, 2026-07-25) --------
 # 12-level ladder (Q2): the 10 doubling levels + two new coarse levels.
 ISO_TARGETS: Tuple[int, ...] = DEFAULT_TARGETS + (425, 212)
+# 3 EXTRA coarse levels (2026-07-30): level_13/14/15. Every vertex becomes a
+# source (analytic_fps caps at min(num_sources, |V|)); the hard iso gates hold
+# with 0 retries (edge-CV 0.066-0.085, min angle 42-52 deg over seeds 0..4).
+ISO_EXT_TARGETS: Tuple[int, ...] = (108, 54, 27)
+ISO_TARGETS_EXT: Tuple[int, ...] = ISO_TARGETS + ISO_EXT_TARGETS
+# One MORE coarse level (2026-07-31): level_16 at 14 vertices, the coarsest the
+# ladder goes. NB force relaxation converges to the SAME optimal 14-point
+# configuration for every seed (12 valence-5 + 2 valence-6; edge-CV 0.0679,
+# min angle 50.44 deg, attempt 0), so level_16 is identical across shapes up to
+# a rotation -- it probes the coarse-mesh limit, not shape diversity.
+ISO_EXT14_TARGETS: Tuple[int, ...] = ISO_EXT_TARGETS + (14,)
+ISO_TARGETS_EXT14: Tuple[int, ...] = ISO_TARGETS + ISO_EXT14_TARGETS
 ISO_FORCE_ITERS = 200        # benchmark winner (worst-seed CV 0.073-0.078)
 ISO_FIB_JITTER = 0.15        # fib-init jitter, in units of the lattice spacing
 ISO_EDGE_CV_MAX = 0.10       # HARD gate (Q14): edge-length CV < 10%
@@ -672,14 +684,16 @@ def analytic_fps(V: np.ndarray, n: int, rng: np.random.Generator) -> np.ndarray:
 
 
 def analytic_geodesic(src_pos: np.ndarray, V: np.ndarray,
-                      chunk: int = 16) -> np.ndarray:
-    """Great-circle distance rows ``arccos(clip(u . v))``: float64 math, f32 out."""
+                      chunk: int = 16, out_dtype=np.float32) -> np.ndarray:
+    """Great-circle distance rows ``arccos(clip(u . v))``: float64 math,
+    ``out_dtype`` storage (f32 default; f64 for the float64 pipeline —
+    plan_sphere_iso_f64_k4_2026-07-31)."""
     src_pos = np.asarray(src_pos, np.float64)
     V = np.asarray(V, np.float64)
-    out = np.empty((len(src_pos), len(V)), np.float32)
+    out = np.empty((len(src_pos), len(V)), out_dtype)
     for i in range(0, len(src_pos), chunk):
         d = np.arccos(np.clip(src_pos[i:i + chunk] @ V.T, -1.0, 1.0))
-        out[i:i + chunk] = d.astype(np.float32)
+        out[i:i + chunk] = d.astype(out_dtype)
     return out
 
 
@@ -720,7 +734,7 @@ def save_mesh_f64(path: Path, V: np.ndarray, F: np.ndarray,
 
 def save_level(level_dir: Path, V: np.ndarray, F: np.ndarray,
                src_idx: np.ndarray, dvert: np.ndarray,
-               src_l0_idx: np.ndarray) -> None:
+               src_l0_idx: np.ndarray, dvert_dtype=np.float32) -> None:
     level_dir.mkdir(parents=True, exist_ok=True)
     normals = _project_unit(V)  # exact outward normals on the unit sphere
     save_mesh_f64(level_dir / "mesh.ply", V, F, normals)
@@ -729,7 +743,7 @@ def save_level(level_dir: Path, V: np.ndarray, F: np.ndarray,
              source_local=np.asarray(src_idx, np.int64))
     np.savez(
         level_dir / "gt_geodesic.npz",
-        dvert=dvert.astype(np.float32),
+        dvert=dvert.astype(dvert_dtype),
         source_vertex_indices=np.asarray(src_idx, np.int64),
         source_positions=np.asarray(V[src_idx], np.float64),
         source_level0_indices=np.asarray(src_l0_idx, np.int64),
@@ -792,6 +806,7 @@ def build_shape(shape_idx: int, out_root: Path,
                 skip_existing: bool = False,
                 base_mode: str = "uv",
                 iso_iters: int = ISO_FORCE_ITERS,
+                dvert_dtype: str = "float32",
                 verbose: bool = True) -> Dict:
     """Build all levels of one sphere shape. Returns the manifest dict.
 
@@ -819,8 +834,25 @@ def build_shape(shape_idx: int, out_root: Path,
            {"sigma_rel": params["sigma_rel"], "aspect": params["aspect"]}),
         "targets": list(targets), "nested_levels": False,
         "geodesic": "analytic great-circle arccos(u.v)",
+        "dvert_dtype": str(dvert_dtype),
         "levels": [],
     }
+    if str(dvert_dtype) not in ("float32", "float64"):
+        raise ValueError(f"dvert_dtype must be float32|float64, got {dvert_dtype}")
+    _dvert_np = np.float32 if str(dvert_dtype) == "float32" else np.float64
+
+    # Carry forward the previous manifest's per-level reports for levels we skip
+    # (extending the ladder must not erase the gate metrics of levels already
+    # built — the manifest is what validate_sphere.py reads the gates from).
+    prev_levels: Dict[int, Dict] = {}
+    prev_manifest_path = shape_dir / "manifest_sphere.json"
+    if skip_existing and prev_manifest_path.exists():
+        try:
+            prev = json.loads(prev_manifest_path.read_text())
+            prev_levels = {int(lv["level"]): lv for lv in prev.get("levels", [])
+                           if "level" in lv}
+        except (ValueError, KeyError, TypeError):
+            prev_levels = {}
 
     finest_tree: Optional[cKDTree] = None
     for li, target in enumerate(targets, start=1):
@@ -833,8 +865,10 @@ def build_shape(shape_idx: int, out_root: Path,
                 import trimesh
                 m = trimesh.load(str(existing / "mesh.ply"), process=False)
                 finest_tree = cKDTree(np.asarray(m.vertices, np.float64))
-            manifest["levels"].append({"level": li, "dir": existing.name,
-                                       "skipped_existing": True})
+            carried = dict(prev_levels.get(li, {}))
+            carried.update({"level": li, "dir": existing.name,
+                            "skipped_existing": True})
+            manifest["levels"].append(carried)
             continue
 
         if iso:
@@ -849,12 +883,12 @@ def build_shape(shape_idx: int, out_root: Path,
         if finest_tree is None:
             finest_tree = cKDTree(V)
         src = analytic_fps(V, num_sources, _rng(shape_idx, li, 999))
-        dvert = analytic_geodesic(V[src], V)
+        dvert = analytic_geodesic(V[src], V, out_dtype=_dvert_np)
         dvert[np.arange(len(src)), src] = 0.0
         src_l0 = finest_tree.query(V[src])[1].astype(np.int64)
 
         level_dir = shape_dir / f"level_{li}_v{len(V)}"
-        save_level(level_dir, V, F, src, dvert, src_l0)
+        save_level(level_dir, V, F, src, dvert, src_l0, dvert_dtype=_dvert_np)
         rep.update({"level": li, "dir": level_dir.name,
                     "seconds": round(time.time() - t0, 2)})
         manifest["levels"].append(rep)

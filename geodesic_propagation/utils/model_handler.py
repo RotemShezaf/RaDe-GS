@@ -347,15 +347,30 @@ class ModelHandler:
 
         # Create model
         self.model = create_gaussian_patch_transformer(config=self.config)
-        
-        # Load state dict
+
+        # Locate the state dict
         if 'model_state_dict' in checkpoint:
-            self.model.load_state_dict(checkpoint['model_state_dict'])
+            state_dict = checkpoint['model_state_dict']
         elif 'state_dict' in checkpoint:
-            self.model.load_state_dict(checkpoint['state_dict'])
+            state_dict = checkpoint['state_dict']
         else:
             # Assume checkpoint is just the state dict
-            self.model.load_state_dict(checkpoint)
+            state_dict = checkpoint
+
+        # Model compute precision (plan_sphere_iso_f64_k4_2026-07-31): the saved
+        # WEIGHTS are authoritative — a float64-trained model must be doubled
+        # BEFORE load_state_dict (copy_ would otherwise silently downcast the
+        # trained weights to the float32 module). float32 checkpoints (incl.
+        # boundary-cast mode: float64 data, float32 model) stay float32; the
+        # predict() boundary cast handles float64 inputs.
+        sd_dtype = next((v.dtype for v in state_dict.values()
+                         if torch.is_tensor(v) and v.is_floating_point()),
+                        torch.float32)
+        if sd_dtype == torch.float64:
+            self.model = self.model.double()
+            print("Checkpoint weights are float64 -> model runs in float64")
+
+        self.model.load_state_dict(state_dict)
         
         self.model.to(self.device)
         self.model.eval()
@@ -401,12 +416,23 @@ class ModelHandler:
         """
         if self.model is None:
             raise RuntimeError("Model not loaded. Call load_model() first.")
-        
+
         # Move to device
         neighborhood = neighborhood.to(self.device)
         point_features = point_features.to(self.device)
         valid_mask = valid_mask.to(self.device)
-        
+
+        # Boundary cast (plan_sphere_iso_f64_k4_2026-07-31): inputs arrive in
+        # the DATA dtype (float64 pipelines); the model computes in its own
+        # precision and the prediction is cast back to the data dtype so
+        # downstream denormalization stays at data precision. All casts are
+        # no-ops in the default float32/float32 case.
+        in_dtype = neighborhood.dtype
+        model_dtype = next(self.model.parameters()).dtype
+        if neighborhood.is_floating_point() and in_dtype != model_dtype:
+            neighborhood = neighborhood.to(model_dtype)
+            point_features = point_features.to(model_dtype)
+
         with torch.no_grad():
             output = self.model(
                 neighborhood,
@@ -414,7 +440,10 @@ class ModelHandler:
                 valid_mask,
                 return_embeddings=return_embeddings
             )
-        
+
+        if torch.is_tensor(output) and output.is_floating_point() \
+                and output.dtype != in_dtype:
+            output = output.to(in_dtype)
         return output
     
     def predict_single(

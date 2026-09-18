@@ -1,0 +1,66 @@
+# Combined training config: sphere_iso_log_mm_80_k4  (GENERATED from _base_geo.yaml by
+# scripts/sphere_mesh/patches/make_combined_config.py -- DO NOT hand-edit; edit the
+# base and regenerate so caps / r1_min / dtype / power cannot drift.)
+#   sphere_iso_log track (plan_sphere_iso_log16_2026-08-04): 80 train spheres x 16
+#   LOG-spaced levels (6800->14, ratio ~1.510); sphere80..99 EVAL-ONLY.
+#   dtype float64, num_sources 1, examples proportional to V^4 (8M/ring, no floor).
+#   Saved caps 22/44/72 (exact ring maxima => 0 culling); model caps 17/35/60
+#   (p99.9 valid-neighbour). use_r1_min_val: true. geo_center_norm_scale: max_neighbors.
+attributes:
+- xyz
+- geodesic_center
+cap_drop_policy: farthest
+data_sources:
+- gaussian_output: DataSets/configs/sphere/mesh_multilevel_iso_log_k4/gaussian_sources/spheres_all.txt
+  geodesic_data: null
+  iteration: null
+  name: sphere_iso_log_mm_all_k4
+  output_dir: TrainData/datasets/gaussian_patches/sphere_iso_log_mm_80_k4/all
+dataset:
+  n_categories: 1
+  n_shapes: 80
+  name: sphere_iso_log_mm_80_k4 (iso_log spheres, 16 log levels 6800->14, analytic
+    f64 geodesic, mmp PE, V^4, 1 source)
+  type: Sphere-mesh
+dataset_class: CombinedGaussianPatchDataset
+disable_outlier_filtering: true
+dtype: float64
+geo_center_norm_scale: max_neighbors
+geodesic_margin: 2
+geodesic_method: mmp
+geodesic_n_threads: 4
+input_type: mesh
+mask_constant: -10.0
+mesh_root: TrainData/Sphere/mesh_multilevel_iso_log
+model_ring_size_mapping:
+  euclidean:
+    2: 17
+    3: 35
+    4: 60
+nn_mean: 1
+normalize_all_neighbors: false
+normalize_from_center: true
+normalize_per_patch: false
+num_iterations: null
+num_sources: 1
+num_train_points: 20
+output_dir: TrainData/datasets/gaussian_patches/sphere_iso_log_mm_80_k4
+patch_max_neighbors:
+  euclidean:
+    2: 22
+    3: 44
+    4: 72
+proportional_power: 4
+ring_size_mapping:
+  euclidean:
+    2: 22
+    3: 44
+    4: 72
+rings:
+- 2
+- 3
+- 4
+seed: 42
+use_geodesic_neighbors: true
+use_mahalanobis: false
+use_r1_min_val: true

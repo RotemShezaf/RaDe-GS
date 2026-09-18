@@ -44,6 +44,14 @@ def build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--targets", default=None,
                    help="comma-separated vertex targets, finest first "
                         "(default: the track's standard ladder)")
+    p.add_argument("--ext_coarse", action="store_true",
+                   help="append the 3 EXTRA coarse levels (108, 54, 27) to the "
+                        "default ladder -> level_13/14/15, every vertex a "
+                        "source (2026-07-30). Ignored when --targets is given.")
+    p.add_argument("--ext_coarse14", action="store_true",
+                   help="like --ext_coarse but ALSO appends the 14-vertex level "
+                        "-> level_13/14/15/16 (2026-07-31). Ignored when "
+                        "--targets is given; implies --ext_coarse.")
     p.add_argument("--num_sources", type=int, default=sml.DEFAULT_NUM_SOURCES)
     p.add_argument("--base_factor", type=float, default=sml.DEFAULT_BASE_FACTOR)
     p.add_argument("--base_floor", type=int, default=sml.DEFAULT_BASE_FLOOR)
@@ -51,6 +59,11 @@ def build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--max_attempts", type=int, default=sml.DEFAULT_MAX_ATTEMPTS)
     p.add_argument("--skip_existing", action="store_true",
                    help="skip levels whose gt_geodesic.npz already exists")
+    p.add_argument("--dvert_dtype", default="float32",
+                   choices=["float32", "float64"],
+                   help="on-disk dtype of gt_geodesic dvert (math is always "
+                        "float64; float64 storage for the f64 pipeline, "
+                        "plan_sphere_iso_f64_k4_2026-07-31)")
     p.add_argument("--dry_run", action="store_true")
     return p
 
@@ -78,8 +91,15 @@ def main(argv=None) -> int:
         args.out_root = ("TrainData/Sphere/mesh_multilevel_iso" if iso
                          else "TrainData/Sphere/mesh_multilevel")
     if args.targets is None:
-        args.targets = ",".join(
-            str(t) for t in (sml.ISO_TARGETS if iso else sml.DEFAULT_TARGETS))
+        base_targets = sml.ISO_TARGETS if iso else sml.DEFAULT_TARGETS
+        if args.ext_coarse14:
+            base_targets = base_targets + sml.ISO_EXT14_TARGETS
+        elif args.ext_coarse:
+            base_targets = base_targets + sml.ISO_EXT_TARGETS
+        args.targets = ",".join(str(t) for t in base_targets)
+    elif args.ext_coarse or args.ext_coarse14:
+        print("[sphere_mesh] --ext_coarse/--ext_coarse14 ignored "
+              "(explicit --targets given)")
     targets = [int(t) for t in args.targets.split(",") if t.strip()]
     print(f"[sphere_mesh] {len(shapes)} shape(s) -> {args.out_root} "
           f"base_mode={args.base_mode} targets={targets} "
@@ -98,7 +118,8 @@ def main(argv=None) -> int:
                 base_factor=args.base_factor, count_tol=args.count_tol,
                 max_attempts=args.max_attempts, base_floor=args.base_floor,
                 skip_existing=args.skip_existing,
-                base_mode=args.base_mode, iso_iters=args.iso_iters)
+                base_mode=args.base_mode, iso_iters=args.iso_iters,
+                dvert_dtype=args.dvert_dtype)
         except Exception:
             traceback.print_exc()
             failed.append(s)

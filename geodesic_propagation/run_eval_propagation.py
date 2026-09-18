@@ -201,6 +201,36 @@ def parse_args():
              "Auto-resolved from dataset config sdf_ply_filename if 'sdf' in attributes.",
     )
 
+    # ----- Boost (model-predicted geodesic-from-center PE) -----
+    parser.add_argument(
+        "--boost", action="store_true",
+        help="Replace the MMP geodesic-from-center table (neighbor sort + cull "
+             "+ geodesic_center PE) with MODEL predictions: one mini FM "
+             "propagation per vertex (center = source, stop when all its "
+             "ring-R neighbors are visited), run lockstep so model forwards "
+             "form large GPU batches. MMP is still computed first (it feeds "
+             "the boost-stage model calls) and is the fallback for any "
+             "neighbor the mini propagation misses. Requires input_type=mesh "
+             "+ use_geodesic_neighbors. Output dir gets a '_boost' suffix. "
+             "See plans/plan_boost_geo_center_2026-08-01.md.",
+    )
+    parser.add_argument(
+        "--boost_batch_size", type=int, default=1024,
+        help="Max patches per model forward pass during the boost stage "
+             "(independent of --batch_size; boost patches are embarrassingly "
+             "parallel so large batches are safe).",
+    )
+    parser.add_argument(
+        "--boost_chunk", type=int, default=8192,
+        help="Number of mini propagations (centers) in flight simultaneously "
+             "during the boost stage (bounds per-center state memory).",
+    )
+    parser.add_argument(
+        "--geo_threads", type=int, default=-1,
+        help="OpenMP threads for the C++ geodesic-from-center solver "
+             "(compute_ring_geodesics); -1 = all cores.",
+    )
+
     return parser.parse_args()
 
 
@@ -249,6 +279,14 @@ def main():
         output_dir = output_dir.parent / f"{output_dir.name}_fps_{args.fps_target}"
     elif args.fps_downsample_pct is not None:
         output_dir = output_dir.parent / f"{output_dir.name}_fps_pct{args.fps_downsample_pct:.0f}"
+    if args.boost:
+        # Separate output tree so boost runs never clobber normal results.
+        output_dir = output_dir.parent / f"{output_dir.name}_boost"
+        if not is_mesh or not _ds_cfg_for_type.get("use_geodesic_neighbors", False):
+            raise SystemExit(
+                "--boost requires input_type=mesh AND use_geodesic_neighbors=true "
+                "in the dataset config (it replaces the geodesic-from-center table)."
+            )
 
     # ── Skip-existing: bail out early if a COMPLETE result already exists ──
     # Keyed off the final result artifact (propagation_debug.npz, written last),
@@ -447,6 +485,7 @@ def main():
         input_type=input_type,
         device=str(device),
         transforms_config=transforms_cfg,
+        geo_threads=args.geo_threads,
     )
 
     if args.disable_inv_r1:
@@ -454,6 +493,154 @@ def main():
         ib._patch_config.add_reverse_ring1_neighbors = False
         ib.inverse_ring1_neighbors = None
         p("    [diagnostic] inverse-ring-1 injection DISABLED")
+
+    # ── 5b. Boost: model-predicted geodesic-from-center table ──────────
+    # Replaces the MMP geo_center (sort + cull + PE) with mini-FM model
+    # predictions; MMP feeds the boost-stage patches and is the fallback.
+    # See plans/plan_boost_geo_center_2026-08-01.md.
+    t_geo_mmp = float(getattr(ib, "geo_center_seconds", 0.0))
+    t_boost = 0.0
+    if args.boost:
+        banner("5b. Boost: model-predicted geodesic-from-center "
+               f"(lockstep mini-props, batch={args.boost_batch_size}, "
+               f"chunk={args.boost_chunk})")
+        from geodesic_propagation.parallel_propagation import (
+            LockstepMiniPropagator, resort_neighbors_by_geo, bfs_ring_depths,
+        )
+        if ib.geo_center is None:
+            raise SystemExit("--boost: the input builder has no geo_center table "
+                             "(use_geodesic_neighbors must be enabled).")
+        t0 = time.perf_counter()
+        lockstep = LockstepMiniPropagator(
+            model_handler=model_handler,
+            input_builder=ib,
+            ring1_neighbors=ib.ring1_neighbors,
+            ring_neighbors=ib.ring_neighbors,
+            verbose=True,
+        )
+        boosted, boost_stats = lockstep.boost_geo_center(
+            batch_size=args.boost_batch_size,
+            chunk_size=args.boost_chunk,
+        )
+        t_boost = time.perf_counter() - t0
+        p(f"    Boost stage time: {t_boost:.2f}s "
+          f"({boost_stats['predictions']:,} model predictions)")
+        p(f"    model_wins={boost_stats['model_wins']:,}  "
+          f"floor_wins={boost_stats['floor_wins']:,}  "
+          f"build_skips={boost_stats['build_skips']:,}")
+        p(f"    MMP fallback targets: {boost_stats['fallback_targets']:,}  "
+          f"cap_hit_centers={boost_stats['cap_hit_centers']}  "
+          f"empty_wavefront_centers={boost_stats['empty_wavefront_centers']}")
+
+        # ---- Diagnostics (computed in the PRE-resort alignment) ----------
+        mmp_gc = ib.geo_center
+        # Unit-sphere detection => analytic great-circle reference available.
+        _norms = np.linalg.norm(np.asarray(positions, dtype=np.float64), axis=1)
+        is_unit_sphere = bool(np.abs(_norms - 1.0).max() < 1e-6)
+        p(f"    analytic sphere check: {'ON' if is_unit_sphere else 'off'} "
+          f"(max | ||v||-1 | = {np.abs(_norms - 1.0).max():.2e})")
+
+        _sum_bm = _sum_bias = 0.0
+        _cnt_bm = 0
+        _sum_ba = _sum_ma = 0.0
+        _cnt_a = 0
+        pos64 = np.asarray(positions, dtype=np.float64)
+        for c in range(N):
+            bv = boosted[c]
+            mv = np.asarray(mmp_gc[c], dtype=np.float64)
+            fin = np.isfinite(bv) & np.isfinite(mv)
+            if fin.any():
+                d = bv[fin] - mv[fin]
+                _sum_bm += float(np.abs(d).sum())
+                _sum_bias += float(d.sum())
+                _cnt_bm += int(fin.sum())
+                if is_unit_sphere:
+                    nbrs_c = ib.ring_neighbors[c][fin]
+                    ana = np.arccos(np.clip(pos64[nbrs_c] @ pos64[c], -1.0, 1.0))
+                    _sum_ba += float(np.abs(bv[fin] - ana).sum())
+                    _sum_ma += float(np.abs(mv[fin] - ana).sum())
+                    _cnt_a += len(ana)
+        if _cnt_bm > 0:
+            p(f"    boost vs MMP (all {_cnt_bm:,} finite pairs): "
+              f"MAE={_sum_bm / _cnt_bm:.6f}  bias={_sum_bias / _cnt_bm:+.6f}")
+        if is_unit_sphere and _cnt_a > 0:
+            p(f"    vs ANALYTIC arccos ({_cnt_a:,} pairs): "
+              f"MAE(mmp)={_sum_ma / _cnt_a:.6f}  MAE(boost)={_sum_ba / _cnt_a:.6f} "
+              f"{'<- boost better' if _sum_ba < _sum_ma else '<- MMP better'}")
+
+        # Per-ring split on a sampled subset of centers (BFS depth labels).
+        rng = np.random.default_rng(args.seed)
+        sample = rng.choice(N, size=min(2000, N), replace=False)
+        ring_acc = {r: [0, 0.0, 0.0, 0.0]  # count, |b-m|, |m-ana|, |b-ana|
+                    for r in range(1, args.ring + 1)}
+        for c in sample:
+            c = int(c)
+            depths = bfs_ring_depths(c, ib.ring1_neighbors, args.ring)
+            bv = boosted[c]
+            mv = np.asarray(mmp_gc[c], dtype=np.float64)
+            nbrs_c = ib.ring_neighbors[c]
+            if is_unit_sphere:
+                ana_all = np.arccos(np.clip(pos64[nbrs_c] @ pos64[c], -1.0, 1.0))
+            for j, n in enumerate(nbrs_c):
+                r = depths.get(int(n))
+                if r is None or not (np.isfinite(bv[j]) and np.isfinite(mv[j])):
+                    continue
+                acc = ring_acc[r]
+                acc[0] += 1
+                acc[1] += abs(bv[j] - mv[j])
+                if is_unit_sphere:
+                    acc[2] += abs(mv[j] - ana_all[j])
+                    acc[3] += abs(bv[j] - ana_all[j])
+        p(f"    per-ring (sample of {len(sample)} centers):")
+        hdr_b = (f"      {'ring':>4s} {'count':>9s} {'MAE(b-m)':>10s}"
+                 + (f" {'MAE(mmp-ana)':>13s} {'MAE(boost-ana)':>15s}" if is_unit_sphere else ""))
+        p(hdr_b)
+        for r in range(1, args.ring + 1):
+            cnt, s_bm, s_ma, s_ba = ring_acc[r]
+            if cnt == 0:
+                continue
+            line = f"      {r:>4d} {cnt:>9,d} {s_bm / cnt:>10.6f}"
+            if is_unit_sphere:
+                line += f" {s_ma / cnt:>13.6f} {s_ba / cnt:>15.6f}"
+            p(line)
+
+        # ---- Swap: merged table (MMP fallback) + re-sort + re-cull -------
+        merged = {
+            c: np.where(np.isfinite(boosted[c]),
+                        boosted[c],
+                        np.asarray(mmp_gc[c], dtype=np.float64))
+            for c in range(N)
+        }
+        from_model = {c: np.isfinite(boosted[c]) for c in range(N)}
+        new_rn, new_gc, (new_mmp, new_from_model) = resort_neighbors_by_geo(
+            ib.ring_neighbors, merged,
+            extras=[{c: np.asarray(mmp_gc[c], dtype=np.float64) for c in range(N)},
+                    from_model],
+        )
+        ib.ring_neighbors = new_rn
+        ib.geo_center = new_gc
+        p("    geo_center table REPLACED (boosted, MMP fallback) and "
+          "neighbors re-sorted by boosted geodesic-from-center")
+
+        # ---- Save the boosted table (CSR layout, post-resort order) ------
+        counts = np.array([len(new_rn[c]) for c in range(N)], dtype=np.int64)
+        indptr = np.zeros(N + 1, dtype=np.int64)
+        np.cumsum(counts, out=indptr[1:])
+        boosted_npz = output_dir / "boosted_geo_center.npz"
+        np.savez(
+            boosted_npz,
+            indptr=indptr,
+            neighbor_indices=np.concatenate([new_rn[c] for c in range(N)])
+            if N else np.array([], dtype=np.int64),
+            boosted=np.concatenate([new_gc[c] for c in range(N)])
+            if N else np.array([]),
+            mmp=np.concatenate([new_mmp[c] for c in range(N)])
+            if N else np.array([]),
+            from_model=np.concatenate([new_from_model[c] for c in range(N)])
+            if N else np.array([], dtype=bool),
+            stats=np.array([boost_stats], dtype=object),
+        )
+        p(f"    boosted table saved -> {boosted_npz}")
 
     ring1_nbrs = ib.ring1_neighbors
     ring_neighbors = ib.ring_neighbors
@@ -828,7 +1015,10 @@ def main():
     # ── 16. Timing summary ────────────────────────────────────────
     banner("17. Timing summary")
     p(f"    Load data:          {t_load:7.2f}s")
-    p(f"    Build propagator:   {t_build:7.2f}s")
+    p(f"    Build propagator:   {t_build - t_boost:7.2f}s"
+      + (f"  (of which geo-center solver: {t_geo_mmp:.2f}s)" if t_geo_mmp else ""))
+    if args.boost:
+        p(f"    Boost stage:        {t_boost:7.2f}s")
     p(f"    FM Propagation:     {t_prop:7.2f}s")
     p(f"    Throughput: {visited_count / max(t_prop, 0.01):,.0f} points/s")
 

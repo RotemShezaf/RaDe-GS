@@ -46,6 +46,9 @@
 #   --refine_passes N   Post-FM refinement passes (default: 0)
 #   --max_parallel N    Max concurrent jobs (default: = --gpus)
 #   --skip_existing     Skip (shape,level) whose propagation_debug.npz exists
+#   --level_major       Order jobs LEVEL-major (all shapes at the 1st --levels entry,
+#                       then the 2nd, …). Pass --levels coarsest-first, e.g.
+#                       --levels "9,8,7,6,5,4,3,2,1" --level_major
 #   --dry_run           Print command without executing
 
 set -e
@@ -70,6 +73,7 @@ MAX_VISITED=""
 REFINE_PASSES="0"
 MAX_PARALLEL=0
 SKIP_EXISTING=false
+LEVEL_MAJOR=false
 DRY_RUN=false
 CPUS_PER_GPU=6
 
@@ -94,6 +98,7 @@ while [[ $# -gt 0 ]]; do
         --refine_passes) REFINE_PASSES="$2"; shift 2 ;;
         --max_parallel)  MAX_PARALLEL="$2"; shift 2 ;;
         --skip_existing) SKIP_EXISTING=true; shift  ;;
+        --level_major)   LEVEL_MAJOR=true;  shift   ;;
         --dry_run)       DRY_RUN=true;      shift   ;;
         --help|-h)
             sed -n '2,/^set -e/p' "$0" | grep '^#' | sed 's/^# \?//'
@@ -133,6 +138,7 @@ WORKER_ARGS="--model $MODEL \
 [ -n "$MODEL_PATH" ]        && WORKER_ARGS="$WORKER_ARGS --model_path $MODEL_PATH"
 [ -n "$MAX_VISITED" ]       && WORKER_ARGS="$WORKER_ARGS --max_visited $MAX_VISITED"
 [ "$SKIP_EXISTING" = true ] && WORKER_ARGS="$WORKER_ARGS --skip_existing"
+[ "$LEVEL_MAJOR" = true ]   && WORKER_ARGS="$WORKER_ARGS --level_major"
 
 # Resolve conda base on the LOGIN node and embed the absolute path: inside the
 # srun `bash -c` (non-login shell) conda may not be on PATH, so `$(conda info
@@ -165,6 +171,7 @@ echo "  Seed mode:     $SEED_MODE"
 echo "  Max visited:   ${MAX_VISITED:-<all vertices>}"
 echo "  Max parallel:  $MAX_PARALLEL (one per GPU)"
 echo "  Skip existing: $SKIP_EXISTING"
+echo "  Job order:     $([ "$LEVEL_MAJOR" = true ] && echo 'LEVEL-major' || echo 'shape-major')"
 echo ""
 echo "  srun command:"
 echo "    $SRUN_CMD"

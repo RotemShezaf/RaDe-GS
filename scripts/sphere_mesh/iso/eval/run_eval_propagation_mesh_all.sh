@@ -44,6 +44,17 @@
 #   --refine_passes N   Post-FM refinement passes (default: 0)
 #   --skip_existing     Skip a (sphere,level) only if its COMPLETE result exists
 #                       (propagation_debug.npz; decided by run_eval_propagation.py)
+#   --level_major       Iterate LEVEL-major (all spheres at the 1st level in
+#                       --levels, then the 2nd, ...) instead of sphere-major.
+#                       Pass --levels coarsest-first (e.g. "15,14,...,3") to get
+#                       complete per-level results early and the expensive fine
+#                       levels last. Default: sphere-major (unchanged).
+#   --boost             Forward --boost to run_eval_propagation.py: replace the
+#                       MMP geodesic-from-center table (sort/cull/PE) with model
+#                       predictions via lockstep mini propagations. Eval output
+#                       dirs AND this script's log dir get a _boost suffix, so
+#                       boost runs never clobber normal results.
+#   --boost_batch_size N  Forwarded --boost_batch_size (default 1024).
 #   --dry_run           Print commands without executing
 
 set -e
@@ -67,6 +78,9 @@ REFINE_PASSES="0"
 MAX_PARALLEL=0
 DRY_RUN=false
 SKIP_EXISTING=false
+LEVEL_MAJOR=false
+BOOST=false             # --boost: model-predicted geodesic-from-center PE
+BOOST_BATCH_SIZE=""     # empty = run_eval_propagation.py default (1024)
 CONDA_ENV="geo_splat"
 
 while [[ $# -gt 0 ]]; do
@@ -86,6 +100,9 @@ while [[ $# -gt 0 ]]; do
         --max_parallel)  MAX_PARALLEL="$2"; shift 2 ;;
         --dry_run)       DRY_RUN=true;      shift   ;;
         --skip_existing) SKIP_EXISTING=true; shift  ;;
+        --level_major)   LEVEL_MAJOR=true;  shift   ;;
+        --boost)         BOOST=true;        shift   ;;
+        --boost_batch_size) BOOST_BATCH_SIZE="$2"; shift 2 ;;
         --help|-h)
             sed -n '2,/^set -e/p' "$0" | grep '^#' | sed 's/^# \?//'
             exit 0 ;;
@@ -153,20 +170,37 @@ should_run() {
 declare -a SEL_TAGS=()
 declare -a SEL_DIRS=()
 ALL_SHAPES=$(cd "$MESH_ROOT_ABS" && ls -d */ 2>/dev/null | sed 's#/##' | sort)
-for shape in $ALL_SHAPES; do
-    should_run "$shape" || continue
+
+_add_job() {  # $1 = shape, $2 = level
+    local shape="$1" lvl="$2" level_dir rel_dir
+    level_dir=$(ls -d "$MESH_ROOT_ABS/$shape/level_${lvl}_v"* 2>/dev/null | head -1)
+    [ -z "$level_dir" ] && { echo "  [skip] $shape level_$lvl — no dir"; return; }
+    [ -f "$level_dir/mesh.ply" ] || { echo "  [skip] ${shape}_level_${lvl} — no mesh.ply"; return; }
+    [ -f "$level_dir/gt_geodesic.npz" ] || { echo "  [skip] ${shape}_level_${lvl} — no gt_geodesic.npz"; return; }
+    # Pass dir relative to project root (run_eval_propagation.py cd's there;
+    # an absolute path leaks /home/... into the eval_output tree).
+    rel_dir="${level_dir#$SCRIPT_DIR/}"
+    SEL_TAGS+=("${shape}_level_${lvl}")
+    SEL_DIRS+=("$rel_dir")
+}
+
+if [ "$LEVEL_MAJOR" = true ]; then
+    # LEVEL-major: every sphere at level A, then every sphere at level B, ...
+    # (levels are taken in the order given, so pass them coarsest-first).
     for lvl in $LEVELS; do
-        level_dir=$(ls -d "$MESH_ROOT_ABS/$shape/level_${lvl}_v"* 2>/dev/null | head -1)
-        [ -z "$level_dir" ] && { echo "  [skip] $shape level_$lvl — no dir"; continue; }
-        [ -f "$level_dir/mesh.ply" ] || { echo "  [skip] ${shape}_level_${lvl} — no mesh.ply"; continue; }
-        [ -f "$level_dir/gt_geodesic.npz" ] || { echo "  [skip] ${shape}_level_${lvl} — no gt_geodesic.npz"; continue; }
-        # Pass dir relative to project root (run_eval_propagation.py cd's there;
-        # an absolute path leaks /home/... into the eval_output tree).
-        rel_dir="${level_dir#$SCRIPT_DIR/}"
-        SEL_TAGS+=("${shape}_level_${lvl}")
-        SEL_DIRS+=("$rel_dir")
+        for shape in $ALL_SHAPES; do
+            should_run "$shape" || continue
+            _add_job "$shape" "$lvl"
+        done
     done
-done
+else
+    for shape in $ALL_SHAPES; do
+        should_run "$shape" || continue
+        for lvl in $LEVELS; do
+            _add_job "$shape" "$lvl"
+        done
+    done
+fi
 TOTAL_JOBS=${#SEL_TAGS[@]}
 
 echo "============================================================"
@@ -186,11 +220,13 @@ echo "  Seed mode:      $SEED_MODE"
 echo "  Max visited:    ${MAX_VISITED:-<all vertices>}"
 echo "  Refine passes:  $REFINE_PASSES"
 echo "  Skip existing:  $SKIP_EXISTING"
+echo "  Job order:      $([ "$LEVEL_MAJOR" = true ] && echo 'LEVEL-major (levels as listed)' || echo 'sphere-major')"
 echo "  Total jobs:     $TOTAL_JOBS"
 echo "============================================================"
 echo ""
 
 LOG_ROOT="$SCRIPT_DIR/geodesic_propagation/eval_propagation_debug/_logs_sphere_iso_mm_80_${MODEL}_prop"
+[ "$BOOST" = true ] && LOG_ROOT="${LOG_ROOT}_boost"
 mkdir -p "$LOG_ROOT"
 
 # ============================================================================
@@ -281,6 +317,8 @@ $PYTHON3 geodesic_propagation/run_eval_propagation.py \
     [ -n "$MAX_VISITED" ]       && PYTHON_CMD="$PYTHON_CMD --max_visited $MAX_VISITED"
     [ "$REFINE_PASSES" != "0" ] && PYTHON_CMD="$PYTHON_CMD --refine_passes $REFINE_PASSES"
     [ "$SKIP_EXISTING" = true ] && PYTHON_CMD="$PYTHON_CMD --skip_existing"
+    [ "$BOOST" = true ]         && PYTHON_CMD="$PYTHON_CMD --boost"
+    [ -n "$BOOST_BATCH_SIZE" ]  && PYTHON_CMD="$PYTHON_CMD --boost_batch_size $BOOST_BATCH_SIZE"
 
     wait_for_slot
     _pop_gpu_slot

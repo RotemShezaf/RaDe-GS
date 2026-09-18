@@ -7,8 +7,12 @@ Valid-mask flow is shown explicitly.
 
 import matplotlib
 matplotlib.use("Agg")
+import numpy as np
 import matplotlib.pyplot as plt
-from matplotlib.patches import FancyBboxPatch
+from matplotlib.colors import to_rgb
+from matplotlib.collections import PolyCollection
+from matplotlib.patches import Circle, FancyBboxPatch, Polygon
+from matplotlib.tri import Triangulation
 
 # ═══════════════════════════════════════════════════════════════════════
 # Styling constants
@@ -578,8 +582,718 @@ def draw_encoder_decoder_transformer():
     print("Saved GaussianPatchEncoderDecoder_architecture.png")
 
 
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Diagram 3 — Mesh-vertex track with geodesic-from-center PE
+#   (presentation version: single trunk, few boxes, large type)
+#   Matches the active mesh-track configs, e.g.
+#   models/configs/sphere/mesh_multilevel_iso_log/*_geo_ring4.yaml
+#   (attributes xyz + geodesic_center, pos_encoding_type: geodesic_center,
+#    sort_by: geodesic, geo_center_mode: drop, point_attributes: [])
+# ═══════════════════════════════════════════════════════════════════════
+def draw_mesh_track_transformer():
+    fig, ax = plt.subplots(figsize=(11, 15.5))
+    ax.set_xlim(-6.0, 6.0)
+    ax.set_ylim(0.25, 17.2)
+    ax.axis("off")
+    fig.patch.set_facecolor("white")
+
+    GEO = COLORS["geodesic_enc"]      # geodesic-PE lane
+    gutter_x = 5.5                    # valid-mask gutter
+
+    # -- Title ---------------------------------------------------------
+    ax.text(0, 16.75, "GaussianPatchTransformer \u2014 Mesh-Vertex Track",
+            ha="center", va="center", fontsize=21, fontfamily=FONT, fontweight="bold")
+    ax.text(0, 16.15,
+            "geodesic-from-center positional encoding  \u00b7  ring-R patch  "
+            "\u00b7  one geodesic distance per vertex",
+            ha="center", va="center", fontsize=12.5, fontfamily=FONT, color="#546E7A")
+
+    # -- Inputs --------------------------------------------------------
+    b_nb = draw_box(ax, -2.1, 15.35, 6.4, 1.00,
+                    "Ring-R neighbors of center vertex  v      (B, N, 5)\n"
+                    "xyz (3, relative to v)   \u00b7   g_center (1)   \u00b7   d_source (1)",
+                    COLORS["input"], fontsize=11)
+    b_mask = draw_box(ax, 3.9, 15.35, 2.6, 1.00,
+                      "Valid mask\n(B, N)", COLORS["mask"], fontsize=11)
+
+    # -- 1. Sort by geodesic-from-center -------------------------------
+    b_sort = draw_box(ax, 0, 13.90, 6.6, 0.60,
+                      "1.  Sort neighbors by geodesic-from-center",
+                      GEO, fontsize=12, bold=True)
+    connect(ax, b_nb, "bot", b_sort, "top", src_x=-1.9, dst_x=-1.9)
+
+    # -- Split: features vs. positional signal -------------------------
+    b_feat = draw_box(ax, -2.4, 12.70, 4.4, 0.90,
+                      "Neighbor features   (B, N, 4)\nxyz   \u00b7   d_source",
+                      COLORS["input"], fontsize=11)
+    b_peel = draw_box(ax, 2.4, 12.70, 4.4, 0.90,
+                      "g_center column   (B, N, 1)\n"
+                      "positional signal only \u2014 never a feature",
+                      GEO, fontsize=10.5)
+    connect(ax, b_sort, "bot", b_feat, "top", src_x=-2.0, dst_x=-2.4)
+    connect(ax, b_sort, "bot", b_peel, "top", src_x=2.0,  dst_x=2.4)
+
+    # -- 2 / 3. Encoder lane and PE lane -------------------------------
+    b_enc = draw_box(ax, -2.4, 11.40, 4.6, 0.95,
+                     "2.  Neighbor Encoder (MLP)\n"
+                     "Linear \u2192 LayerNorm \u2192 GELU  \u00d73\n(B, N, 128)",
+                     COLORS["encoder"], fontsize=10.5)
+    b_pe = draw_box(ax, 2.4, 11.40, 4.6, 0.95,
+                    "3.  Geodesic Positional Encoding\n"
+                    "sin / cos ( s \u00b7 g_center ) \u2192 Linear\n(B, N, 128)",
+                    GEO, fontsize=10.5)
+    connect(ax, b_feat, "bot", b_enc, "top")
+    connect(ax, b_peel, "bot", b_pe,  "top")
+
+    b_add = draw_box(ax, 0, 10.15, 5.8, 0.55,
+                     "\u2295   neighbor tokens  +  geodesic PE",
+                     COLORS["pos"], fontsize=12)
+    connect(ax, b_enc, "bot", b_add, "top", dst_x=-1.4)
+    connect(ax, b_pe,  "bot", b_add, "top", dst_x=1.4)
+
+    b_cls = draw_box(ax, 0, 9.15, 6.0, 0.70,
+                     "Prepend [CLS] token   (PE = 0)\nsequence  (B, 1 + N, 128)",
+                     COLORS["cls"], fontsize=11)
+    connect(ax, b_add, "bot", b_cls, "top")
+
+    # -- Transformer encoder xL ----------------------------------------
+    y_blk, blk_h, bw = 7.50, 2.20, 6.2
+    ax.add_patch(FancyBboxPatch(
+        (-bw / 2, y_blk - blk_h / 2), bw, blk_h,
+        boxstyle="round,pad=0.18", facecolor=COLORS["block_bg"],
+        edgecolor=EDGE, linewidth=1.6, linestyle="--", zorder=1))
+    ax.text(-bw / 2 - 0.32, y_blk, "Transformer Encoder  \u00d7L",
+            fontsize=11.5, fontfamily=FONT, fontweight="bold", rotation=90,
+            ha="center", va="center", color="#D32F2F", zorder=4)
+
+    b_sa = draw_box(ax, 0, 8.00, 5.6, 0.60,
+                    "LayerNorm \u2192 Multi-Head Self-Attention  \u2295 residual",
+                    COLORS["attention"], fontsize=10.5)
+    b_ff = draw_box(ax, 0, 7.05, 5.6, 0.60,
+                    "LayerNorm \u2192 Feed-Forward MLP  \u2295 residual",
+                    COLORS["attention"], fontsize=10.5)
+    connect(ax, b_cls, "bot", b_sa, "top")
+    connect(ax, b_sa, "bot", b_ff, "top")
+
+    b_ln = draw_box(ax, 0, 5.65, 2.6, 0.50, "LayerNorm", COLORS["norm"], fontsize=11)
+    connect(ax, b_ff, "bot", b_ln, "top")
+
+    # -- Read-out ------------------------------------------------------
+    b_cls_out = draw_box(ax, -1.9, 4.65, 3.0, 0.65,
+                         "CLS output\n(B, 128)", COLORS["cls"], fontsize=10.5)
+    b_pool = draw_box(ax, 1.9, 4.65, 3.4, 0.65,
+                      "Masked max-pool\n(B, 128)", COLORS["pool"], fontsize=10.5)
+    connect(ax, b_ln, "bot", b_cls_out, "top", src_x=-0.6, dst_x=-1.9)
+    connect(ax, b_ln, "bot", b_pool,    "top", src_x=0.6,  dst_x=1.9)
+
+    b_cat = draw_box(ax, 0, 3.70, 4.6, 0.50,
+                     "Concatenate  \u2192  (B, 256)", COLORS["residual"], fontsize=11)
+    connect(ax, b_cls_out, "bot", b_cat, "top", dst_x=-1.0)
+    connect(ax, b_pool,    "bot", b_cat, "top", dst_x=1.0)
+
+    b_head = draw_box(ax, 0, 2.75, 5.4, 0.90,
+                      "4.  Prediction Head\n"
+                      "Linear 256 \u2192 256 \u2192 128 \u2192 1   \u2192   Softplus",
+                      COLORS["head"], fontsize=11)
+    connect(ax, b_cat, "bot", b_head, "top")
+
+    b_out = draw_box(ax, 0, 1.60, 5.4, 0.85,
+                     "Predicted geodesic distance\n"
+                     "d ( source \u2192 v )   \u2265 0",
+                     COLORS["output"], fontsize=12.5, bold=True)
+    connect(ax, b_head, "bot", b_out, "top")
+
+    # -- Valid-mask flow (right gutter, three taps) ---------------------
+    arrow(ax, b_mask.right, b_mask.cy, gutter_x, b_mask.cy, color=MASK_C, lw=1.2, style="-")
+    arrow(ax, gutter_x, b_mask.cy, gutter_x, b_pool.cy, color=MASK_C, lw=1.2, style="-")
+    for box_, lbl in ((b_sort, "invalid \u2192 end"),
+                      (b_sa,   "attention mask"),
+                      (b_pool, "pooling mask")):
+        arrow(ax, gutter_x, box_.cy, box_.right, box_.cy, color=MASK_C, lw=1.2, style="-|>")
+        side_label(ax, lbl, gutter_x + 0.08, box_.cy + 0.26, fontsize=9.5)
+
+    # -- Caption -------------------------------------------------------
+    ax.text(0, 0.85,
+            "g_center \u2014 exact geodesic from v to each neighbor (MMP on the mesh): "
+            "sets the neighbor order and the positional encoding, never a learned feature.",
+            ha="center", va="center", fontsize=10, fontfamily=FONT, color="#37474F")
+    ax.text(0, 0.52,
+            "d_source \u2014 geodesic from the Fast-Marching source to each visited neighbor: "
+            "the known context the prediction is built from.",
+            ha="center", va="center", fontsize=10, fontfamily=FONT, color="#37474F")
+
+    out = "/home/rotem.shezaf/RaDe-GS/models/GaussianPatchTransformer_mesh_geodesic_pe.png"
+    fig.savefig(out, dpi=200, bbox_inches="tight", facecolor="white")
+    plt.close(fig)
+    print(f"Saved {out}")
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Diagram 4 — Mesh track, SIMPLE presentation version (16:9)
+#   Two-tone: blue = neighbor features, orange = everything geodesic.
+#   No tensor shapes, no numbered steps, no title; transformer collapsed
+#   to a single box.  The input is a drawn mesh patch, not a text box.
+# ═══════════════════════════════════════════════════════════════════════
+FEAT_FILL, FEAT_EDGE = "#BBDEFB", "#1565C0"
+GEO_FILL,  GEO_EDGE  = "#FFE0B2", "#E65100"
+NEUT_FILL, NEUT_EDGE = "#ECEFF1", "#455A64"
+GREY                 = "#78909C"
+
+
+# ── shared patch-geometry helpers ─────────────────────────────────────
+_TH, _PH = np.radians(25.0), np.radians(48.0)      # axonometric view
+
+
+def _hex_lattice(R):
+    """Triangular lattice on hex rings 0..R -> (x, y, ring, triangles)."""
+    axial = [(q, r) for q in range(-R, R + 1) for r in range(-R, R + 1)
+             if (abs(q) + abs(r) + abs(q + r)) // 2 <= R]
+    ring = np.array([(abs(q) + abs(r) + abs(q + r)) // 2 for q, r in axial])
+    x = np.array([q + r / 2.0 for q, r in axial])
+    y = np.array([r * np.sqrt(3) / 2.0 for q, r in axial])
+    return x, y, ring, Triangulation(x, y).triangles
+
+
+def _patch_height(x, y):
+    """Gentle two-bump surface the patch lives on."""
+    return (1.25 * np.exp(-((x + 1.1) ** 2 + (y - 1.0) ** 2) / 4.0)
+            - 0.95 * np.exp(-((x - 1.7) ** 2 + (y + 1.3) ** 2) / 5.0))
+
+
+def _axon(P, th=None, ph=None):
+    """(N,3) world -> screen u, w and depth (larger = farther from camera).
+    `th`/`ph` (degrees) override the default yaw/elevation."""
+    P = np.atleast_2d(P)
+    t = _TH if th is None else np.radians(th)
+    e = _PH if ph is None else np.radians(ph)
+    xr = P[:, 0] * np.cos(t) - P[:, 1] * np.sin(t)
+    yr = P[:, 0] * np.sin(t) + P[:, 1] * np.cos(t)
+    return xr, yr * np.sin(e) + P[:, 2] * np.cos(e), \
+        yr * np.cos(e) - P[:, 2] * np.sin(e)
+
+
+def _rot3(yaw=0.0, pitch=0.0, roll=0.0):
+    a, b, c = np.radians([yaw, pitch, roll])
+    Rz = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    Ry = np.array([[np.cos(b), 0, np.sin(b)], [0, 1, 0], [-np.sin(b), 0, np.cos(b)]])
+    Rx = np.array([[1, 0, 0], [0, np.cos(c), -np.sin(c)], [0, np.sin(c), np.cos(c)]])
+    return Rz @ Ry @ Rx
+
+
+def _shade_faces(ax, X, Y, P, tris, base_hex="#C2CFD6", lw=0.8, zorder=2,
+                 edge="#90A4AE"):
+    """Painter-sorted, Lambert-shaded triangles."""
+    base = np.array(to_rgb(base_hex))
+    light = np.array([-0.35, -0.45, 1.0]); light /= np.linalg.norm(light)
+    _, _, d = _axon(P)
+    for t in tris[np.argsort(-d[tris].mean(axis=1))]:
+        n = np.cross(P[t[1]] - P[t[0]], P[t[2]] - P[t[0]])
+        n = n / (np.linalg.norm(n) + 1e-12)
+        shade = 0.68 + 0.36 * max(0.0, abs(float(n @ light)))
+        ax.add_patch(Polygon(np.column_stack([X[t], Y[t]]), closed=True,
+                             facecolor=np.clip(base * shade, 0, 1),
+                             edgecolor=edge, linewidth=lw, zorder=zorder))
+
+
+def _draw_mesh_patch(ax, cx, cy, half_w, half_h):
+    """Curved surface patch: center vertex v, ring neighbors, geodesic paths."""
+    halo = dict(facecolor="white", edgecolor="none", alpha=0.85, pad=1.5)
+    lx, ly, ring, tris = _hex_lattice(3)
+    P = np.column_stack([lx, ly, _patch_height(lx, ly)])
+    pu, pw, _ = _axon(P)
+
+    # fit into the panel rectangle (uniform scale)
+    u0, w0 = pu.mean(), pw.mean()
+    scale = min(half_w / np.abs(pu - u0).max(), half_h / np.abs(pw - w0).max()) * 0.96
+    def to_ax(u, w):
+        return cx + (u - u0) * scale, cy + (w - w0) * scale
+    vx, vy = to_ax(pu, pw)
+
+    _shade_faces(ax, vx, vy, P, tris)
+
+    # geodesic paths from v along the surface
+    center = int(np.argmin(lx ** 2 + ly ** 2))
+    targets = [int(np.argmin((lx - a) ** 2 + (ly - b) ** 2))
+               for a, b in ((3.0, 0.0), (-1.5, 2.6), (-0.5, -2.6))]
+    for k, tgt in enumerate(targets):
+        t = np.linspace(0.0, 1.0, 60)
+        gx, gy = lx[tgt] * t, ly[tgt] * t
+        gu, gw, _ = _axon(np.column_stack([gx, gy, _patch_height(gx, gy)]))
+        px, py = to_ax(gu, gw)
+        ax.plot(px, py, color=GEO_EDGE, lw=2.6, solid_capstyle="round", zorder=4)
+        if k == 0:
+            m = int(len(px) * 0.62)
+            ax.text(px[m], py[m] - 0.62, "g_center", fontsize=13,
+                    fontfamily=FONT, fontweight="bold", color=GEO_EDGE,
+                    ha="center", va="center", zorder=7, bbox=halo)
+
+    for r_, sz in ((3, 62), (2, 78), (1, 96)):
+        m = ring == r_
+        ax.scatter(vx[m], vy[m], s=sz, facecolor=FEAT_FILL, edgecolor=FEAT_EDGE,
+                   linewidths=1.3, zorder=5)
+    ax.scatter([vx[center]], [vy[center]], s=300, facecolor=GEO_FILL,
+               edgecolor=GEO_EDGE, linewidths=2.4, zorder=6)
+    ax.text(vx[center] - 0.78, vy[center] + 0.66, "v", fontsize=17,
+            fontfamily=FONT, fontweight="bold", color=GEO_EDGE,
+            ha="center", va="center", zorder=7, bbox=halo)
+
+    nb = int(np.argmin((lx - 1.5) ** 2 + (ly - 1.75) ** 2))
+    ax.annotate("d_source", xy=(vx[nb], vy[nb]),
+                xytext=(vx[nb] + 0.55, vy[nb] + 1.15),
+                fontsize=13, fontfamily=FONT, fontweight="bold",
+                color=FEAT_EDGE, ha="center", va="center", zorder=7, bbox=halo,
+                arrowprops=dict(arrowstyle="-", color=FEAT_EDGE, lw=1.3,
+                                shrinkA=3, shrinkB=7))
+
+
+def _patch_thumb(ax, cx, cy, unit, rot=None, scale=1.0, drop_frac=0.0, seed=0):
+    """Small shaded patch thumbnail, optionally rotated / scaled / thinned."""
+    lx, ly, ring, tris = _hex_lattice(2)
+    P = np.column_stack([lx, ly, _patch_height(lx, ly)])
+    if rot is not None:
+        P = P @ rot.T
+    P = P * scale
+    u, w, _ = _axon(P)
+    X, Y = cx + u * unit, cy + w * unit
+    _shade_faces(ax, X, Y, P, tris, lw=0.7)
+
+    keep = np.ones(len(lx), dtype=bool)
+    if drop_frac > 0:
+        idx = np.where(ring > 0)[0]
+        drop = np.random.default_rng(seed).choice(
+            idx, size=int(round(drop_frac * len(idx))), replace=False)
+        keep[drop] = False
+    m = (ring > 0) & keep
+    ax.scatter(X[m], Y[m], s=46, facecolor=FEAT_FILL, edgecolor=FEAT_EDGE,
+               linewidths=1.1, zorder=5)
+    m = (ring > 0) & ~keep
+    if m.any():
+        ax.scatter(X[m], Y[m], s=46, facecolor="white", edgecolor="#CFD8DC",
+                   linewidths=1.1, zorder=5)
+    c = ring == 0
+    ax.scatter(X[c], Y[c], s=150, facecolor=GEO_FILL, edgecolor=GEO_EDGE,
+               linewidths=1.9, zorder=6)
+
+
+def draw_mesh_track_simple():
+    fig, ax = plt.subplots(figsize=(16, 12.62))
+    ax.set_position([0, 0, 1, 1])          # uniform scale, no tight-crop
+    ax.set_xlim(0, 26.95)
+    ax.set_ylim(-6.1, 15.16)               # y < 0 = the per-patch transform strip
+    ax.axis("off")
+    fig.patch.set_facecolor("white")
+
+    Y = 8.45                               # trunk height
+    Y_TOP, Y_BOT = 12.0, 4.9               # lane heights
+
+    # ── Input: the mesh patch itself ──────────────────────────────────
+    _draw_mesh_patch(ax, cx=3.0, cy=Y, half_w=2.6, half_h=5.2)
+
+    # ── Sort by geodesic-from-center ──────────────────────────────────
+    b_sort = draw_box(ax, 7.7, Y, 3.3, 3.2,
+                      "Sort neighbors by\ngeodesic distance\nfrom v",
+                      GEO_FILL, fontsize=14, edge_color=GEO_EDGE, linewidth=2.0)
+    arrow(ax, 5.6, Y, b_sort.left, Y, lw=2.0)
+
+    # ── Two lanes ─────────────────────────────────────────────────────
+    b_enc = draw_box(ax, 11.95, Y_TOP, 3.7, 3.2, "Neighbor\nencoder  (MLP)",
+                     FEAT_FILL, fontsize=15, edge_color=FEAT_EDGE, linewidth=2.0)
+    b_pe = draw_box(ax, 11.95, Y_BOT, 3.7, 3.2, "Geodesic\npositional encoding",
+                    GEO_FILL, fontsize=15, edge_color=GEO_EDGE, linewidth=2.0)
+
+    ex = 9.7                                     # elbow column
+    for y_lane, box in ((Y_TOP, b_enc), (Y_BOT, b_pe)):
+        arrow(ax, b_sort.right, Y, ex, Y, lw=2.0, style="-")
+        arrow(ax, ex, Y, ex, y_lane, lw=2.0, style="-")
+        arrow(ax, ex, y_lane, box.left, y_lane, lw=2.0)
+
+    ax.text(11.95, b_enc.top + 0.48, "xyz  \u00b7  d_source", fontsize=15,
+            fontfamily=FONT, fontweight="bold", color=FEAT_EDGE,
+            ha="center", va="center")
+    ax.text(11.95, b_pe.top + 0.48, "g_center", fontsize=15,
+            fontfamily=FONT, fontweight="bold", color=GEO_EDGE,
+            ha="center", va="center")
+
+    # ── Merge ⊕ ───────────────────────────────────────────────────────
+    mx, mr = 14.45, 0.36
+    ax.add_patch(Circle((mx, Y), mr, facecolor="white", edgecolor=NEUT_EDGE,
+                        linewidth=2.0, zorder=3))
+    ax.text(mx, Y, "\u2295", fontsize=18, fontfamily=FONT, ha="center",
+            va="center", zorder=4)
+    for y_lane, box in ((Y_TOP, b_enc), (Y_BOT, b_pe)):
+        sgn = 1 if y_lane > Y else -1
+        arrow(ax, box.right, y_lane, mx, y_lane, lw=2.0, style="-")
+        arrow(ax, mx, y_lane, mx, Y + sgn * mr, lw=2.0)
+
+    # ── Transformer ───────────────────────────────────────────────────
+    b_tr = draw_box(ax, 17.1, Y, 3.3, 3.6, "Transformer\nEncoder\n\u00d7 L",
+                    NEUT_FILL, fontsize=18, bold=True,
+                    edge_color=NEUT_EDGE, linewidth=2.2)
+    arrow(ax, mx + mr, Y, b_tr.left, Y, lw=2.0)
+    ax.text(17.1, b_tr.top + 0.5, "[CLS] + neighbor tokens", fontsize=13,
+            fontfamily=FONT, style="italic", color=NEUT_EDGE,
+            ha="center", va="center")
+
+    # ── Read-out + output ─────────────────────────────────────────────
+    b_head = draw_box(ax, 21.05, Y, 3.6, 3.2,
+                      "CLS  +  masked\npooling\n\u2192   MLP head",
+                      NEUT_FILL, fontsize=15, edge_color=NEUT_EDGE, linewidth=2.0)
+    arrow(ax, b_tr.right, Y, b_head.left, Y, lw=2.0)
+
+    b_out = draw_box(ax, 25.0, Y, 3.3, 3.4,
+                     "Predicted\ngeodesic distance\nd ( source \u2192 v )",
+                     "#CFD8DC", fontsize=13.5, bold=True,
+                     edge_color=NEUT_EDGE, linewidth=2.6)
+    arrow(ax, b_head.right, Y, b_out.left, Y, lw=2.2)
+
+    # ── Valid-mask rail (background channel) ──────────────────────────
+    rail_y = 1.35
+    b_mask = draw_box(ax, 3.0, rail_y, 3.2, 1.1, "valid mask",
+                      "#FFFFFF", fontsize=14, text_color=GREY,
+                      edge_color=GREY, linewidth=1.6)
+    arrow(ax, b_mask.right, rail_y, 21.05, rail_y, color=GREY, lw=1.6, style="-")
+    for x_, box, lbl in ((7.7,   b_sort, "invalid \u2192 last"),
+                         (17.1,  b_tr,   "attention mask"),
+                         (21.05, b_head, "pooling mask")):
+        arrow(ax, x_, rail_y, x_, box.bot, color=GREY, lw=1.6)
+        ax.text(x_ + 0.22, 2.45, lbl, fontsize=12.5, fontfamily=FONT,
+                style="italic", color=GREY, ha="left", va="center")
+
+
+    # ── Per-patch transforms (band below the pipeline) ────────────────
+    ax.add_patch(FancyBboxPatch((0.5, -5.85), 25.95, 5.5,
+                                boxstyle="round,pad=0.10", facecolor="#FCFCFD",
+                                edgecolor=GREY, linewidth=1.4, linestyle="--",
+                                zorder=0))
+    ax.text(1.35, -3.1, "per-patch preprocessing", fontsize=14, fontfamily=FONT,
+            fontweight="bold", rotation=90, ha="center", va="center", color=GREY)
+
+    ty = -2.75
+    thumbs = [
+        (6.5,  2.05, dict(rot=_rot3(yaw=42, pitch=0, roll=15)) ,          "patch"),
+        (12.3, 2.05, dict(),                                              "PCA rotation"),
+        (18.1, 1.40, dict(scale=0.62),                                    "normalization"),
+        (23.6, 1.40, dict(scale=0.62, drop_frac=0.45, seed=3),            "dropout"),
+    ]
+    for (tx, r, kw, label) in thumbs:
+        _patch_thumb(ax, tx, ty, 0.85, **kw)
+        ax.text(tx, -4.95, label, fontsize=15, fontfamily=FONT,
+                ha="center", va="center")
+    for (x1, r1, _, _), (x2, r2, _, _) in zip(thumbs, thumbs[1:]):
+        arrow(ax, x1 + r1 + 0.30, ty, x2 - r2 - 0.30, ty, lw=2.0)
+    ax.text(23.6, -5.48, "training only", fontsize=12, fontfamily=FONT,
+            style="italic", color=GREY, ha="center", va="center")
+
+    out = "/home/rotem.shezaf/RaDe-GS/models/GaussianPatchTransformer_mesh_simple.png"
+    fig.savefig(out, dpi=200, facecolor="white")
+    plt.close(fig)
+    print(f"Saved {out}")
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Diagram 5 — Dataset creation (two tracks: Sphere / TOSCA)
+#   Sphere levels come from isotropic resampling, TOSCA levels from
+#   butterfly subdivision; both converge on geodesic computation and a
+#   split into per-vertex patches.
+# ═══════════════════════════════════════════════════════════════════════
+# ── real dataset meshes, rendered as legible wireframe icons ──────────
+# Coarse levels / display-decimation are chosen so the triangle edges stay
+# readable at icon size; the geometry itself is the real thing on disk.
+_SPHERE_ROOT = "TrainData/Sphere/mesh_multilevel_iso_log/sphere0"
+_CAT_LEVEL = "TrainData/TOSCA/mesh_multilevel/cat0/level_6_v3465/mesh.ply"
+_CAT_RAW = "TrainData/TOSCA/matlab/low_res/cat0"          # .vert / .tri (1-based)
+_CAT_ROT = np.array([[0, 1, 0], [-1, 0, 0], [0, 0, 1]], float)  # body axis -> screen x
+_MESH_CACHE = {}
+
+
+def _sphere_level(level):
+    """Real sphere mesh from the iso_log ladder, e.g. 'level_13_v48'."""
+    key = ("sph", level)
+    if key not in _MESH_CACHE:
+        import trimesh
+        m = trimesh.load(f"{_SPHERE_ROOT}/{level}/mesh.ply", process=False)
+        _MESH_CACHE[key] = (np.asarray(m.vertices, float), np.asarray(m.faces))
+    return _MESH_CACHE[key]
+
+
+def _cat_mesh(faces, raw=False):
+    """Real TOSCA cat0, quadric-decimated to `faces` triangles for legibility."""
+    key = ("cat", faces, raw)
+    if key not in _MESH_CACHE:
+        import open3d as o3d
+        if raw:
+            V = np.loadtxt(f"{_CAT_RAW}.vert")
+            F = np.loadtxt(f"{_CAT_RAW}.tri").astype(int) - 1
+        else:
+            import trimesh
+            m = trimesh.load(_CAT_LEVEL, process=False)
+            V, F = np.asarray(m.vertices, float), np.asarray(m.faces)
+        d = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(V),
+                                      o3d.utility.Vector3iVector(F))
+        d = d.simplify_quadric_decimation(target_number_of_triangles=int(faces))
+        _MESH_CACHE[key] = (np.asarray(d.vertices), np.asarray(d.triangles))
+    return _MESH_CACHE[key]
+
+
+def _cat_geodesic(faces=1400):
+    """Cat mesh + graph geodesic from the head vertex (edge-weighted Dijkstra)."""
+    key = ("catgeo", faces)
+    if key not in _MESH_CACHE:
+        import scipy.sparse as sp
+        from scipy.sparse.csgraph import dijkstra
+        V, F = _cat_mesh(faces)
+        E = np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+        w = np.linalg.norm(V[E[:, 0]] - V[E[:, 1]], axis=1)
+        n = len(V)
+        A = sp.coo_matrix((w, (E[:, 0], E[:, 1])), shape=(n, n)).tocsr()
+        A = A.maximum(A.T)
+        src = int(np.argmin(((V - V.mean(0)) @ _CAT_ROT.T)[:, 0]))   # the head
+        _MESH_CACHE[key] = (V, F, dijkstra(A, indices=src, directed=False), src)
+    return _MESH_CACHE[key]
+
+
+def _draw_real_mesh(ax, cx, cy, V, F, half, rot=None, th=None, ph=None,
+                    lw=0.6, fill=FEAT_FILL, edge=FEAT_EDGE, values=None,
+                    cmap="turbo", zorder=2):
+    """Painter-sorted, Lambert-shaded render of a real mesh.  `half` is the
+    half-extent of the LARGER screen dimension.  Returns the projected (X, Y)."""
+    P = np.asarray(V, float)
+    P = P - P.mean(0)
+    if rot is not None:
+        P = P @ rot.T
+    P = P / np.abs(P).max()
+    u, w, d = _axon(P, th, ph)
+    s = half / max(np.abs(u).max(), np.abs(w).max())
+    X, Y = cx + u * s, cy + w * s
+
+    Fo = F[np.argsort(-d[F].mean(1))]
+    n = np.cross(P[Fo[:, 1]] - P[Fo[:, 0]], P[Fo[:, 2]] - P[Fo[:, 0]])
+    n /= (np.linalg.norm(n, axis=1, keepdims=True) + 1e-12)
+    light = np.array([-0.35, -0.45, 1.0]); light /= np.linalg.norm(light)
+    shade = 0.72 + 0.32 * np.abs(n @ light)
+    if values is not None:
+        v = values[Fo].mean(1)
+        v = (v - v.min()) / max(float(v.max() - v.min()), 1e-12)
+        cols = np.clip(plt.get_cmap(cmap)(v)[:, :3] * (0.80 + 0.20 * shade[:, None]), 0, 1)
+        edge = "none"
+    else:
+        cols = np.clip(np.array(to_rgb(fill))[None] * shade[:, None], 0, 1)
+    ax.add_collection(PolyCollection(np.stack([X[Fo], Y[Fo]], axis=-1),
+                                     facecolors=cols, edgecolors=edge,
+                                     linewidths=lw, zorder=zorder))
+    return X, Y
+
+
+def _draw_sphere_points(ax, cx, cy, r, V, s=30, zorder=5):
+    """Front-hemisphere vertices of a sphere drawn as dots (no faces)."""
+    P = np.asarray(V, float)
+    P = P / np.linalg.norm(P, axis=1, keepdims=True)
+    u, w, d = _axon(P)
+    ax.add_patch(Circle((cx, cy), r, facecolor="none", edgecolor="#CFD8DC",
+                        linewidth=1.2, zorder=zorder - 1))
+    m = d < 0.05
+    ax.scatter(cx + u[m] * r, cy + w[m] * r, s=s, facecolor=FEAT_FILL,
+               edgecolor=FEAT_EDGE, linewidths=1.0, zorder=zorder)
+
+
+def _random_sphere_points(n=110, seed=3):
+    P = np.random.default_rng(seed).normal(size=(n, 3))
+    return P / np.linalg.norm(P, axis=1, keepdims=True)
+
+
+def draw_dataset_creation():
+    fig, ax = plt.subplots(figsize=(16, 9))
+    ax.set_position([0, 0, 1, 1])
+    ax.set_xlim(0, 26.95)
+    ax.set_ylim(0, 15.16)
+    ax.axis("off")
+    fig.patch.set_facecolor("white")
+
+    Y_SPH, Y_TOS, Y_WRAP, Y_PATCH = 12.7, 8.8, 4.2, 2.1
+    CAP_S, CAP_T = 11.05, 7.1
+
+    def caption(x, y, text, size=13, color="black"):
+        ax.text(x, y, text, fontsize=size, fontfamily=FONT, fontweight="bold",
+                color=color, ha="center", va="center")
+
+    # ═══ Sphere: sample vertices isotropically, THEN triangulate ═══
+    _draw_sphere_points(ax, 1.9, Y_SPH, 0.95, _random_sphere_points(110))
+    caption(1.9, CAP_S, "random points")
+    b_smp = draw_box(ax, 5.4, Y_SPH, 3.5, 1.8, "isotropic vertex\nsampling",
+                     FEAT_FILL, fontsize=13, edge_color=FEAT_EDGE, linewidth=2.0)
+    _draw_sphere_points(ax, 8.8, Y_SPH, 0.95, _sphere_level("level_11_v110")[0])
+    caption(8.8, CAP_S, "isotropic vertices")
+    b_tri = draw_box(ax, 12.3, Y_SPH, 3.5, 1.8, "triangulate\n(convex hull)",
+                     FEAT_FILL, fontsize=13, edge_color=FEAT_EDGE, linewidth=2.0)
+    _draw_real_mesh(ax, 16.0, Y_SPH, *_sphere_level("level_13_v48"), 0.85, lw=0.8)
+    _draw_real_mesh(ax, 18.4, Y_SPH, *_sphere_level("level_10_v166"), 1.05, lw=0.6)
+    caption(17.2, CAP_S, "levels", color="#37474F")
+    b_fps_s = draw_box(ax, 22.0, Y_SPH, 3.4, 1.8, "FPS sources\non each level",
+                       GEO_FILL, fontsize=12.5, edge_color=GEO_EDGE, linewidth=2.0)
+    b_ana = draw_box(ax, 25.5, Y_SPH, 2.7, 1.8, "analytic\ngeodesic",
+                     GEO_FILL, fontsize=12.5, edge_color=GEO_EDGE, linewidth=2.0)
+    for x1, x2 in ((2.85, b_smp.left), (b_smp.right, 7.85), (9.75, b_tri.left),
+                   (b_tri.right, 15.15), (19.45, b_fps_s.left),
+                   (b_fps_s.right, b_ana.left)):
+        arrow(ax, x1, Y_SPH, x2, Y_SPH, lw=2.0)
+
+    # ═══ TOSCA: butterfly -> fine level -> FPS -> VTP -> decimate ═══
+    _draw_real_mesh(ax, 2.3, Y_TOS, *_cat_mesh(350, raw=True), 1.50,
+                    rot=_CAT_ROT, th=30, ph=22, lw=0.5)
+    caption(2.3, CAP_T, "raw TOSCA scan")
+    b_but = draw_box(ax, 6.0, Y_TOS, 3.3, 1.8, "butterfly\nsubdivision",
+                     FEAT_FILL, fontsize=13, edge_color=FEAT_EDGE, linewidth=2.0)
+    _draw_real_mesh(ax, 9.6, Y_TOS, *_cat_mesh(1900), 1.50,
+                    rot=_CAT_ROT, th=30, ph=22, lw=0.3)
+    caption(9.6, CAP_T, "fine level")
+    b_fps_t = draw_box(ax, 13.3, Y_TOS, 3.0, 1.8, "FPS sources",
+                       GEO_FILL, fontsize=13, edge_color=GEO_EDGE, linewidth=2.0)
+    b_vtp = draw_box(ax, 17.5, Y_TOS, 3.7, 1.8, "exact geodesic\n(VTP)",
+                     GEO_FILL, fontsize=13, edge_color=GEO_EDGE, linewidth=2.0)
+    b_dec = draw_box(ax, 23.0, Y_TOS, 5.6, 1.8,
+                     "quadric decimation\n\u2192 coarser levels",
+                     FEAT_FILL, fontsize=13, edge_color=FEAT_EDGE, linewidth=2.0)
+    for x1, x2 in ((3.85, b_but.left), (b_but.right, 8.15), (11.15, b_fps_t.left),
+                   (b_fps_t.right, b_vtp.left), (b_vtp.right, b_dec.left)):
+        arrow(ax, x1, Y_TOS, x2, Y_TOS, lw=2.0)
+    _draw_real_mesh(ax, 21.65, 6.05, *_cat_mesh(700), 1.45,
+                    rot=_CAT_ROT, th=30, ph=22, lw=0.45)
+    _draw_real_mesh(ax, 24.45, 6.05, *_cat_mesh(300), 1.15,
+                    rot=_CAT_ROT, th=30, ph=22, lw=0.5)
+    ax.text(23.0, 4.95, "geodesic transferred to every level", fontsize=11.5,
+            fontfamily=FONT, style="italic", color=GEO_EDGE, ha="center", va="center")
+
+    # ═══ wrap: both lanes drop into the patch row ═══
+    arrow(ax, 26.5, b_ana.bot, 26.5, Y_WRAP, lw=2.0, style="-")
+    arrow(ax, b_dec.cx, b_dec.bot, b_dec.cx, Y_WRAP, lw=2.0, style="-")
+    arrow(ax, 26.5, Y_WRAP, 1.8, Y_WRAP, lw=2.0, style="-")
+    arrow(ax, 1.8, Y_WRAP, 1.8, Y_PATCH, lw=2.0, style="-")
+
+    # ═══ patch row ═══
+    b_ext = draw_box(ax, 6.2, Y_PATCH, 5.2, 1.9,
+                     "sample vertices\n\u2192 one patch each",
+                     NEUT_FILL, fontsize=13.5, edge_color=NEUT_EDGE, linewidth=2.0)
+    b_gc = draw_box(ax, 14.4, Y_PATCH, 6.0, 1.9,
+                    "geodesic from center\nto every neighbor",
+                    GEO_FILL, fontsize=13.5, edge_color=GEO_EDGE, linewidth=2.0)
+    arrow(ax, 1.8, Y_PATCH, b_ext.left, Y_PATCH, lw=2.0)
+    arrow(ax, b_ext.right, Y_PATCH, b_gc.left, Y_PATCH, lw=2.0)
+    _patch_thumb(ax, 21.6, Y_PATCH + 0.3, 0.66)
+    caption(21.6, 0.5, "training patch")
+    arrow(ax, b_gc.right, Y_PATCH, 19.9, Y_PATCH, lw=2.0)
+
+    out = "/home/rotem.shezaf/RaDe-GS/models/GeodesicDataset_creation.png"
+    fig.savefig(out, dpi=200, facecolor="white")
+    plt.close(fig)
+    print(f"Saved {out}")
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Diagram 6 — The whole mesh pipeline, data to evaluation
+# ═══════════════════════════════════════════════════════════════════════
+def curved_arrow(ax, x1, y1, x2, y2, rad=0.4, color=EDGE, lw=1.8):
+    ax.annotate("", xy=(x2, y2), xytext=(x1, y1),
+                arrowprops=dict(arrowstyle="-|>", color=color, lw=lw,
+                                shrinkA=0, shrinkB=0,
+                                connectionstyle=f"arc3,rad={rad}"), zorder=3)
+
+
+def draw_full_pipeline():
+    fig, ax = plt.subplots(figsize=(16, 9))
+    ax.set_position([0, 0, 1, 1])
+    ax.set_xlim(0, 26.95)
+    ax.set_ylim(0, 15.16)
+    ax.axis("off")
+    fig.patch.set_facecolor("white")
+
+    Y, Y_EV = 10.3, 3.5
+
+    def caption(x, y, text, size=14, color="black"):
+        ax.text(x, y, text, fontsize=size, fontfamily=FONT, fontweight="bold",
+                color=color, ha="center", va="center")
+
+    # ── 1. the meshes ─────────────────────────────────────────────────
+    _draw_real_mesh(ax, 2.5, 12.2, *_sphere_level("level_10_v166"), 1.15, lw=0.6)
+    _draw_real_mesh(ax, 2.5, 8.9, *_cat_mesh(700), 1.45,
+                    rot=_CAT_ROT, th=30, ph=22, lw=0.45)
+    caption(2.5, 7.0, "meshes at many\nresolutions")
+
+    # ── 2. ground truth ───────────────────────────────────────────────
+    b_gt = draw_box(ax, 7.3, Y, 3.8, 2.8, "geodesic\nground truth",
+                    GEO_FILL, fontsize=15, edge_color=GEO_EDGE, linewidth=2.0)
+    arrow(ax, 4.2, Y, b_gt.left, Y, lw=2.0)
+
+    # ── 3. patches ────────────────────────────────────────────────────
+    _patch_thumb(ax, 11.6, Y + 0.3, 0.60)
+    caption(11.6, 7.9, "training patches")
+    arrow(ax, b_gt.right, Y, 10.2, Y, lw=2.0)
+
+    # ── 4. the model ──────────────────────────────────────────────────
+    b_tr = draw_box(ax, 16.2, Y, 3.8, 2.8, "Transformer",
+                    NEUT_FILL, fontsize=16, bold=True,
+                    edge_color=NEUT_EDGE, linewidth=2.2)
+    ax.text(16.2, b_tr.bot - 0.55, "one distance per patch", fontsize=12,
+            fontfamily=FONT, style="italic", color=NEUT_EDGE,
+            ha="center", va="center")
+    arrow(ax, 13.15, Y, b_tr.left, Y, lw=2.0)
+
+    # ── 5. Fast Marching (the model runs inside the loop) ─────────────
+    b_fm = draw_box(ax, 20.9, Y, 4.2, 2.8, "Fast Marching\npropagation",
+                    NEUT_FILL, fontsize=15, edge_color=NEUT_EDGE, linewidth=2.2)
+    arrow(ax, b_tr.right, Y, b_fm.left, Y, lw=2.0)
+    curved_arrow(ax, b_fm.right - 0.5, b_fm.top, b_fm.left + 0.5, b_fm.top,
+                 rad=0.55, lw=1.8)
+    ax.text(20.9, b_fm.top + 1.5, "wavefront advances", fontsize=12.5,
+            fontfamily=FONT, style="italic", color=EDGE,
+            ha="center", va="center")
+
+    # ── 6. the predicted field ────────────────────────────────────────
+    _cV, _cF, _cD, _cS = _cat_geodesic(1600)
+    _gx, _gy = _draw_real_mesh(ax, 25.0, Y + 0.4, _cV, _cF, 1.55, rot=_CAT_ROT,
+                               th=30, ph=22, lw=0.0, values=_cD, cmap="turbo")
+    ax.scatter([_gx[_cS]], [_gy[_cS]], s=70, facecolor="white",
+               edgecolor="black", linewidths=1.5, zorder=6)
+    caption(25.0, 8.5, "predicted\ndistance field")
+    arrow(ax, b_fm.right, Y, 23.6, Y, lw=2.0)
+
+    # ── 7. evaluation ─────────────────────────────────────────────────
+    b_ev = draw_box(ax, 16.4, Y_EV, 5.0, 2.2, "evaluation",
+                    NEUT_FILL, fontsize=16, bold=True,
+                    edge_color=NEUT_EDGE, linewidth=2.2)
+    arrow(ax, b_gt.cx, b_gt.bot, b_gt.cx, Y_EV, color=GEO_EDGE, lw=1.8, style="-")
+    arrow(ax, b_gt.cx, Y_EV, b_ev.left, Y_EV, color=GEO_EDGE, lw=1.8)
+    ax.text(10.6, Y_EV + 0.5, "ground truth", fontsize=12.5, fontfamily=FONT,
+            style="italic", color=GEO_EDGE, ha="center", va="center")
+    arrow(ax, 25.0, 7.6, 25.0, Y_EV, color=NEUT_EDGE, lw=1.8, style="-")
+    arrow(ax, 25.0, Y_EV, b_ev.right, Y_EV, color=NEUT_EDGE, lw=1.8)
+    ax.text(22.0, Y_EV + 0.5, "prediction", fontsize=12.5, fontfamily=FONT,
+            style="italic", color=NEUT_EDGE, ha="center", va="center")
+
+    out = "/home/rotem.shezaf/RaDe-GS/models/GeodesicMesh_pipeline.png"
+    fig.savefig(out, dpi=200, facecolor="white")
+    plt.close(fig)
+    print(f"Saved {out}")
+
 # ═══════════════════════════════════════════════════════════════════════
 if __name__ == "__main__":
-    draw_gaussian_patch_transformer()
-    draw_encoder_decoder_transformer()
+    import sys
+    which = sys.argv[1] if len(sys.argv) > 1 else "all"
+    if which not in ("all", "mesh", "mesh_simple", "dataset", "pipeline",
+                     "encoder_only", "enc_dec"):
+        raise SystemExit("usage: generate_architecture_diagrams.py [all|mesh|"
+                         "mesh_simple|dataset|pipeline|encoder_only|enc_dec]")
+    if which in ("all", "dataset"):
+        draw_dataset_creation()
+    if which in ("all", "pipeline"):
+        draw_full_pipeline()
+    if which in ("all", "mesh_simple"):
+        draw_mesh_track_simple()
+    if which in ("all", "mesh"):
+        draw_mesh_track_transformer()
+    if which in ("all", "encoder_only"):
+        draw_gaussian_patch_transformer()
+    if which in ("all", "enc_dec"):
+        draw_encoder_decoder_transformer()
     print("Done!")
