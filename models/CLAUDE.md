@@ -143,11 +143,82 @@ differ only in `proportional_power` (0/1/2/4) and use `num_sources: 1`.
 
 ---
 
+## DeepAccurateSolver — `model.architecture: deep_solver` (2026-09-18)
+
+A SECOND model family: a replication of the neural local solver of Huberman, Bracha,
+Kimmel, *Deep Accurate Solver for the Geodesic Problem* (arXiv:2602.22275v1 §4.1 /
+Fig. 3 / Table 4; PDF at `geodesic_propagation/2602.22275v1.pdf`). File:
+`models/deep_accurate_solver.py`. Plan/report:
+`plans/{plan,report}_deep_accurate_solver_2026-09-18.md`. Diagram:
+`models/DeepAccurateSolver_architecture.png` (`python models/generate_architecture_diagrams.py deep_solver`).
+
+```
+Input rows [attributes…, u]  (B, N, attr_dim+1)          point_features: IGNORED
+  │  drop the geodesic_center column (sort/cull helper) → (B, N, 4) = paper v_i = (x, y, z, u)
+  ▼
+Shared-weight residual MLP, applied to every neighbour row (Fig. 3 "MLP"):
+  Linear(4→128)+LeakyReLU(0.2) → Pres(128)×2 → Linear(128→256)+LeakyReLU(0.2) → Pres(256)×2 → Linear(256→512)
+  Pres ("point residual block") = Linear → act → Linear → ⊕ skip → act
+  ▼
+Masked per-feature MAX pooling over the valid neighbours → (B, 512)      [0 valid neighbours → zeros]
+  ▼
+Regression head Linear(512→1024)+LReLU(0.001) → 512 → 256 → Linear(256→1)   (raw output, no Softplus)
+```
+**1,676,161 parameters** (4-dim input; asserted by the tests). No attention, no CLS,
+no positional encoding, no neighbour sort — a permutation-invariant set model. Same
+`forward(neighborhood, point_features, valid_mask, return_embeddings)` contract and the
+same `get_loss` / `get_metrics` as the transformer (`loss_type: mse` = paper Eq. 11).
+Init = PyTorch default. Normalization pipeline UNCHANGED (repo Stage-1/2 +
+`GaussianPatchCanonicalRotate`), so the architecture is the only delta vs the transformer.
+
+**Selecting it:** `model.architecture: deep_solver` in the training YAML (or
+`--architecture deep_solver`). Absent / `transformer` ⇒ byte-identical old behaviour.
+The factory `create_gaussian_patch_transformer` routes on this key, so the Trainer,
+`ModelHandler`, `FastMarchingPropagator`, `run_eval_propagation.py` and
+`evaluate_model_vs_gt.py` work unchanged; transformer knobs (`embed_dim`, `num_heads`,
+`pos_encoding_type`, `geo_pe_scale`, …) are ignored by the solver.
+
+**Knobs (`solver_*`, all optional — Table 4 of the paper):**
+
+| Key | Default (Model 1) | Notes |
+|---|---|---|
+| `solver_preset` | `model1` | `model2` avg-pool · `model3` slope 0.001 · `model4` ReLU · `model5` no skip + ReLU · `lpk` no skip + ReLU + latent 1024 (Lichtenstein et al. baseline) |
+| `solver_residual` | `true` | Pres skip connections; explicit flags override the preset |
+| `solver_activation` / `solver_negative_slope` | `leaky_relu` / `0.2` | encoder activation; the head is always LeakyReLU(`solver_head_negative_slope` = 0.001) |
+| `solver_pool` | `max` | `avg` = Model 2 |
+| `solver_stage_widths` / `solver_blocks_per_stage` / `solver_latent_dim` | `[128, 256]` / `2` / `512` | Fig. 3 encoder |
+| `solver_head_dims` | `[1024, 512, 256]` | Fig. 3 head |
+
+**Inference / checkpoints:** Trainer checkpoints carry no config. `ModelHandler`
+recognises the solver's state-dict layout (`encoder.stages.*` + `head.*`), infers the
+STRUCTURE (input width, stage widths, latent, head) from tensor shapes, takes the
+non-structural preset flags (residual / activation / slope / pool leave no parameter
+footprint) from the training YAML, resolves `attributes` from the YAML's
+`dataset_config` and VALIDATES them against the input width (mismatch raises).
+Without any YAML it assumes Model 1 + `["xyz"]` (warning). f64 checkpoints load in f64
+(same rule as the transformer). `return_embeddings=True` adds the paper's §7 / Fig. 16
+diagnostics: `pooled` latent, `latent_nonzero` (sparsity) and `argmax_share` (per-neighbour
+share of the max-pool arg-max — the "attention map").
+
+**Configs (prepared 2026-09-18, NOT launched):**
+`models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_{uniform,k1,k2,k4}_deep_ring4[_f32c].yaml`
+— the same four iso_log datasets as the `geo_ring4` transformers (ring 4, model cap 60,
+CanonicalRotate + SparseContextDropout `use_r1_min`), bare name = FULL-f64 model, `_f32c`
+= boundary-cast f32; MLP-tuned recipe (AdamW lr 1e-3, batch 1024, 200 epochs, no warmup,
+cosine → 1e-6, wd 1e-4, clip 1.0, patience 30, MSE, seed 42).
+Launch: `bash scripts/sphere_mesh/iso_log/train/train_geo_ring4_tmux.sh --variant k1 --model deep_ring4_f32c`.
+Paper-faithful FM (no floors on the solver output): `run_eval_propagation.py --no_floor`
+(geodesic_propagation/CLAUDE.md). Tests: `models/tests/test_deep_accurate_solver.py`
+(seed-repeatable via `SOLVER_TEST_SEED`), `geodesic_propagation/tests/test_deep_solver_inference.py`.
+
+---
+
 ## Key Classes (`GaussianPatchTransformer.py`)
 
 - `GaussianPatchTransformer` — Main model (2018 lines, all variants)
 - `GaussianPatchSplitTransformer` — Split-embedding encoder-only variant
 - `GeodesicEncoderDecoderTransformer` — Encoder-decoder with geodesic attention
+- `DeepAccurateSolver` (`deep_accurate_solver.py`) — residual point-MLP + max-pool local solver (paper replication, `architecture: deep_solver`; see the section above)
 
 ---
 
@@ -192,6 +263,7 @@ dataset:
       max_dropout_ratio: 1.00
 
 model:
+  # architecture: deep_solver      # optional (2026-09-18): DeepAccurateSolver instead of the transformer
   embed_dim: 128
   encoder_depth: 4
   num_heads: 8

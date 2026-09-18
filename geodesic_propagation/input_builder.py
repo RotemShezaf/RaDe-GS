@@ -780,6 +780,7 @@ class GaussianInputBuilder:
         self,
         raw_pred: float,
         build_info: Dict,
+        clamp_min_input: bool = True,
     ) -> float:
         """
         Convert a raw model prediction back to an absolute geodesic distance.
@@ -799,9 +800,16 @@ class GaussianInputBuilder:
             build_info: Dict returned as the fourth element of
                 :meth:`build_input`.
 
+            clamp_min_input: Clamp the result to ``build_info['min_input']``
+                (the smallest visited-neighbour distance — under FM causality
+                every visited neighbour has u <= u(p)). Default True
+                (unchanged). False = raw denormalized model output, used by
+                the paper-faithful ``--no_floor`` mode (2026-09-18).
+
         Returns:
             Predicted absolute geodesic distance.  Clamped so it is never
-            smaller than ``build_info['min_input']``.
+            smaller than ``build_info['min_input']`` unless
+            ``clamp_min_input=False``.
         """
         from DataSets.utils.training_patches_helpers import denormalize_neighborhood
 
@@ -837,6 +845,8 @@ class GaussianInputBuilder:
             sh_features=self.sh_features,
         )
 
+        if not clamp_min_input:
+            return float(result)
         return max(float(result), min_input)
 
     def get_neighbor_feature_dim(self) -> int:

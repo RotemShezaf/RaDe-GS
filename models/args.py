@@ -82,6 +82,23 @@ DEFAULTS = {
     # computes in float32 (inputs cast at the model boundary). "float64"
     # forces a double-precision model.
     "compute_dtype": None,
+    # Architecture family (2026-09-18, plan_deep_accurate_solver_2026-09-18).
+    # "transformer" (default) ⇒ GaussianPatchTransformer & its attention_type variants.
+    # "deep_solver" ⇒ DeepAccurateSolver (arXiv:2602.22275v1 Fig. 3): shared residual
+    #   point-MLP → per-feature max pool → MLP head. Consumes the solver_* keys
+    #   below; the transformer keys (embed_dim, num_heads, PE, ...) are ignored.
+    "architecture": "transformer",
+    # DeepAccurateSolver hyper-parameters (None ⇒ preset / paper default).
+    "solver_preset": None,               # model1 (default) | model2 | model3 | model4 | model5 | lpk  (Table 4)
+    "solver_residual": None,             # bool — Pres skip connections (Model 1 ✓; Model 5 / LPK ✗)
+    "solver_activation": None,           # leaky_relu | relu   (encoder MLP; the head is LeakyReLU 0.001)
+    "solver_negative_slope": None,       # encoder LeakyReLU slope (Model 1: 0.2; Model 3: 0.001)
+    "solver_pool": None,                 # max | avg  (Model 2 = avg)
+    "solver_stage_widths": None,         # list; paper [128, 256]
+    "solver_blocks_per_stage": None,     # paper 2
+    "solver_latent_dim": None,           # paper 512 (LPK 1024)
+    "solver_head_dims": None,            # list; paper [1024, 512, 256]
+    "solver_head_negative_slope": None,  # paper 0.001
 
     # Training
     "num_epochs": 100,
@@ -223,6 +240,42 @@ def _build_parser() -> argparse.ArgumentParser:
              "'dtype'. float32 with a float64 dataset = boundary-cast mode "
              "(data/loss float64, model float32)."
     )
+
+    # ── Architecture family + DeepAccurateSolver knobs (2026-09-18) ───────
+    parser.add_argument(
+        "--architecture", type=str, default=None,
+        choices=["transformer", "deep_solver"],
+        help="Model family: 'transformer' (default; GaussianPatchTransformer and its "
+             "attention_type variants) or 'deep_solver' (DeepAccurateSolver — the residual "
+             "point-MLP + max-pool local solver of arXiv:2602.22275v1 Fig. 3; uses the "
+             "--solver_* flags and ignores the transformer flags)."
+    )
+    parser.add_argument(
+        "--solver_preset", type=str, default=None,
+        choices=["model1", "model2", "model3", "model4", "model5", "lpk"],
+        help="DeepAccurateSolver Table-4 preset (default model1 = the paper's network). "
+             "Explicit --solver_* flags override the preset."
+    )
+    parser.add_argument("--solver_residual", dest="solver_residual", action="store_true", default=None,
+                        help="DeepAccurateSolver: Pres skip connections ON (Table 4 Model 1)")
+    parser.add_argument("--no_solver_residual", dest="solver_residual", action="store_false",
+                        help="DeepAccurateSolver: plain MLP blocks, no skip (Table 4 Model 5 / LPK)")
+    parser.add_argument("--solver_activation", type=str, default=None, choices=["leaky_relu", "relu"],
+                        help="DeepAccurateSolver encoder activation (Model 1 leaky_relu; Model 4/5 relu)")
+    parser.add_argument("--solver_negative_slope", type=float, default=None,
+                        help="DeepAccurateSolver encoder LeakyReLU slope (Model 1: 0.2, Model 3: 0.001)")
+    parser.add_argument("--solver_pool", type=str, default=None, choices=["max", "avg"],
+                        help="DeepAccurateSolver pooling (Model 1 max; Model 2 avg)")
+    parser.add_argument("--solver_stage_widths", type=int, nargs="*", default=None,
+                        help="DeepAccurateSolver encoder stage widths (paper: 128 256)")
+    parser.add_argument("--solver_blocks_per_stage", type=int, default=None,
+                        help="DeepAccurateSolver Pres blocks per stage (paper: 2)")
+    parser.add_argument("--solver_latent_dim", type=int, default=None,
+                        help="DeepAccurateSolver pooled latent size (paper: 512; LPK: 1024)")
+    parser.add_argument("--solver_head_dims", type=int, nargs="*", default=None,
+                        help="DeepAccurateSolver regression-head hidden dims (paper: 1024 512 256)")
+    parser.add_argument("--solver_head_negative_slope", type=float, default=None,
+                        help="DeepAccurateSolver head LeakyReLU slope (paper: 0.001)")
 
     # ── Training ───────────────────────────────────────────────────────
     parser.add_argument("--num_epochs", type=int, default=None, help="Number of training epochs")

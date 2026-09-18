@@ -51,7 +51,8 @@ class FastMarchingPropagator:
         ring1_neighbors: Dict[int, np.ndarray],
         ring_neighbors: Optional[Dict[int, np.ndarray]] = None,
         ring: int = 2,
-        verbose: bool = True
+        verbose: bool = True,
+        use_floors: bool = True,
     ):
         """
         Initialize the Fast Marching propagator.
@@ -64,12 +65,21 @@ class FastMarchingPropagator:
                            (if None, will compute from ring1_neighbors)
             ring: Ring level for neighbor expansion (1-4)
             verbose: Whether to print progress information
+            use_floors: Apply the Euclidean-to-source floor, the global
+                max-visited floor and the min_input clamp to every model
+                prediction (default True — unchanged behaviour). False =
+                paper-faithful Algorithm 1 (arXiv:2602.22275v1): the local
+                solver's output is accepted as-is (2026-09-18, --no_floor).
         """
         self.model_handler = model_handler
         self.input_builder = input_builder
         self.ring1_neighbors = ring1_neighbors
         self.ring = ring
         self.verbose = verbose
+        # Floors on model predictions (2026-09-18, plan_deep_accurate_solver D26).
+        # True ⇒ Euclidean-to-source floor + global max-visited floor (main loop)
+        # + clamp-to-min_input at denormalization. False ⇒ raw model output.
+        self.use_floors = bool(use_floors)
         
         # Number of points
         self.num_points = input_builder.num_points
@@ -177,6 +187,27 @@ class FastMarchingPropagator:
         pos = self.input_builder.positions[point_idx]
         diffs = self._source_positions - pos  # (num_sources, 3)
         return float(np.sqrt((diffs ** 2).sum(axis=1)).min())
+
+    def _apply_floors(self, point_idx: int, model_dist: float,
+                      use_global_max: bool = True) -> float:
+        """Clamp a denormalized model prediction to the FM floors.
+
+        Floors: the Euclidean distance to the nearest source and (main loop
+        only, ``use_global_max``) the global max over visited distances — the
+        FM monotonic invariant. ALL skipped when ``self.use_floors`` is False
+        (paper Algorithm 1). Also keeps the model-vs-floor win counters.
+        """
+        if not self.use_floors:
+            self._stats_model_wins += 1
+            return model_dist
+        floor = self._euclidean_floor(point_idx)
+        if use_global_max and self._max_visited_dist > floor:
+            floor = self._max_visited_dist
+        if model_dist < floor:
+            self._stats_floor_wins += 1
+            return floor
+        self._stats_model_wins += 1
+        return model_dist
 
     def initialize_sources(self, source_indices: Union[List[int], np.ndarray]):
         """
@@ -330,16 +361,10 @@ class FastMarchingPropagator:
 
         for i, point_idx in enumerate(valid_points):
             raw_pred = predictions[i, 0].item()
-            model_dist = self.input_builder.denormalize_result(raw_pred, batch_build_infos[i])
-
-            euc_floor = self._euclidean_floor(point_idx)
-            if self._max_visited_dist > euc_floor:
-                euc_floor = self._max_visited_dist
-            if model_dist < euc_floor:
-                model_dist = euc_floor
-                self._stats_floor_wins += 1
-            else:
-                self._stats_model_wins += 1
+            model_dist = self.input_builder.denormalize_result(
+                raw_pred, batch_build_infos[i], clamp_min_input=self.use_floors)
+            # Euclidean-to-source + global max-visited floor (skipped if use_floors=False)
+            model_dist = self._apply_floors(point_idx, model_dist)
             self.wavefront.add_or_update(point_idx, model_dist, allow_increase=True)
 
     def _update_neighbors_of_newly_visited(
@@ -750,7 +775,7 @@ class FastMarchingPropagator:
                 wf_dist = self.wavefront.get_distance(nbr_idx)
                 if wf_dist is not None and np.isfinite(wf_dist):
                     euc_floor = self._euclidean_floor(nbr_idx)
-                    self.distances[nbr_idx] = max(wf_dist, euc_floor)
+                    self.distances[nbr_idx] = max(wf_dist, euc_floor) if self.use_floors else wf_dist
             # Re-update wavefront (ring-2+ points) with corrected ring-1 distances.
             current_wf2 = list(self.wavefront.get_wavefront_points())
             if current_wf2:
@@ -942,16 +967,16 @@ class FastMarchingPropagator:
                 new_dist = self.input_builder.denormalize_result(
                     predictions[i, 0].item(),
                     batch_build_infos[i],
+                    clamp_min_input=self.use_floors,
                 )
-                euc_floor = self._euclidean_floor(pid)
-                # Use the point's own stored distance as a floor (since by
-                # FM correctness pid was already popped with at-least this
-                # distance) — but skip if refinement is intended to push
-                # the value downward; here we keep monotonic upward.
-                # NOTE: do not use _max_visited_dist here because refinement
-                # may reorder near-source points whose true dist < global max.
-                if new_dist < euc_floor:
-                    new_dist = euc_floor
+                # Euclidean-to-source floor only. NOTE: do not use
+                # _max_visited_dist here because refinement may reorder
+                # near-source points whose true dist < global max. Skipped
+                # entirely when use_floors=False (paper Algorithm 1).
+                if self.use_floors:
+                    euc_floor = self._euclidean_floor(pid)
+                    if new_dist < euc_floor:
+                        new_dist = euc_floor
                 self.distances[pid] = new_dist
                 updated += 1
 
@@ -1034,17 +1059,11 @@ class FastMarchingPropagator:
                 model_dist = self.input_builder.denormalize_result(
                     predictions[i, 0].item(),
                     batch_build_infos[i],
+                    clamp_min_input=self.use_floors,
                 )
-
-                euc_floor = self._euclidean_floor(pid)
-                # Global-visited-max floor: standard FM monotonic invariant.
-                if self._max_visited_dist > euc_floor:
-                    euc_floor = self._max_visited_dist
-                if model_dist < euc_floor:
-                    model_dist = euc_floor
-                    self._stats_floor_wins += 1
-                else:
-                    self._stats_model_wins += 1
+                # Euclidean-to-source floor + global-visited-max floor (standard
+                # FM monotonic invariant); both skipped when use_floors=False.
+                model_dist = self._apply_floors(pid, model_dist)
                 self.wavefront.add_or_update(pid, model_dist, allow_increase=True)
     
     def get_distances(self) -> np.ndarray:
@@ -1082,6 +1101,7 @@ def create_propagator(
     ring: Optional[int] = None,
     device: Optional[str] = None,
     verbose: bool = True,
+    use_floors: bool = True,
 ) -> FastMarchingPropagator:
     """
     Factory function to create a Fast Marching propagator.
@@ -1106,6 +1126,9 @@ def create_propagator(
             model checkpoint's companion YAML (falls back to 2).
         device: Device for model.
         verbose: Whether to print progress.
+        use_floors: Forwarded to :class:`FastMarchingPropagator` — False
+            disables the Euclidean / max-visited / min_input floors on the
+            model output (paper-faithful Algorithm 1; ``--no_floor``).
 
     Returns:
         Configured :class:`FastMarchingPropagator`.
@@ -1184,7 +1207,8 @@ def create_propagator(
         ring1_neighbors=input_builder.ring1_neighbors,
         ring_neighbors=input_builder.ring_neighbors,
         ring=ring,
-        verbose=verbose
+        verbose=verbose,
+        use_floors=use_floors,
     )
 
     return propagator

@@ -69,3 +69,36 @@ done
 Eval (later): spheres 80..99 (EVAL-ONLY), reuse
 `scripts/sphere_mesh/iso/eval/run_eval_propagation_mesh_tmux.sh` with
 `--train_config`/`--model_path` pointed at the iso_log configs.
+
+## DeepAccurateSolver configs + eval scripts (2026-09-18)
+
+Plan: [plans/plan_deep_accurate_solver_2026-09-18.md](../../../plans/plan_deep_accurate_solver_2026-09-18.md).
+A second model family — `DeepAccurateSolver` (`models/deep_accurate_solver.py`,
+`model.architecture: deep_solver`; the residual point-MLP + max-pool local solver of
+arXiv:2602.22275v1 Fig. 3) — trained on the SAME four iso_log datasets. Eight configs
+`models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_<variant>_deep_ring4[_f32c].yaml`
+(bare = full-f64 model, `_f32c` = boundary-cast f32; MLP-tuned recipe: AdamW 1e-3, batch
+1024, 200 epochs, no warmup, cosine→1e-6, wd 1e-4, clip 1.0, patience 30, MSE).
+**Prepared, not launched.**
+
+```bash
+# Train (one job per variant x model; the transformer stays the default --model):
+bash scripts/sphere_mesh/iso_log/train/train_geo_ring4_tmux.sh --variant k1 --model deep_ring4_f32c
+bash scripts/sphere_mesh/iso_log/train/train_geo_ring4_tmux.sh --variant k1 --model deep_ring4        # full f64
+bash scripts/sphere_mesh/iso_log/train/train_geo_ring4_tmux.sh --variant k1                           # = --model geo_ring4
+
+# FM eval on the EVAL-ONLY spheres (80..99), all 16 levels, one srun split across GPUs:
+bash scripts/sphere_mesh/iso_log/eval/run_eval_propagation_mesh_tmux.sh \
+    --variant k1 --model deep_ring4_f32c --eval_shapes --node gipdeep13 --gpus 4
+# Paper-faithful Algorithm 1 (no floors on the model output; _nofloor output/log suffix):
+bash scripts/sphere_mesh/iso_log/eval/run_eval_propagation_mesh_tmux.sh \
+    --variant k1 --model deep_ring4_f32c --eval_shapes --no_floor --node gipdeep13 --gpus 4
+# Transformer baseline on the same spheres for the comparison:
+bash scripts/sphere_mesh/iso_log/eval/run_eval_propagation_mesh_tmux.sh --variant k1 --model geo_ring4 --eval_shapes
+```
+
+`run_eval_propagation_mesh_all.sh` is the SRUN_GPU_SPLIT worker (runs inside the
+allocation); `--variant` picks the dataset, `--model` the architecture/precision,
+`--eval_shapes` = sphere80..sphere99, `--no_floor` forwards the FM flag. Logs:
+`geodesic_propagation/eval_propagation_debug/_logs_sphere_iso_log_mm_80_<variant>_<model>_prop[_nofloor]/`.
+

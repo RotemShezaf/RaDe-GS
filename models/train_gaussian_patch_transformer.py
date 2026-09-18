@@ -35,6 +35,7 @@ sys.path.append(str(Path(__file__).parent.parent))
 from args import parse_train_args, args_to_dict
 from const import build_transforms
 from GaussianPatchTransformer import create_gaussian_patch_transformer
+from deep_accurate_solver import SOLVER_CONFIG_KEYS  # DeepAccurateSolver knobs (2026-09-18)
 from trainer import Trainer, EarlyStopping
 from utils import resolve_geo_pe_scale
 from DataSets.gaussian_dataset import (
@@ -343,7 +344,14 @@ def main():
         geo_center_mode=getattr(args, "geo_center_mode", "zero"),
         geo_pe_scale=args.geo_pe_scale,
         geo_pe_scale_learnable=args.geo_pe_scale_learnable,
+        # Architecture family + DeepAccurateSolver knobs (2026-09-18,
+        # plan_deep_accurate_solver). 'transformer' (default) ⇒ the factory drops
+        # the solver_* keys via its signature filter; 'deep_solver' ⇒ the
+        # transformer knobs above are ignored by DeepAccurateSolver.from_config.
+        architecture=getattr(args, "architecture", None) or "transformer",
+        **{k: getattr(args, k, None) for k in SOLVER_CONFIG_KEYS},
     )
+    logger.info(f"  Architecture:    {getattr(args, 'architecture', None) or 'transformer'}")
     if args.geo_pe_scale != 1.0 or args.geo_pe_scale_learnable:
         logger.info(f"  geo_pe_scale:    {args.geo_pe_scale:g}"
                     f"{' (learnable init)' if args.geo_pe_scale_learnable else ''}"

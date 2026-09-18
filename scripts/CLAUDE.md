@@ -194,7 +194,8 @@ num_sources 1) + four 2-layer ring-4 f32c trainings. See
 | `iso_log/generate_iso_log_tmux.sh` | 100-shape geometry fleet (`--base_mode iso_force_rand --targets <16 log counts> --dvert_dtype float64`) |
 | `iso/compute_proportional_iters.py --power {0,1,2,4} --num_sources 1` | V^k allocation with the num_sources-aware effective examples/iter (per-tag `examples` map in the JSON) |
 | `iso_log/generate_patches_perlevel_iso_log.sh --variant <v>` | per-(shape,level) srun fleet for ONE variant, then `combine_to_all.py --dtype float64` |
-| `iso_log/train/train_geo_ring4{,_tmux}.sh --variant <v>` | ring-4 training (2 layers, boundary-cast; default gipdeep13, 1 GPU + 32 CPU) |
+| `iso_log/train/train_geo_ring4{,_tmux}.sh --variant <v> [--model geo_ring4\|deep_ring4\|deep_ring4_f32c]` | ring-4 training (default gipdeep13, 1 GPU + 32 CPU). `--model` (2026-09-18) picks the config: `geo_ring4` = 2-layer geo-PE transformer (default, unchanged), `deep_ring4` / `deep_ring4_f32c` = `DeepAccurateSolver` full-f64 / boundary-cast (arXiv:2602.22275v1 replication; `plans/plan_deep_accurate_solver_2026-09-18.md`) |
+| `iso_log/eval/run_eval_propagation_mesh_{all,tmux}.sh --variant <v> --model <m> [--eval_shapes] [--no_floor]` | FM eval fleet on the iso_log root (SRUN_GPU_SPLIT worker + tmux launcher, 2026-09-18): `--eval_shapes` = the EVAL-ONLY spheres 80..99, `--no_floor` = paper-faithful Algorithm 1 (no Euclidean / max-visited / min_input floors; results + logs get a `_nofloor` suffix), `--boost` forwarded as in the iso scripts |
 
 Validation reuses `validate_spheres_tmux.sh --root .../mesh_multilevel_iso_log
 --ring_sizes`, `patches/validate_dataset.py`, `iso/check_proportionality.py`.

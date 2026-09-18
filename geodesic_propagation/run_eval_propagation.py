@@ -191,6 +191,15 @@ def parse_args():
              "Default uses pop_all_min which pops tied-minimum entries together."
     )
     parser.add_argument(
+        "--no_floor", action="store_true",
+        help="Paper-faithful FM (arXiv:2602.22275v1 Algorithm 1): accept the local "
+             "solver's prediction as-is — no Euclidean-to-source floor, no global "
+             "max-visited floor, no clamp to the min visited-neighbour distance. "
+             "Works with any architecture (transformer or deep_solver). The eval "
+             "output dir gets a '_nofloor' suffix so runs never clobber each other. "
+             "See plans/plan_deep_accurate_solver_2026-09-18.md (D26).",
+    )
+    parser.add_argument(
         "--disable_inv_r1", action="store_true",
         help="(diagnostic) Force-disable the inverse-ring-1 injection at "
              "inference even if dataset config has add_reverse_ring1_neighbors=true."
@@ -287,6 +296,11 @@ def main():
                 "--boost requires input_type=mesh AND use_geodesic_neighbors=true "
                 "in the dataset config (it replaces the geodesic-from-center table)."
             )
+
+    if args.no_floor:
+        # Paper-faithful FM (no floors on the model output) — separate output
+        # tree from the default runs (2026-09-18, plan_deep_accurate_solver D26).
+        output_dir = output_dir.parent / f"{output_dir.name}_nofloor"
 
     # ── Skip-existing: bail out early if a COMPLETE result already exists ──
     # Keyed off the final result artifact (propagation_debug.npz, written last),
@@ -661,14 +675,19 @@ def main():
         ring_neighbors=ring_neighbors,
         ring=args.ring,
         verbose=True,
+        use_floors=not args.no_floor,   # --no_floor ⇒ paper Algorithm 1 (D26)
     )
+    if args.no_floor:
+        p("    [--no_floor] FM floors DISABLED: raw model output accepted "
+          "(no Euclidean / max-visited / min_input clamp)")
     t_build = time.perf_counter() - t0
     p(f"    Propagator built [{t_build:.2f}s]")
 
     # ── 6. Run FM propagation (stop at max_visited) ────────────────
     banner(f"6. Fast Marching propagation (max_visited={args.max_visited}, "
            f"refine_passes={args.refine_passes}, refine_interval={args.refine_interval}, "
-           f"refine_ring1={args.refine_ring1}, seed_mode={args.seed_mode})")
+           f"refine_ring1={args.refine_ring1}, seed_mode={args.seed_mode}, "
+           f"no_floor={args.no_floor})")
     t0 = time.perf_counter()
     source_indices = [int(s) for s in source_gaussian_idxs]
     blocked = np.where(bad_gaussian_mask)[0] if bad_gaussian_mask.any() else None

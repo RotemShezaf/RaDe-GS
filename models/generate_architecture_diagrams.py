@@ -1277,13 +1277,156 @@ def draw_full_pipeline():
     print(f"Saved {out}")
 
 # ═══════════════════════════════════════════════════════════════════════
+
+# ═══════════════════════════════════════════════════════════════════════
+# Diagram — DeepAccurateSolver (Huberman/Bracha/Kimmel, arXiv:2602.22275v1 Fig. 3)
+# ═══════════════════════════════════════════════════════════════════════
+def draw_deep_accurate_solver():
+    """models/deep_accurate_solver.py — Table 4 Model 1 preset (paper defaults)."""
+    fig, ax = plt.subplots(figsize=(10, 18))
+    ax.set_xlim(-5.5, 5.5)
+    ax.set_ylim(-0.5, 19.5)
+    ax.axis("off")
+    fig.patch.set_facecolor("white")
+
+    ax.text(0, 19.0, "DeepAccurateSolver",
+            ha="center", va="center", fontsize=17, fontfamily=FONT, fontweight="bold")
+    ax.text(0, 18.5, "Huberman · Bracha · Kimmel, arXiv:2602.22275v1  §4.1 / Fig. 3  —  "
+                     "residual point-MLP · max pooling · MLP head  (Table 4 Model 1)",
+            ha="center", va="center", fontsize=9, fontfamily=FONT, color="#616161")
+
+    # ── Row 0: Inputs ─────────────────────────────────────────────────
+    y = 17.6
+    b_neigh = draw_box(ax, -2.4, y, 3.8, 0.62,
+                       "Neighborhood  (B, N, attr_dim + 1)\ncanonical rows [x, y, z, (geodesic_center), u]",
+                       COLORS["input"], fontsize=8)
+    b_point = draw_box(ax, 2.6, y, 3.0, 0.62,
+                       "Point Features  (B, point_dim)\nIGNORED (paper: neighbours only)",
+                       COLORS["input"], fontsize=8, linestyle="--", text_color="#757575")
+    b_mask = draw_box(ax, 0.0, y - 1.0, 2.0, 0.50,
+                      "Valid Mask\n(B, N)", COLORS["mask"], fontsize=8.5)
+
+    # ── Row 1: drop the sort/cull helper column ───────────────────────
+    y_drop = 15.8
+    b_drop = draw_box(ax, -2.0, y_drop, 5.0, 0.55,
+                      "Drop geodesic_center column  (sort/cull helper, never a feature)\n"
+                      "→ (B, N, 4) = paper input v_i = (x_i, y_i, z_i, u(p_i))",
+                      COLORS["pos"], fontsize=7.5)
+    connect(ax, b_neigh, "bot", b_drop, "top", src_x=-2.4, dst_x=-2.4)
+
+    # ── Encoder block (shared weights over neighbours) ────────────────
+    enc_top, enc_bot = 15.1, 8.85
+    ax.add_patch(FancyBboxPatch((-4.4, enc_bot), 8.8, enc_top - enc_bot,
+                                boxstyle="round,pad=0.12", facecolor=COLORS["enc_bg"],
+                                edgecolor=EDGE, linewidth=1.0, linestyle="--", zorder=1))
+    ax.text(-4.25, enc_top - 0.22, "Shared-weight residual MLP — applied to EVERY neighbour row (Fig. 3 'MLP')",
+            fontsize=8.5, fontfamily=FONT, fontweight="bold", va="center")
+    xe = -1.6
+    b_e1 = draw_box(ax, xe, 14.3, 4.6, 0.50, "Linear (4 → 128)  +  LeakyReLU(0.2)", COLORS["encoder"], fontsize=8.5)
+    b_e2 = draw_box(ax, xe, 13.45, 4.6, 0.50, "Pres (128)   ×2", COLORS["residual"], fontsize=8.5)
+    b_e3 = draw_box(ax, xe, 12.6, 4.6, 0.50, "Linear (128 → 256)  +  LeakyReLU(0.2)", COLORS["encoder"], fontsize=8.5)
+    b_e4 = draw_box(ax, xe, 11.75, 4.6, 0.50, "Pres (256)   ×2", COLORS["residual"], fontsize=8.5)
+    b_e5 = draw_box(ax, xe, 10.9, 4.6, 0.50, "Linear (256 → 512)   (no activation)", COLORS["encoder"], fontsize=8.5)
+    b_e6 = draw_box(ax, xe, 9.85, 4.6, 0.62, "per-neighbour latent\n(B, N, 512)", COLORS["cls"], fontsize=8.5)
+    connect(ax, b_drop, "bot", b_e1, "top", src_x=-2.0, dst_x=xe)
+    for a, b in ((b_e1, b_e2), (b_e2, b_e3), (b_e3, b_e4), (b_e4, b_e5), (b_e5, b_e6)):
+        connect(ax, a, "bot", b, "top")
+
+    # Pres block detail (right column of the encoder box)
+    xp = 2.75
+    ax.text(xp, 14.45, "Pres = point residual block", fontsize=8, fontfamily=FONT,
+            fontweight="bold", ha="center", va="center")
+    b_p1 = draw_box(ax, xp, 13.85, 2.4, 0.42, "Linear (d → d)", COLORS["encoder"], fontsize=7.5)
+    b_p2 = draw_box(ax, xp, 13.25, 2.4, 0.42, "LeakyReLU(0.2)", COLORS["attention"], fontsize=7.5)
+    b_p3 = draw_box(ax, xp, 12.65, 2.4, 0.42, "Linear (d → d)", COLORS["encoder"], fontsize=7.5)
+    b_p4 = draw_box(ax, xp, 12.05, 2.4, 0.42, "⊕  skip connection", COLORS["residual"], fontsize=7.5)
+    b_p5 = draw_box(ax, xp, 11.45, 2.4, 0.42, "LeakyReLU(0.2)", COLORS["attention"], fontsize=7.5)
+    for a, b in ((b_p1, b_p2), (b_p2, b_p3), (b_p3, b_p4), (b_p4, b_p5)):
+        connect(ax, a, "bot", b, "top")
+    # skip path around the two Linear layers
+    sx = xp + 1.45
+    arrow(ax, b_p1.right, b_p1.top + 0.02, sx, b_p1.top + 0.02, lw=1.0, style="-")
+    arrow(ax, sx, b_p1.top + 0.02, sx, b_p4.cy, lw=1.0, style="-")
+    arrow(ax, sx, b_p4.cy, b_p4.right, b_p4.cy, lw=1.0, style="-|>")
+    ax.text(xp, 10.85, "Table 4 ✗-rows (Model 5, LPK): same layers, no ⊕",
+            fontsize=7, fontfamily=FONT, ha="center", va="center", style="italic", color="#616161")
+    ax.text(xp, 10.2, "solver_preset:\nmodel1 (this) · model2 avg pool · model3 slope 0.001\n"
+                      "model4 ReLU · model5 no skip + ReLU\nlpk no skip + ReLU + latent 1024",
+            fontsize=6.8, fontfamily=FONT, ha="center", va="center", color="#616161")
+
+    # ── Pooling ───────────────────────────────────────────────────────
+    y_pool = 8.0
+    b_pool = draw_box(ax, 0.0, y_pool, 6.2, 0.70,
+                      "Masked per-feature MAX pooling over VALID neighbours\n"
+                      "(B, N, 512) → (B, 512)      [zero valid neighbours → 0-vector]",
+                      COLORS["pool"], fontsize=8.5)
+    connect(ax, b_e6, "bot", b_pool, "top", src_x=xe, dst_x=xe)
+    gutter_x = 4.9
+    arrow(ax, b_mask.right, b_mask.cy, gutter_x, b_mask.cy, color=MASK_C, lw=1.1, style="-")
+    arrow(ax, gutter_x, b_mask.cy, gutter_x, y_pool, color=MASK_C, lw=1.1, style="-")
+    arrow(ax, gutter_x, y_pool, b_pool.right, y_pool, color=MASK_C, lw=1.1, style="-|>")
+    side_label(ax, "valid_mask", b_mask.right + 0.15, b_mask.cy + 0.18, fontsize=7)
+    ax.text(3.3, 7.35, "diagnostics (return_embeddings): pooled latent, #non-zero entries (§7),\n"
+                       "per-neighbour arg-max share = Fig. 16 attention map",
+            fontsize=6.8, fontfamily=FONT, ha="center", va="center", color="#616161")
+
+    # ── Head ──────────────────────────────────────────────────────────
+    head_top, head_bot = 6.95, 3.05
+    ax.add_patch(FancyBboxPatch((-4.4, head_bot), 8.8, head_top - head_bot,
+                                boxstyle="round,pad=0.12", facecolor=COLORS["head_bg"],
+                                edgecolor=EDGE, linewidth=1.0, linestyle="--", zorder=1))
+    ax.text(-4.25, head_top - 0.22, "Regression MLP — Fig. 3 'Linear, LeakyReLU (512, 1024, 512, 256, 1)'",
+            fontsize=8.5, fontfamily=FONT, fontweight="bold", va="center")
+    b_h1 = draw_box(ax, 0, 6.15, 4.8, 0.48, "Linear (512 → 1024)  +  LeakyReLU(0.001)", COLORS["head"], fontsize=8.5)
+    b_h2 = draw_box(ax, 0, 5.4, 4.8, 0.48, "Linear (1024 → 512)  +  LeakyReLU(0.001)", COLORS["head"], fontsize=8.5)
+    b_h3 = draw_box(ax, 0, 4.65, 4.8, 0.48, "Linear (512 → 256)  +  LeakyReLU(0.001)", COLORS["head"], fontsize=8.5)
+    b_h4 = draw_box(ax, 0, 3.9, 4.8, 0.48, "Linear (256 → 1)", COLORS["head"], fontsize=8.5)
+    connect(ax, b_pool, "bot", b_h1, "top")
+    for a, b in ((b_h1, b_h2), (b_h2, b_h3), (b_h3, b_h4)):
+        connect(ax, a, "bot", b, "top")
+
+    # ── Output ────────────────────────────────────────────────────────
+    b_out = draw_box(ax, 0, 2.3, 4.6, 0.60,
+                     "Canonical geodesic distance  (B, 1)\nraw linear output → denormalize (+ FM floors unless --no_floor)",
+                     COLORS["output"], fontsize=8.5, bold=True)
+    connect(ax, b_h4, "bot", b_out, "top")
+
+    # ── Footer / legend ───────────────────────────────────────────────
+    ax.text(-5.0, 1.55, "1,676,161 parameters (4-dim input) · MSE loss (Eq. 11) · permutation-invariant set model · "
+                        "no attention, no CLS, no positional encoding",
+            fontsize=7.5, fontfamily=FONT, va="center")
+    ax.text(-5.0, 1.15, "Legend:", fontsize=8.5, fontweight="bold", fontfamily=FONT, va="top")
+    legend_items = [
+        (COLORS["input"],    "Input"),
+        (COLORS["encoder"],  "Linear layer"),
+        (COLORS["residual"], "Pres block / skip"),
+        (COLORS["attention"],"Activation"),
+        (COLORS["pool"],     "Pooling"),
+        (COLORS["mask"],     "Valid Mask Flow"),
+        (COLORS["head"],     "Regression head"),
+        (COLORS["output"],   "Output"),
+    ]
+    for i, (c, label) in enumerate(legend_items):
+        xx = -5.0 + (i % 4) * 2.6
+        yy = 0.55 - (i // 4) * 0.4
+        ax.add_patch(FancyBboxPatch((xx, yy - 0.12), 0.4, 0.24,
+                                    boxstyle="round,pad=0.04", facecolor=c,
+                                    edgecolor=EDGE, linewidth=0.8))
+        ax.text(xx + 0.55, yy, label, fontsize=7.5, fontfamily=FONT, va="center")
+
+    fig.savefig("/home/rotem.shezaf/RaDe-GS/models/DeepAccurateSolver_architecture.png",
+                dpi=200, bbox_inches="tight", facecolor="white")
+    plt.close(fig)
+    print("Saved DeepAccurateSolver_architecture.png")
+
+
 if __name__ == "__main__":
     import sys
     which = sys.argv[1] if len(sys.argv) > 1 else "all"
     if which not in ("all", "mesh", "mesh_simple", "dataset", "pipeline",
-                     "encoder_only", "enc_dec"):
+                     "encoder_only", "enc_dec", "deep_solver"):
         raise SystemExit("usage: generate_architecture_diagrams.py [all|mesh|"
-                         "mesh_simple|dataset|pipeline|encoder_only|enc_dec]")
+                         "mesh_simple|dataset|pipeline|encoder_only|enc_dec|deep_solver]")
     if which in ("all", "dataset"):
         draw_dataset_creation()
     if which in ("all", "pipeline"):
@@ -1296,4 +1439,6 @@ if __name__ == "__main__":
         draw_gaussian_patch_transformer()
     if which in ("all", "enc_dec"):
         draw_encoder_decoder_transformer()
+    if which in ("all", "deep_solver"):
+        draw_deep_accurate_solver()
     print("Done!")

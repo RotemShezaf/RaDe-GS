@@ -20,6 +20,19 @@ if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
 
+# DeepAccurateSolver no-YAML fallback: (input width - 1) → attribute list. The
+# solver drops geodesic_center, so `xyz` and `xyz+geodesic_center` both map to
+# width 4 — hence only a fallback (ModelHandler._infer_solver_config).
+_SOLVER_DIM_TO_ATTRS: Dict[int, List[str]] = {
+    3: ["xyz"],
+    4: ["xyz", "opacity"],
+    6: ["xyz", "normals"],
+    7: ["xyz", "opacity", "scale"],
+    11: ["xyz", "opacity", "scale", "rotation"],
+    14: ["xyz", "opacity", "scale", "rotation", "sh"],
+}
+
+
 class ModelHandler:
     """
     Handler for loading and using geodesic distance prediction models.
@@ -231,6 +244,87 @@ class ModelHandler:
         print(f"Inferred config: {config}")
         return config
 
+    # ------------------------------------------------------------------
+    # DeepAccurateSolver checkpoints (2026-09-18, plan_deep_accurate_solver D25)
+    # ------------------------------------------------------------------
+    def _dataset_config_from_yaml(self) -> Optional[Dict[str, Any]]:
+        """Load the dataset config referenced by the training YAML (``dataset.dataset_config``)."""
+        import yaml as _yaml
+        path = self.get_dataset_config_path()
+        if not path:
+            return None
+        repo_root = Path(__file__).resolve().parents[2]
+        for cand in (Path(path), repo_root / path):
+            if cand.exists():
+                return _yaml.safe_load(cand.read_text())
+        return None
+
+    def _infer_solver_config(self, sd: Dict[str, Any],
+                             yaml_cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """Config for a DeepAccurateSolver checkpoint that carries no ``config``.
+
+        Structural keys (``solver_stage_widths / _blocks_per_stage / _latent_dim /
+        _head_dims`` and the input width) are read from the tensor shapes and are
+        authoritative. ``residual`` / activation / slope / ``pool`` leave no
+        state-dict footprint, so they come from the training YAML's
+        ``solver_preset`` / ``solver_*`` keys (Model 1 when there is no YAML).
+        Attributes live in the DATASET config the training YAML points to; they
+        are resolved from there and VALIDATED against the checkpoint's input
+        width (a mismatch raises instead of mis-feeding the model). Without any
+        YAML the width map is ambiguous (``xyz`` and ``xyz+geodesic_center``
+        both give 4) — ``xyz`` is assumed with a warning.
+        """
+        from models.deep_accurate_solver import (
+            infer_solver_structure_from_state_dict, solver_input_dim)
+        st = infer_solver_structure_from_state_dict(sd)
+        cfg: Dict[str, Any] = dict(yaml_cfg or {})
+        cfg['architecture'] = 'deep_solver'
+        cfg['solver_stage_widths'] = list(st['stage_widths'])
+        cfg['solver_blocks_per_stage'] = st['blocks_per_stage']
+        cfg['solver_latent_dim'] = st['latent_dim']
+        cfg['solver_head_dims'] = list(st['head_dims'])
+        drop = bool(cfg.get('drop_geodesic_center', True))
+
+        ds_cfg = self._dataset_config_from_yaml() if yaml_cfg is not None else None
+        attrs = cfg.get('attributes')
+        if attrs is None and ds_cfg is not None:
+            attrs = [a for a in ds_cfg.get('attributes', ['xyz']) if not str(a).startswith('_')]
+        if attrs is not None:
+            expected = solver_input_dim(attrs, drop_geodesic_center=drop)
+            if expected != st['input_dim']:
+                raise ValueError(
+                    f"DeepAccurateSolver checkpoint expects an input width of {st['input_dim']} "
+                    f"but attributes {attrs} (drop_geodesic_center={drop}) give {expected}. "
+                    f"Check --train_config and its dataset_config.")
+        else:
+            attrs = _SOLVER_DIM_TO_ATTRS.get(st['input_dim'] - 1)
+            if attrs is None:
+                raise ValueError(
+                    f"Cannot infer attributes for a DeepAccurateSolver input width of "
+                    f"{st['input_dim']}; pass train_config_path (its dataset_config "
+                    f"holds the attribute list).")
+            print(f"Warning: no training YAML — assuming attributes {attrs} from the "
+                  f"solver input width {st['input_dim']}")
+        cfg['attributes'] = list(attrs)
+        cfg.setdefault('point_attributes', [])
+
+        # max_neighbors is informational for a set model; take the MODEL cap
+        # from the dataset config (model_ring_size_mapping ⇒ ring_size_mapping).
+        if cfg.get('max_neighbors') is None and ds_cfg is not None:
+            ring = (self._raw_yaml or {}).get('dataset', {}).get('ring')
+            method = 'mahalanobis' if ds_cfg.get('use_mahalanobis', False) else 'euclidean'
+            for key in ('model_ring_size_mapping', 'ring_size_mapping'):
+                m = ds_cfg.get(key) or {}
+                if ring is not None and method in m and ring in m[method]:
+                    cfg['max_neighbors'] = int(m[method][ring])
+                    break
+        if cfg.get('max_neighbors') is None:
+            cfg['max_neighbors'] = 32
+        shown = {k: v for k, v in cfg.items()
+                 if k.startswith('solver_') or k in ('attributes', 'max_neighbors')}
+        print(f"Inferred DeepAccurateSolver config: {shown}")
+        return cfg
+
     def _resolve_geo_pe_scale(self) -> None:
         """Resolve a preset-string ``geo_pe_scale`` in ``self.config`` to a float.
 
@@ -249,6 +343,8 @@ class ModelHandler:
         import yaml as _yaml
         from models.utils import resolve_geo_pe_scale
 
+        if self.config.get('architecture') == 'deep_solver':
+            return  # DeepAccurateSolver has no geodesic PE (2026-09-18)
         raw = self.config.get('geo_pe_scale')
         if not isinstance(raw, str):
             return  # already numeric (or absent ⇒ constructor default 1.0)
@@ -320,25 +416,35 @@ class ModelHandler:
             # (attributes, max_neighbors, embed_dim, encoder_type, pool, encoder_depth)
             # from the state dict, then overlay any values from a companion YAML.
             sd = checkpoint.get('model_state_dict', checkpoint)
-            inferred = self._infer_config_from_state_dict(sd)
             yaml_cfg = self._load_yaml_config(model_path)
-            if yaml_cfg is not None:
-                # YAML provides non-structural training settings; structural
-                # keys inferred from state-dict take precedence — EXCEPT
-                # pos_encoding_type/sort_by, which _infer_config_from_state_dict
-                # only includes when it has positive evidence (geo_center_pos_embed
-                # present). If it didn't include them, trust the YAML instead of
-                # silently defaulting to 'index' (see _infer_config_from_state_dict).
-                structural_keys = {'attributes', 'max_neighbors', 'embed_dim',
-                                   'encoder_depth', 'encoder_type', 'pool',
-                                   'num_heads', 'point_attributes',
-                                   'geo_pe_scale_learnable'}
-                structural_keys |= inferred.keys() & {'pos_encoding_type', 'sort_by'}
-                merged = {**yaml_cfg, **{k: v for k, v in inferred.items()
-                                         if k in structural_keys}}
-                self.config = merged
+            from models.deep_accurate_solver import is_deep_solver_state_dict
+            if is_deep_solver_state_dict(sd):
+                # DeepAccurateSolver checkpoint (2026-09-18, plan_deep_accurate_solver
+                # D25): STRUCTURE (input width, stage widths, latent, head) from the
+                # tensor shapes; the non-structural Table-4 flags and the attribute
+                # list from the training YAML / its dataset config (validated
+                # against the input width). No cls_token / encoder_blocks here, so
+                # the transformer inference below must not run on it.
+                self.config = self._infer_solver_config(sd, yaml_cfg)
             else:
-                self.config = inferred
+                inferred = self._infer_config_from_state_dict(sd)
+                if yaml_cfg is not None:
+                    # YAML provides non-structural training settings; structural
+                    # keys inferred from state-dict take precedence — EXCEPT
+                    # pos_encoding_type/sort_by, which _infer_config_from_state_dict
+                    # only includes when it has positive evidence (geo_center_pos_embed
+                    # present). If it didn't include them, trust the YAML instead of
+                    # silently defaulting to 'index' (see _infer_config_from_state_dict).
+                    structural_keys = {'attributes', 'max_neighbors', 'embed_dim',
+                                       'encoder_depth', 'encoder_type', 'pool',
+                                       'num_heads', 'point_attributes',
+                                       'geo_pe_scale_learnable'}
+                    structural_keys |= inferred.keys() & {'pos_encoding_type', 'sort_by'}
+                    merged = {**yaml_cfg, **{k: v for k, v in inferred.items()
+                                             if k in structural_keys}}
+                    self.config = merged
+                else:
+                    self.config = inferred
 
         # geo_pe_scale may be a PRESET STRING in the training YAML
         # ('max_neighbors' / 'learnable'); resolve it to a number before the

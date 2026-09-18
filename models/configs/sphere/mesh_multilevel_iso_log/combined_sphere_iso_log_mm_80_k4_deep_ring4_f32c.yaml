@@ -1,0 +1,69 @@
+# sphere_iso_log_mm_80_k4 — DEEP ACCURATE SOLVER ring4 — BOUNDARY-CAST f32 (2026-09-18).
+# plan_deep_accurate_solver_2026-09-18.md. SAME dataset as
+# combined_sphere_iso_log_mm_80_k4_geo_ring4.yaml (16 LOG levels 6800->14, examples
+# proportional to V^4, 8M/ring, num_sources 1, dtype float64, saved cap 72 -> model cap 60 at
+# load, use_r1_min dropout) — ONLY the model family changes:
+#   model.architecture: deep_solver  = Huberman/Bracha/Kimmel, arXiv:2602.22275v1 Fig. 3
+#     shared-weight residual point-MLP 4 -> 128 [Pres x2] -> 256 [Pres x2] -> 512, per-feature MAX
+#     pool, regression head (512, 1024, 512, 256, 1), LeakyReLU 0.2 (encoder) / 0.001 (head);
+#     Table 4 Model 1 preset. Input per neighbour = canonical (x, y, z, u): the geodesic_center
+#     column is dropped inside the solver; point features are ignored. 1,676,161 parameters.
+#   model.compute_dtype: float32  = BOUNDARY-CAST float32 model on the f64 dataset (f64 data/normalization/loss, f32 arithmetic — benchmarked ~free for the transformer; paper §6.2 reports only a slight degradation for single precision).
+# Recipe (decision D23/D43, MLP-tuned — NOT the transformer siblings' recipe): AdamW lr 1e-3,
+# batch 1024, 200 epochs, no warmup, cosine to 1e-6, wd 1e-4, grad-clip 1.0, patience 30, MSE.
+#
+# Usage:
+#   python models/train_gaussian_patch_transformer.py \
+#     --train_config models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_deep_ring4_f32c.yaml
+#   (or: bash scripts/sphere_mesh/iso_log/train/train_geo_ring4_tmux.sh --variant k4 --model deep_ring4_f32c)
+dataset:
+  dataset_config: DataSets/configs/sphere/mesh_multilevel_iso_log_k4/combined_sphere_iso_log_mm_80_k4.yaml
+  max_examples: null
+  ring: 4
+  subset_seed: 42
+  train_split: 0.8
+  transforms:
+  - name: GaussianPatchCanonicalRotate
+  - max_dropout_ratio: 1.0
+    max_valid_ratio: 1.0
+    min_valid: 1
+    name: SparseContextDropout
+    p: 0.5
+    p_dropout: 1
+  use_r1_min: true             # route r1_min_val to SparseContextDropout (protects geo-min anchor; NOT a model input)
+early_stopping_cfg:
+  early_stopping: true
+  min_delta: 0.0
+  patience: 30
+infrastructure:
+  num_workers: 30
+  save_dir: ./checkpoints/sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring4_f32c
+  save_every: 10
+logging:
+  log_file: ./checkpoints/sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring4_f32c/train.log
+  use_wandb: true
+  wandb_project: gaussian-patch-transformer
+  wandb_run_name: sphere-iso-log-mm-80-k4-deep-ring4-f32c
+model:
+  architecture: deep_solver      # DeepAccurateSolver (models/deep_accurate_solver.py) — NOT the transformer
+  solver_preset: model1          # Table 4 Model 1: Pres skips, LeakyReLU(0.2), max pool, latent 512
+  compute_dtype: float32           # boundary-cast mode on the f64 dataset (see header)
+  point_attributes: []           # ignored by the solver either way (paper feeds neighbours only)
+  # Fig. 3 defaults, spelled out for auditability (the preset already implies latent 512):
+  solver_stage_widths: [128, 256]
+  solver_blocks_per_stage: 2
+  solver_latent_dim: 512
+  solver_head_dims: [1024, 512, 256]
+  solver_head_negative_slope: 0.001
+training:
+  batch_size: 1024
+  blended_mse_lambda: 1
+  gradient_clip_norm: 1.0
+  huber_delta: 1.0
+  learning_rate: 1.0e-03
+  loss_type: mse
+  min_learning_rate: 1.0e-06
+  num_epochs: 200
+  seed: 42
+  warmup_epochs: 0
+  weight_decay: 1.0e-04

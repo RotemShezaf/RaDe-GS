@@ -171,6 +171,34 @@ python test_integration.py \
 
 ---
 
+### test_deep_accurate_solver.py (2026-09-18)
+
+pytest tests for `DeepAccurateSolver` (`models/deep_accurate_solver.py`, the
+arXiv:2602.22275v1 local solver, `model.architecture: deep_solver`):
+
+- Fig. 3 layout (widths, Pres blocks, activation slopes 0.2 / 0.001, raw linear output)
+- exact parameter count vs an analytic formula (1,676,161 for the 4-dim input; LPK 1024 latent)
+- permutation invariance, invalid-neighbour invariance, zero-valid fallback, `geodesic_center`
+  column dropped, point features ignored, gradient flow, f32/f64
+- Table-4 presets (`model1`…`model5`, `lpk`) and explicit-flag overrides; residual / avg-pool /
+  ReLU variants change the output with identical weights
+- §7 / Fig. 16 diagnostics (`return_embeddings`)
+- factory routing (`architecture` key; transformer path byte-identical), loss/metric parity
+  with the transformer, Trainer mini-fit (loss decreases), boundary-cast + full-f64 steps,
+  state-dict structure introspection
+
+**Seed-repeatable:** every test seeds from `SOLVER_TEST_SEED` (default 0). The plan's
+repeat matrix runs the file three times:
+
+```bash
+for s in 0 1 2; do SOLVER_TEST_SEED=$s python -m pytest models/tests/test_deep_accurate_solver.py \
+    geodesic_propagation/tests/test_deep_solver_inference.py -q; done
+```
+
+The inference/FM side (ModelHandler structural inference, training-YAML attribute
+validation, `use_floors=False`, FM invariants with a tiny solver) lives in
+`geodesic_propagation/tests/test_deep_solver_inference.py`.
+
 ## Test Coverage
 
 ### Utility Functions (utils.py)

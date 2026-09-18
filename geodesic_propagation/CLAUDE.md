@@ -218,6 +218,29 @@ the existing adaptive/fixed path is unchanged.
 
 ---
 
+### Local-solver architecture + `--no_floor` (2026-09-18, plan_deep_accurate_solver)
+
+The FM loop is architecture-agnostic (`ModelHandler.predict` → `(B, 1)`). Besides the
+transformer it now runs **`DeepAccurateSolver`** (`models/deep_accurate_solver.py`,
+`model.architecture: deep_solver` — the residual point-MLP + max-pool local solver of
+arXiv:2602.22275v1 Fig. 3; see models/CLAUDE.md). `ModelHandler.load_model` recognises
+the solver's state-dict layout, infers its structure from tensor shapes, and resolves the
+attribute list from the training YAML's `dataset_config` (validated against the input
+width — a mismatch raises). Pass the training YAML via `--train_config`, as always.
+
+`FastMarchingPropagator(..., use_floors=True)` / `create_propagator(..., use_floors=)`:
+with `use_floors=False` (CLI **`--no_floor`**) the model output is accepted AS-IS —
+no Euclidean-to-source floor, no global max-visited floor, and no clamp to the min
+visited-neighbour distance (`GaussianInputBuilder.denormalize_result(...,
+clamp_min_input=False)`) — i.e. the paper's Algorithm 1. Works with either architecture;
+the default is unchanged (all three floors on). The eval output dir gets a **`_nofloor`**
+suffix (like `_boost`) so runs never clobber each other. Sphere launchers:
+`scripts/sphere_mesh/iso_log/eval/run_eval_propagation_mesh_{all,tmux}.sh --variant <v>
+--model geo_ring4|deep_ring4|deep_ring4_f32c [--no_floor] [--eval_shapes]`.
+Tests: `tests/test_deep_solver_inference.py`.
+
+---
+
 ## Normalization Consistency
 
 This is the most common source of bugs. The FM input builder calls `create_train_example` (Stage 1) then `GaussianPatchDataset.get_item_from_raw` (Stage 2) — exactly the same path as training. If the dataset config changes (e.g., new `mask_constant`), the model trained on the old config will mismatch.

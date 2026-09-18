@@ -2038,6 +2038,8 @@ def create_gaussian_patch_transformer(
         'geo_center_mode': 'zero',  # zero (keep col, write 0.0) | drop (remove col from encoder input)
         'geo_pe_scale': 1.0,        # numeric multiplier on the geodesic_center PE input
         'geo_pe_scale_learnable': False,  # softplus-positive learnable scale (init = geo_pe_scale)
+        # 'architecture': 'transformer' | 'deep_solver' (absent ⇒ transformer; routed below)
+        # 'solver_*': DeepAccurateSolver knobs, ignored by the transformer family
     }
     
     # Update with provided config
@@ -2047,6 +2049,26 @@ def create_gaussian_patch_transformer(
     # Override with kwargs
     default_config.update(kwargs)
     
+    # ── Architecture family routing (2026-09-18, plan_deep_accurate_solver) ──
+    # 'architecture' selects the MODEL FAMILY. Absent / 'transformer' ⇒ the
+    # transformer variants below (byte-identical to before this key existed).
+    # 'deep_solver' ⇒ DeepAccurateSolver (Huberman/Bracha/Kimmel, arXiv:2602.22275v1
+    # Fig. 3: shared residual point-MLP → max pool → MLP head). It consumes the
+    # solver_* keys (see models/deep_accurate_solver.py SOLVER_CONFIG_KEYS) and
+    # ignores every transformer-only key.
+    architecture = default_config.pop('architecture', None) or 'transformer'
+    if architecture == 'deep_solver':
+        # Import style must follow how THIS module was imported (package vs
+        # top-level) so there is exactly one DeepAccurateSolver class object.
+        if __package__:
+            from .deep_accurate_solver import DeepAccurateSolver
+        else:
+            from deep_accurate_solver import DeepAccurateSolver
+        return DeepAccurateSolver.from_config(default_config)
+    if architecture != 'transformer':
+        raise ValueError(
+            f"architecture must be 'transformer' or 'deep_solver', got '{architecture}'")
+
     attention_type = default_config.get('attention_type', 'standard')
 
     # Route to the correct model class
