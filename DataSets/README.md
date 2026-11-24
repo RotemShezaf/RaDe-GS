@@ -414,6 +414,27 @@ is written by `scripts/sphere_mesh/make_selectors.py` after dataset generation.
 Neighbor caps in the configs are the exact dataset-wide ring-size maxima
 (r2=38, r3=71, r4=108) measured by the validation ring-size scan.
 
+### Current sphere dataset: model settings (`sphere_iso_log_mm_80_{uniform,k1,k2,k4}`)
+
+Latest sphere dataset (LOG ladder, 16 levels 6800→14, `input_type: mesh`, 2026-08-05).
+Dataset config: `DataSets/configs/sphere/mesh_multilevel_iso_log_k4/combined_sphere_iso_log_mm_80_k4.yaml`
+(siblings differ only in allocation power). Model configs:
+`models/configs/sphere/mesh_multilevel_iso_log/*_geo_ring4.yaml`.
+
+| Setting | Value |
+|---|---|
+| Transformer layers (`model.encoder_depth`) | **2** (was 4 in the f64_k4 recipe) |
+| Heads / embed dim / MLP ratio | 8 / 128 / 4.0 |
+| Max neighbors **saved** in patches (`patch_max_neighbors`) | ring2 / ring3 / ring4 = **22 / 44 / 72** (exact dataset-wide maxima, 0 culling) |
+| Max neighbors **seen by the model** (`model_ring_size_mapping`) | ring2 / ring3 / ring4 = **17 / 35 / 60** (~p99.9 valid; geo-capped at load after dropout, closest-geodesic kept) |
+| Sequence length (ring 4) | 1 CLS + 60 neighbors = 61 |
+| Attention type (`model.attention_type`) | **`standard`** (key absent ⇒ default): full multi-head self-attention, pre-LN blocks (`TransformerEncoderBlock`), padded/invalid neighbors masked out. NOT the `geodesic` variant. Implemented via `F.scaled_dot_product_attention` (`models/utils.py:Attention`), but a padding mask is always passed, so the FlashAttention kernel is not eligible (PyTorch picks mem-efficient or math); manual matmul-softmax path only if `attn_bias` is set |
+| Position encoding / sort | `geodesic_center` PE (sort by geodesic), `geo_pe_scale: learnable`, `pool: max` |
+| Precision | dataset `dtype: float64`, `model.compute_dtype: float32` (boundary-cast) |
+
+The `*_deep_ring4*.yaml` configs use `architecture: deep_solver` (residual point-MLP + max pool),
+which has no transformer layers or attention.
+
 ---
 
 ## Multi-Source vs Multi-Output

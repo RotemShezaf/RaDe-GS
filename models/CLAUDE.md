@@ -211,6 +211,27 @@ Paper-faithful FM (no floors on the solver output): `run_eval_propagation.py --n
 (geodesic_propagation/CLAUDE.md). Tests: `models/tests/test_deep_accurate_solver.py`
 (seed-repeatable via `SOLVER_TEST_SEED`), `geodesic_propagation/tests/test_deep_solver_inference.py`.
 
+### Dataset-size-sweep data protocol (opt-in, 2026-11-16)
+
+Two trainer keys (`dataset.fixed_val_split`, `dataset.epoch_train_examples`; CLI
+`--fixed_val_split`, `--epoch_train_examples N`), helpers in `models/sweep_data_utils.py`,
+tests `models/tests/test_sweep_data_utils.py` (15). **Absent ⇒ byte-identical.**
+- `fixed_val_split: true` — the train/val split is taken on the FULL dataset first (same
+  split as a full-data run ⇒ ONE shared, deterministic-transform val set), then
+  `max_examples` / `subset_fraction` selects a **nested** prefix of a `subset_seed`
+  permutation of the TRAIN pool (10k ⊂ 30k ⊂ …). Without the flag `max_examples` keeps
+  its legacy meaning (subset first, then split; val keeps the stochastic transforms).
+- `epoch_train_examples: N` (−1 = the full train-pool size) — every epoch draws N examples
+  by cycling fresh shuffled passes over the training set (`FixedBudgetSampler`), so every
+  dataset size gets the same optimizer steps per epoch, LR schedule and early-stopping clock.
+Used by `scripts/sphere_mesh/iso_log/sweep/` (W&B sweep `sphere-iso-log-k4-datasize`);
+see `plans/plan_sphere_icml_experiments_2026-11-16.md`.
+
+**Ring-3 Huberman configs (2026-11-16):**
+`combined_sphere_iso_log_mm_80_{uniform,k4}_deep_ring3_f32c.yaml` — the paper's 3-ring
+support (model cap 35). First-wave Huberman trainings (uniform/k4 × ring 3/4, `_f32c`)
+launched 2026-11-16 via `scripts/sphere_mesh/iso_log/train/train_and_eval_chain.sh`.
+
 ---
 
 ## Key Classes (`GaussianPatchTransformer.py`)

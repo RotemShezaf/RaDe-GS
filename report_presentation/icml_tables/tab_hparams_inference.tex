@@ -1,0 +1,21 @@
+\begin{table}[t]
+\centering
+\caption{Inference (fast-marching) and evaluation settings.}
+\label{tab:hparams_inference}
+\begin{small}
+\begin{tabular}{lp{0.62\columnwidth}}
+\toprule
+Propagation & fast marching (heap-ordered front); learned local solver replaces the update step \\
+Front expansion & 1-ring of each accepted vertex; all front vertices whose stencil contains it are re-predicted \\
+Source initialization & source at 0; its 1-ring enters the front with the Euclidean distance as initial estimate and is re-predicted by the solver \\
+Floors on the solver output (default) & $\max$ with the Euclidean distance to the source, the largest accepted distance, and the smallest visited-neighbour distance \\
+Algorithm~1 variant (no floors) & solver output accepted as is, as in Huberman et al. \\
+Batching & 64 front vertices per forward pass \\
+Refinement passes & none \\
+Sources per test mesh & 1 (fixed across methods) \\
+Test meshes & 20 held-out spheres $\times$ 16 levels = 320 \\
+Classical baselines & FMM, heat method, exact polyhedral geodesics (VTP), each on the same mesh and source \\
+\bottomrule
+\end{tabular}
+\end{small}
+\end{table}

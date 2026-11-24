@@ -1,0 +1,4 @@
+# scratch of the geodesic-paper-report skill (regenerated on every run)
+.staging/
+.cache/
+*.log

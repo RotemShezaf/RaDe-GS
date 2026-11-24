@@ -99,9 +99,17 @@ def create_dataloaders(args, dataset_config):
         "CombinedGaussianPatchDataset": CombinedGaussianPatchDataset,
     }
 
+    # Dataset-size-sweep protocol (2026-11-16, plan_sphere_icml_experiments Q43-Q45;
+    # opt-in, absent ⇒ unchanged): split train/val on the FULL dataset first (one
+    # shared val set == the full-data run's), then take max_examples as a NESTED
+    # prefix of a seeded permutation of the TRAIN pool. See models/sweep_data_utils.py.
+    fixed_val = bool(getattr(args, "fixed_val_split", False))
+    wants_subset = getattr(args, "max_examples", None) is not None or \
+                   getattr(args, "subset_fraction", None) is not None
+
     # Auto-upgrade to subset class when max_examples / subset_fraction is set
-    need_subset = getattr(args, "max_examples", None) is not None or \
-                  getattr(args, "subset_fraction", None) is not None
+    # (legacy path: subset FIRST, then split — not used with fixed_val_split).
+    need_subset = wants_subset and not fixed_val
     if need_subset and dataset_class_name == "GaussianPatchDataset":
         dataset_class_name = "GaussianPatchSubsetDataset"
 
@@ -174,6 +182,31 @@ def create_dataloaders(args, dataset_config):
         dataset, [train_size, val_size], generator=generator
     )
 
+    train_pool_size = len(train_ds)
+    if fixed_val:
+        if DatasetClass is GaussianPatchSubsetDataset:
+            raise ValueError("fixed_val_split is not supported with GaussianPatchSubsetDataset")
+        from models.sweep_data_utils import nested_train_subset
+        pool = list(train_ds.indices)
+        max_ex = getattr(args, "max_examples", None)
+        frac = getattr(args, "subset_fraction", None)
+        if max_ex is not None:
+            target = max_ex
+        elif frac is not None:
+            target = max(1, int(len(pool) * frac))
+        else:
+            target = len(pool)
+        subset_seed = getattr(args, "subset_seed", 42)
+        if subset_seed is None:
+            subset_seed = 42
+        chosen = nested_train_subset(pool, target, subset_seed)
+        train_ds = torch.utils.data.Subset(dataset, chosen)
+        print(
+            f"fixed_val_split: val = {len(val_ds):,} (shared, seed={args.seed}); "
+            f"train = {len(train_ds):,} / {len(pool):,} pool examples "
+            f"(nested prefix, subset_seed={subset_seed})"
+        )
+
     # Build a deterministic-only val dataset so val metrics are not polluted by
     # stochastic transforms (SparseContextDropout, augmentation).
     # Loaded EAGER (lazy_loading=False): the patch files live on NFS, and mmap
@@ -226,7 +259,22 @@ def create_dataloaders(args, dataset_config):
         prefetch_factor=2 if args.num_workers > 0 else None,
     )
 
-    train_loader = DataLoader(train_ds, shuffle=True, **loader_kwargs)
+    # Fixed per-epoch example budget (opt-in, 2026-11-16): every epoch draws
+    # `epoch_train_examples` training examples (-1 = the FULL train-pool size) by
+    # cycling fresh shuffled passes over train_ds, so a small subset gets the same
+    # number of optimizer steps per epoch as the full-data run.
+    epoch_examples = getattr(args, "epoch_train_examples", None)
+    if epoch_examples is not None:
+        from models.sweep_data_utils import FixedBudgetSampler
+        epoch_examples = int(epoch_examples)
+        if epoch_examples < 0:
+            epoch_examples = train_pool_size
+        sampler = FixedBudgetSampler(len(train_ds), epoch_examples, seed=args.seed)
+        print(f"epoch_train_examples: {epoch_examples:,} per epoch "
+              f"({epoch_examples / len(train_ds):.2f} passes over {len(train_ds):,} examples)")
+        train_loader = DataLoader(train_ds, sampler=sampler, **loader_kwargs)
+    else:
+        train_loader = DataLoader(train_ds, shuffle=True, **loader_kwargs)
     val_loader = DataLoader(val_ds, shuffle=True, **loader_kwargs)
 
     return train_loader, val_loader

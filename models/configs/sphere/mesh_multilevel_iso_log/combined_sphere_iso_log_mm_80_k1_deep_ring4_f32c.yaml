@@ -32,11 +32,11 @@ dataset:
     p_dropout: 1
   use_r1_min: true             # route r1_min_val to SparseContextDropout (protects geo-min anchor; NOT a model input)
 early_stopping_cfg:
-  early_stopping: true
+  early_stopping: false   # 2026-11-17 (user): the first V^4 ring-4 run was cut at epoch 69 in the noisy high-LR phase; train the full schedule (best-val checkpoint kept)
   min_delta: 0.0
   patience: 30
 infrastructure:
-  num_workers: 30
+  num_workers: 44   # 2026-11-17: 48-CPU slot in a shared host allocation
   save_dir: ./checkpoints/sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k1_deep_ring4_f32c
   save_every: 10
 logging:

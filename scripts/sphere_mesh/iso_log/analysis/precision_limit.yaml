@@ -1,0 +1,34 @@
+# Curves and constants of the precision-limit check (scripts/sphere_mesh/iso_log/analysis/
+# precision_limit.py). plan_sphere_experiments_report_2026-11-24.md, decisions 5-7.
+#
+# TO ADD A RANGE LATER: add one entry under `curves` (dataset id + row key of the paper
+# registry, report_presentation/paper_registry.yaml) with `role: fit`. Every `fit` curve
+# enters the common-epsilon fit and the joint error-model fit; `context` curves are only
+# tabulated next to them.
+
+# Epsilons plugged into the article's formula p_max = ln(h_max^2 h_min / eps) / ln(h_max / h_min).
+epsilons:
+  article: 1.0e-6               # the "effective float32 precision" used in the article
+  float32: 1.1920929e-7         # float32 machine epsilon (2^-23)
+
+D: 3.141592653589793            # largest geodesic distance on the unit sphere (Appendix B: beta = gamma eps D^2)
+min_window: 5                   # sub-range check: shortest window (number of levels)
+
+curves:
+  - {id: log, role: fit, dataset: sphere, row: ours_k4,
+     label: "Ours, log ladder", tex: "Ours, log ladder (levels 1--16)"}
+  - {id: dbl, role: fit, dataset: sphere_doubling, row: ours,
+     label: "Ours, doubling ladder", tex: "Ours, doubling ladder (levels 2--16)"}
+  - {id: hub, role: context, dataset: sphere, row: hub_k4_r3,
+     label: "Huberman 3-ring, log ladder", tex: "Huberman et al.$^\\dagger$ 3-ring, log ladder"}
+  - {id: vtp, role: context, dataset: sphere, row: vtp,
+     label: "Exact polyhedral, log ladder", tex: "Exact polyhedral, log ladder"}
+
+# Forecast for ladders that are PLANNED (decision 18: new ladders with ranges chosen from the
+# formula). For each h_min the fitted model predicts the least-squares order on a log-spaced
+# ladder [h_min, h_max] of n_levels levels, for float32 (as fitted) and for float16 / float64
+# (floor term scaled by the unit round-off). Written down BEFORE the experiments are run.
+planned_ladders:
+  h_max: 0.45                  # coarsest level still on the fine side of the collapse
+  n_levels: 10
+  h_min: [0.186, 0.093, 0.0465, 0.0233, 0.0116, 0.0058]

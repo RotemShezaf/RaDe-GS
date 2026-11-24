@@ -1,0 +1,32 @@
+\begin{table*}[t]
+\centering
+\caption{Training hyper-parameters of the two learned local solvers (both trained on the same patches, normalization and augmentation). $^\dagger$Our reimplementation; the original paper does not state an optimization recipe, uses a 3-ring support, 100{,}000 examples, double precision and unit-mean-norm patch scaling.}
+\label{tab:hparams_training}
+\begin{small}
+\begin{tabular}{lp{0.36\textwidth}p{0.36\textwidth}}
+\toprule
+ & Ours (transformer) & Huberman et al.$^\dagger$ \\
+\midrule
+Architecture & Transformer encoder, 2 layers, width 128, 8 heads, MLP ratio 4, CLS + max pool & residual point-MLP 4$\to$128$\to$256$\to$512, max pool, MLP head 1024/512/256/1 \\
+Parameters & 572,162 & 1,676,161 \\
+Input per neighbour & $(x,y,z,u)$ of visited neighbours, sorted by geodesic-from-centre & $(x,y,z,u)$ of visited neighbours \\
+Positional encoding & sinusoidal, geodesic-from-centre (learnable scale) & none (permutation-invariant set) \\
+Neighbourhood & ring 4 (max.\ 60 neighbours) & ring 3 (max.\ 35 neighbours) \\
+Model precision & float32 (float64 data, normalization and loss) & float32 (float64 data, normalization and loss) \\
+Optimizer & AdamW & AdamW \\
+Learning rate & 0.00015 & 0.001 \\
+Schedule & 10-epoch linear warm-up, cosine to 5e-07 & cosine to 1e-06 \\
+Batch size & 512 & 1024 \\
+Epochs (max) & 150 & 200 \\
+Early stopping & patience 30 epochs (val.\ MAE) & patience 30 epochs (val.\ MAE) \\
+Weight decay & 5e-05 & 0.0001 \\
+Gradient clipping & 1 & 1 \\
+Dropout & 0.0001 & none \\
+Loss & MSE & MSE \\
+Augmentation & canonical (PCA) rotation; context dropout ($p{=}0.5$) that never removes neighbours closer than the nearest ring-1 neighbour & canonical (PCA) rotation; context dropout ($p{=}0.5$) that never removes neighbours closer than the nearest ring-1 neighbour \\
+Train / val split & 80 / 20 & 80 / 20 \\
+Seed & 42 & 42 \\
+\bottomrule
+\end{tabular}
+\end{small}
+\end{table*}

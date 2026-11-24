@@ -1,0 +1,212 @@
+# Paper registry — the ONE file the `geodesic-paper-report` skill reads.
+# plans/plan_geodesic_paper_report_skill_2026-11-17.md (decisions Q1-Q40).
+# Add an experiment = add a row. A row with no complete result is hidden from the paper
+# (Q34) and listed in generated/STATUS.md, unless `show_when_empty: true`.
+#
+# Paths are relative to the RaDe-GS root unless absolute / starting with "~".
+
+overleaf_clone: ~/overleaf/geodesic_paper        # used when it exists (Q2); else offline_target
+offline_target: report_presentation/paper_generated
+branch: auto-results                              # recreated from the default branch each run (Q37)
+markers: {main: "% AUTO-RESULTS-MAIN", appendix: "% AUTO-RESULTS-APPENDIX"}
+eval_base: geodesic_propagation/eval_propagation_debug
+# Dataset-size sweep + hyper-parameter sections are read from the sphere registry so the
+# Markdown mirror (EXPERIMENTS.md) and the paper can never disagree.
+sphere_registry: scripts/sphere_mesh/iso_log/tables/experiments.yaml
+
+# Display styles. `huberman` uses the report skill's first extra-method slot.
+styles:
+  ours:     {color: "#0072B2", marker: "o"}
+  huberman: {color: "#882255", marker: "P"}
+  vtp:      {color: "#D55E00", marker: "s"}
+  fmm:      {color: "#009E73", marker: "^"}
+  heat:     {color: "#CC79A7", marker: "D"}
+# Allocation power k -> color/marker (same k = same color in both panels of the V^k figure).
+k_styles:
+  0: {color: "#0072B2", marker: "o", label: "uniform"}
+  1: {color: "#D55E00", marker: "s", label: "$\\propto V$"}
+  2: {color: "#009E73", marker: "^", label: "$\\propto V^2$"}
+  4: {color: "#CC79A7", marker: "D", label: "$\\propto V^4$"}
+
+datasets:
+  # ───────────────────────── spheres, 16-level log ladder (MAIN) ─────────────────────────
+  - id: sphere
+    name_tex: "unit spheres (16 log-spaced resolutions)"
+    name_md: "sphere_iso_log"
+    star: false
+    mesh_root: TrainData/Sphere/mesh_multilevel_iso_log
+    num_sources: 1
+    expected_shapes: 20
+    shapes_tex: "the 20 held-out spheres"
+    gt_tex: "the analytic great-circle distance"
+    primary_eval: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_geo_ring4
+    # The Huberman row used as THE baseline in the main table / figure 1 / numbers.tex.
+    # User decision 2026-11-24 (supersedes Q29): the baseline STAYS ring 3 — the support the
+    # original paper uses — trained on the same V^4 data as ours. The ring-4 and the other
+    # allocation variants are shown in the V^k figure and in the appendix tables.
+    main_huberman: hub_k4_r3
+    main_rows: [fmm, heat, vtp, MAIN_HUBERMAN, ours_k4]
+    # Rows of the MAIN order-of-accuracy table (absent => main_rows). All four V^k variants
+    # of ours are listed because the V^k figure shows them (user 2026-11-17).
+    order_rows: [fmm, heat, vtp, MAIN_HUBERMAN, ours_k4, ours_k2, ours_k1, ours_uniform]
+    # Rows of ANOTHER dataset appended to that table under an italic heading (user
+    # 2026-11-17: the float64 / float32 runs on the doubling ladder).
+    order_extra:
+      - {dataset: sphere_doubling, rows: [ours, ours_f32],
+         heading: "Doubling ladder ($V = 217{,}600 \\to 14$)"}
+    rows:
+      - {key: fmm,  group: Classical, style: fmm,  source: primary, label: "FMM"}
+      - {key: heat, group: Classical, style: heat, source: primary, label: "Heat method"}
+      - {key: vtp,  group: Classical, style: vtp,  source: primary, label: "Exact polyhedral"}
+      - {key: hub_k4_r3,     group: "Learned baseline", style: huberman, family: huberman, k: 4, ring: 3,
+         label: "Huberman et al.$^\\dagger$ (3-ring, $V^4$)", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring3_f32c}
+      - {key: hub_k4_r3_nf,  group: "Learned baseline", style: huberman, family: huberman, k: 4, ring: 3, nofloor: true,
+         label: "\\quad + Alg.~1 (no floors)", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring3_f32c, suffix: _nofloor}
+      - {key: hub_uni_r3,    group: "Learned baseline", style: huberman, family: huberman, k: 0, ring: 3,
+         label: "Huberman et al.$^\\dagger$ (3-ring, uniform)", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_uniform_deep_ring3_f32c}
+      - {key: hub_uni_r3_nf, group: "Learned baseline", style: huberman, family: huberman, k: 0, ring: 3, nofloor: true,
+         label: "\\quad + Alg.~1 (no floors)", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_uniform_deep_ring3_f32c, suffix: _nofloor}
+      - {key: hub_uni_r4,    group: "Learned baseline", style: huberman, family: huberman, k: 0, ring: 4,
+         label: "Huberman et al.$^\\dagger$ (4-ring, uniform)", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_uniform_deep_ring4_f32c}
+      - {key: hub_uni_r4_nf, group: "Learned baseline", style: huberman, family: huberman, k: 0, ring: 4, nofloor: true,
+         label: "\\quad + Alg.~1 (no floors)", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_uniform_deep_ring4_f32c, suffix: _nofloor}
+      - {key: hub_k1_r4,     group: "Learned baseline", style: huberman, family: huberman, k: 1, ring: 4,
+         label: "Huberman et al.$^\\dagger$ (4-ring, $V^1$)", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k1_deep_ring4_f32c}
+      - {key: hub_k2_r4,     group: "Learned baseline", style: huberman, family: huberman, k: 2, ring: 4,
+         label: "Huberman et al.$^\\dagger$ (4-ring, $V^2$)", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k2_deep_ring4_f32c}
+      # The ring-4 V^4 run: this directory is EMPTY until the rerun (early stopping off)
+      # finishes; the early-stopped run lives in ..._earlystop69 and is never shown (Q29).
+      - {key: hub_k4_r4,     group: "Learned baseline", style: huberman, family: huberman, k: 4, ring: 4,
+         label: "Huberman et al.$^\\dagger$ (4-ring, $V^4$)", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring4_f32c}
+      - {key: hub_k4_r4_nf,  group: "Learned baseline", style: huberman, family: huberman, k: 4, ring: 4, nofloor: true,
+         label: "\\quad + Alg.~1 (no floors)", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring4_f32c, suffix: _nofloor}
+      - {key: ours_k4,      group: Ours, style: ours, family: ours, k: 4, source: primary, label: "Ours ($V^4$)"}
+      - {key: ours_k2,      group: Ours, style: ours, family: ours, k: 2, label: "Ours ($V^2$)",
+         eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k2_geo_ring4}
+      - {key: ours_k1,      group: Ours, style: ours, family: ours, k: 1, label: "Ours ($V^1$)",
+         eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k1_geo_ring4}
+      - {key: ours_uniform, group: Ours, style: ours, family: ours, k: 0, label: "Ours (uniform)",
+         eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_uniform_geo_ring4}
+    # Figure 2 (Q25): different V^k for ours AND Huberman (Huberman panel = this ring).
+    allocation_figure: {huberman_ring: 4}
+
+  # ───────────────────────── spheres, doubling ladder (appendix set) ─────────────────────────
+  - id: sphere_doubling
+    name_tex: "unit spheres (doubling ladder)"
+    name_md: "sphere_iso (f64, V^4)"
+    star: false
+    appendix_only: true
+    mesh_root: TrainData/Sphere/mesh_multilevel_iso
+    num_sources: 4
+    expected_shapes: 20
+    shapes_tex: "the 20 held-out spheres"
+    gt_tex: "the analytic great-circle distance"
+    primary_eval: sphere/mesh_multilevel_iso_f64_k4/sphere_iso_mm_80_f64_k4_geo_ring4_f32c
+    main_rows: [fmm, heat, vtp, ours, ours_f32]
+    rows:
+      - {key: fmm,  group: Classical, style: fmm,  source: primary, label: "FMM"}
+      - {key: heat, group: Classical, style: heat, source: primary, label: "Heat method"}
+      - {key: vtp,  group: Classical, style: vtp,  source: primary, label: "Exact polyhedral"}
+      - {key: ours, group: Ours, style: ours, family: ours, k: 4, source: primary, label: "Ours ($V^4$, float64 pipeline)"}
+      # float32 control of the dtype experiment: evaluated on levels 9-16 only so far. Levels
+      # 2-8 print `--` and fill in by themselves once that eval exists (user 2026-11-17).
+      - {key: ours_f32, group: Ours, style: ours, family: ours, k: 4, label: "Ours ($V^4$, float32 pipeline)",
+         eval_dir: sphere/mesh_multilevel_iso_f32_k4/sphere_iso_mm_80_f32_k4_geo_ring4}
+
+  # ───────────────────────── TOSCA* (preliminary — Q10/Q11/Q16) ─────────────────────────
+  - id: tosca
+    name_tex: "TOSCA"
+    name_md: "TOSCA mesh-vertex (clrf v2, r1min)"
+    star: true                         # captions + rows carry '*', footnote "in progress"
+    per_animal: true
+    error_bars: false                  # shapes differ in size: std across shapes > mean
+    mesh_root: TrainData/TOSCA/mesh_multilevel_subset_cascade_ladder_rf_v2
+    num_sources: 4
+    expected_shapes: auto              # = every shape present in the eval tree
+    shapes_tex: "the evaluated TOSCA shapes"
+    gt_tex: "exact polyhedral distances computed on the finest ($\\sim$2M-vertex) mesh of each shape"
+    primary_eval: subdivide_mesh/tosca_mm_clrf_v2_84_mmp_r1min_geo_ring4
+    main_huberman: hub_tosca
+    main_rows: [fmm, heat, vtp, MAIN_HUBERMAN, ours]
+    rows:
+      - {key: fmm,  group: Classical, style: fmm,  source: primary, label: "FMM"}
+      - {key: heat, group: Classical, style: heat, source: primary, label: "Heat method"}
+      - {key: vtp,  group: Classical, style: vtp,  source: primary, label: "Exact polyhedral"}
+      - {key: hub_tosca, group: "Learned baseline", style: huberman, family: huberman, show_when_empty: true,
+         label: "Huberman et al.$^\\dagger$", eval_dir: null}       # Q11: later
+      - {key: ours, group: Ours, style: ours, family: ours, source: primary, label: "Ours"}
+
+# Float64-vs-float32 table (user 2026-11-17): the listed rows of `dataset` side by side
+# (MAE + L-inf per level + their ratio), placed right after the order table of `after`.
+precision_table:
+  dataset: sphere_doubling
+  rows: [ours, ours_f32]
+  ratio_label: "float32 / float64"
+  after: sphere
+  place: main
+
+# Which dataset feeds each main figure (Q21/Q25).
+figures:
+  sphere_convergence: {dataset: sphere}
+  allocation:         {dataset: sphere}
+  datasize:           {levels: [1], also_macro: true}
+  tosca_convergence:  {dataset: tosca}
+
+# ───────────────────────── trained models (model-parameter table) ─────────────────────────
+# One row per CONFIGURATION (user 2026-11-24). Every number in the table is measured by
+# scripts/sphere_mesh/iso_log/tables/collect_models.py from the checkpoint itself (the
+# network is rebuilt through ModelHandler and its parameters are counted); nothing is
+# copied from comments. `result: {dataset, row}` links the row to its propagation results.
+# `trials_glob` = a family of dataset-size-sweep trials shown as ONE row.
+# `report_only: true` rows appear in the experiments report but never in the paper output.
+models_cache: report_presentation/paper_generated/.cache/models_data.json
+models:
+  - {key: ours_k4, group: "Ours (transformer)", label: "Ours, $V^4$",
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_geo_ring4.yaml,
+     result: {dataset: sphere, row: ours_k4}}
+  - {key: ours_k2, group: "Ours (transformer)", label: "Ours, $V^2$",
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k2_geo_ring4.yaml,
+     result: {dataset: sphere, row: ours_k2}}
+  - {key: ours_k1, group: "Ours (transformer)", label: "Ours, $V^1$",
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k1_geo_ring4.yaml,
+     result: {dataset: sphere, row: ours_k1}}
+  - {key: ours_uniform, group: "Ours (transformer)", label: "Ours, uniform",
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_uniform_geo_ring4.yaml,
+     result: {dataset: sphere, row: ours_uniform}}
+  - {key: hub_k4_r3, group: "Huberman et al.$^\\dagger$", label: "3-ring, $V^4$ (main baseline)",
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_deep_ring3_f32c.yaml,
+     result: {dataset: sphere, row: hub_k4_r3}}
+  - {key: hub_uni_r3, group: "Huberman et al.$^\\dagger$", label: "3-ring, uniform",
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_uniform_deep_ring3_f32c.yaml,
+     result: {dataset: sphere, row: hub_uni_r3}}
+  - {key: hub_k4_r4, group: "Huberman et al.$^\\dagger$", label: "4-ring, $V^4$",
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_deep_ring4_f32c.yaml,
+     result: {dataset: sphere, row: hub_k4_r4}}
+  - {key: hub_k2_r4, group: "Huberman et al.$^\\dagger$", label: "4-ring, $V^2$",
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k2_deep_ring4_f32c.yaml,
+     result: {dataset: sphere, row: hub_k2_r4}}
+  - {key: hub_k1_r4, group: "Huberman et al.$^\\dagger$", label: "4-ring, $V^1$",
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k1_deep_ring4_f32c.yaml,
+     result: {dataset: sphere, row: hub_k1_r4}}
+  - {key: hub_uni_r4, group: "Huberman et al.$^\\dagger$", label: "4-ring, uniform",
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_uniform_deep_ring4_f32c.yaml,
+     result: {dataset: sphere, row: hub_uni_r4}}
+  # The first ring-4 V^4 run (cut by early stopping at epoch 69). Report only, never in the paper.
+  - {key: hub_k4_r4_earlystop, group: "Huberman et al.$^\\dagger$", label: "4-ring, $V^4$, first run (discarded)",
+     report_only: true, discarded: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_deep_ring4_f32c.yaml,
+     checkpoint: checkpoints/sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring4_f32c_earlystop69,
+     result_eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring4_f32c_earlystop69}
+  - {key: dbl_f64, group: "Doubling ladder (ours)", label: "$V^4$, float64 pipeline",
+     train_config: models/configs/sphere/mesh_multilevel_iso_f64_k4/combined_sphere_iso_mm_80_f64_k4_geo_ring4_f32c.yaml,
+     result: {dataset: sphere_doubling, row: ours}}
+  - {key: dbl_f32, group: "Doubling ladder (ours)", label: "$V^4$, float32 pipeline",
+     train_config: models/configs/sphere/mesh_multilevel_iso_f32_k4/combined_sphere_iso_mm_80_f32_k4_geo_ring4.yaml,
+     result: {dataset: sphere_doubling, row: ours_f32}}
+  - {key: tosca_ours, group: "TOSCA$^*$ (ours)", label: "TOSCA$^*$",
+     train_config: models/configs/subdivide_mesh/v2_mmp_r1min/combined_tosca_mm_clrf_v2_84_mmp_r1min_geo_ring4.yaml,
+     result: {dataset: tosca, row: ours}}
+  - {key: sweep_ours, group: "Dataset-size sweep", label: "Ours, $V^4$, 7 sizes",
+     trials_root: checkpoints/sphere/mesh_multilevel_iso_log/sweep_datasize, trials_glob: "k4_geo_ring4_n*"}
+  - {key: sweep_hub, group: "Dataset-size sweep", label: "Huberman$^\\dagger$ 3-ring, $V^4$, 7 sizes",
+     trials_root: checkpoints/sphere/mesh_multilevel_iso_log/sweep_datasize, trials_glob: "k4_deep_ring3_f32c_n*"}

@@ -875,6 +875,7 @@ def _patch_thumb(ax, cx, cy, unit, rot=None, scale=1.0, drop_frac=0.0, seed=0):
     c = ring == 0
     ax.scatter(X[c], Y[c], s=150, facecolor=GEO_FILL, edgecolor=GEO_EDGE,
                linewidths=1.9, zorder=6)
+    return X, Y
 
 
 def draw_mesh_track_simple():
@@ -1056,14 +1057,20 @@ def _cat_geodesic(faces=1400):
 
 def _draw_real_mesh(ax, cx, cy, V, F, half, rot=None, th=None, ph=None,
                     lw=0.6, fill=FEAT_FILL, edge=FEAT_EDGE, values=None,
-                    cmap="turbo", zorder=2):
+                    cmap="turbo", zorder=2, vrange=None, value_edge="none",
+                    marks=None):
     """Painter-sorted, Lambert-shaded render of a real mesh.  `half` is the
-    half-extent of the LARGER screen dimension.  Returns the projected (X, Y)."""
-    P = np.asarray(V, float)
-    P = P - P.mean(0)
+    half-extent of the LARGER screen dimension.  Returns the projected (X, Y).
+    `values` (per vertex) colour the faces over `vrange` (default: own min/max)
+    with `value_edge` wireframe; `marks` (M,3) world points are drawn as dots
+    when not occluded by the mesh."""
+    V = np.asarray(V, float)
+    mu = V.mean(0)
+    P = V - mu
     if rot is not None:
         P = P @ rot.T
-    P = P / np.abs(P).max()
+    norm = np.abs(P).max()
+    P = P / norm
     u, w, d = _axon(P, th, ph)
     s = half / max(np.abs(u).max(), np.abs(w).max())
     X, Y = cx + u * s, cy + w * s
@@ -1075,14 +1082,38 @@ def _draw_real_mesh(ax, cx, cy, V, F, half, rot=None, th=None, ph=None,
     shade = 0.72 + 0.32 * np.abs(n @ light)
     if values is not None:
         v = values[Fo].mean(1)
-        v = (v - v.min()) / max(float(v.max() - v.min()), 1e-12)
+        lo, hi = (v.min(), v.max()) if vrange is None else vrange
+        v = np.clip((v - lo) / max(float(hi - lo), 1e-12), 0, 1)
         cols = np.clip(plt.get_cmap(cmap)(v)[:, :3] * (0.80 + 0.20 * shade[:, None]), 0, 1)
-        edge = "none"
+        edge = value_edge
     else:
         cols = np.clip(np.array(to_rgb(fill))[None] * shade[:, None], 0, 1)
     ax.add_collection(PolyCollection(np.stack([X[Fo], Y[Fo]], axis=-1),
                                      facecolors=cols, edgecolors=edge,
                                      linewidths=lw, zorder=zorder))
+
+    if marks is not None:
+        M = (np.atleast_2d(marks) - mu)
+        if rot is not None:
+            M = M @ rot.T
+        mu_, mw, md = _axon(M / norm, th, ph)
+        mx, my = cx + mu_ * s, cy + mw * s
+        tri = np.stack([X[F], Y[F]], axis=-1)                     # (T,3,2)
+        for px, py, pd in zip(mx, my, md):
+            # screen-space barycentrics -> depth of the front-most covering face
+            a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
+            den = (b[:, 1] - c[:, 1]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 1] - c[:, 1])
+            den = np.where(np.abs(den) < 1e-15, np.nan, den)
+            l1 = ((b[:, 1] - c[:, 1]) * (px - c[:, 0]) + (c[:, 0] - b[:, 0]) * (py - c[:, 1])) / den
+            l2 = ((c[:, 1] - a[:, 1]) * (px - c[:, 0]) + (a[:, 0] - c[:, 0]) * (py - c[:, 1])) / den
+            l3 = 1 - l1 - l2
+            inside = (l1 >= -1e-6) & (l2 >= -1e-6) & (l3 >= -1e-6)
+            if inside.any():
+                dz = (l1 * d[F[:, 0]] + l2 * d[F[:, 1]] + l3 * d[F[:, 2]])[inside]
+                if pd > np.nanmin(dz) + 0.05:
+                    continue                                       # hidden behind the mesh
+            ax.scatter([px], [py], s=55, facecolor="white", edgecolor="black",
+                       linewidths=1.3, zorder=zorder + 5)
     return X, Y
 
 
@@ -1188,6 +1219,416 @@ def draw_dataset_creation():
     fig.savefig(out, dpi=200, facecolor="white")
     plt.close(fig)
     print(f"Saved {out}")
+
+
+# ── standalone icons of the dataset-creation figure (DIY diagrams) ────
+_ASSET_DIR = "/home/rotem.shezaf/RaDe-GS/models/diagram_assets"
+_ASSET_IN_PER_UNIT = 16 / 26.95      # same physical scale as GeodesicDataset_creation.png
+
+
+def _save_asset(name, draw, margin=0.15, tight=False):
+    """Draw one icon at the origin, crop to its extent, save transparent PNG+SVG.
+    `draw(ax)` returns the screen (X, Y) of everything it drew; `tight` also
+    grows the crop to any text that sticks out of that extent."""
+    import os
+    fig = plt.figure()
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.axis("off")
+    X, Y = draw(ax)
+    x0, x1 = float(np.min(X)) - margin, float(np.max(X)) + margin
+    y0, y1 = float(np.min(Y)) - margin, float(np.max(Y)) + margin
+    ax.set_xlim(x0, x1)
+    ax.set_ylim(y0, y1)
+    fig.set_size_inches((x1 - x0) * _ASSET_IN_PER_UNIT, (y1 - y0) * _ASSET_IN_PER_UNIT)
+    os.makedirs(_ASSET_DIR, exist_ok=True)
+    for ext in ("png", "svg"):
+        fig.savefig(f"{_ASSET_DIR}/{name}.{ext}", dpi=600, transparent=True,
+                    **(dict(bbox_inches="tight", pad_inches=0.03) if tight else {}))
+    plt.close(fig)
+    print(f"Saved {name}.png/.svg")
+    return name
+
+
+def _gdist(V, F, src):
+    import gdist
+    return gdist.compute_gdist(np.ascontiguousarray(V, np.float64),
+                               np.ascontiguousarray(F, np.int32),
+                               source_indices=np.asarray(src, np.int32))
+
+
+def _fps_sources(V, F, k=5):
+    """Geodesic farthest-point sampling (exact gdist), seeded at the vertex
+    farthest from the centroid."""
+    src = [int(np.argmax(np.linalg.norm(V - V.mean(0), axis=1)))]
+    d = _gdist(V, F, src[:1])
+    for _ in range(k - 1):
+        src.append(int(np.argmax(d)))
+        d = np.minimum(d, _gdist(V, F, src[-1:]))
+    return np.array(src)
+
+
+def _transfer_to_level(Vf, Ff, gf, Vc):
+    """Closest point on the finest surface -> barycentric interpolation of gf."""
+    import trimesh
+    fine = trimesh.Trimesh(Vf, Ff, process=False)
+    closest, _, tid = fine.nearest.on_surface(Vc)
+    bary = trimesh.triangles.points_to_barycentric(Vf[Ff[tid]], closest)
+    return (bary * gf[Ff[tid]]).sum(1)
+
+
+def _geodesic_heatmap_assets(k=5):
+    """Finest level: FPS k sources + exact geodesic (distance to the nearest
+    source); coarser levels get it by barycentric transfer.  Wireframe heatmap,
+    sources as white dots, one shared colour range per shape."""
+    import trimesh
+    saved = []
+    wire = (0.10, 0.14, 0.16, 0.45)
+    cat = dict(rot=_CAT_ROT, th=30, ph=22)
+    shapes = (
+        ("tosca_cat0_geo", 1.5, cat, 0.15,
+         [("fine_level", _cat_mesh(1900), 0.3),
+          ("coarse_1_f1100", _cat_mesh(1100), 0.4),
+          ("coarse_2_f700", _cat_mesh(700), 0.45),
+          ("coarse_3_f450", _cat_mesh(450), 0.5),
+          ("coarse_4_f250", _cat_mesh(250), 0.55)]),
+        ("sphere_geo", 1.0, {}, 0.15,
+         [(l, _sphere_level(l), w) for l, w in
+          (("level_8_v379", 0.45), ("level_10_v166", 0.6), ("level_12_v73", 0.75),
+           ("level_14_v32", 0.85), ("level_16_v14", 0.9))]),
+    )
+    for prefix, half, view, margin, levels in shapes:
+        (_, (Vf, Ff), _) = levels[0]
+        src = _fps_sources(Vf, Ff, k)
+        gf = _gdist(Vf, Ff, src)
+        assert np.isfinite(gf).all(), f"{prefix}: unreachable vertices on finest level"
+        S = Vf[src]
+        vrange = (0.0, float(gf.max()))
+        for name, (V, F), lw in levels:
+            g = gf if V is Vf else _transfer_to_level(Vf, Ff, gf, V)
+            marks = S if V is Vf else trimesh.Trimesh(V, F, process=False).nearest.on_surface(S)[0]
+            if prefix == "sphere_geo":      # check against the analytic great-circle distance
+                ana = np.arccos(np.clip((V / np.linalg.norm(V, axis=1, keepdims=True))
+                                        @ (S / np.linalg.norm(S, axis=1, keepdims=True)).T,
+                                        -1, 1)).min(1)
+                print(f"  {name}: max |geo - analytic| = {np.abs(g - ana).max():.4f} "
+                      f"(max d = {ana.max():.3f})")
+            saved.append(_save_asset(
+                f"{prefix}_{name}",
+                lambda ax, V=V, F=F, g=g, m=marks, w=lw: _draw_real_mesh(
+                    ax, 0, 0, V, F, half, lw=w, values=g, vrange=vrange,
+                    value_edge=wire, marks=m, **view),
+                margin=margin))
+
+    def cbar(ax):
+        grad = np.linspace(0, 1, 256)[None]
+        ax.imshow(grad, cmap="turbo", extent=(0, 3, 0, 0.18), aspect="auto")
+        ax.text(0, -0.12, "0", fontsize=11, fontfamily=FONT, ha="center", va="top")
+        ax.text(3, -0.12, "max", fontsize=11, fontfamily=FONT, ha="center", va="top")
+        ax.text(1.5, 0.30, "geodesic distance", fontsize=11,
+                fontfamily=FONT, ha="center", va="bottom")
+        return np.array([-0.25, 3.4]), np.array([-0.4, 0.55])
+    saved.append(_save_asset("colorbar_turbo_geodesic", cbar, margin=0.0))
+    return saved
+
+
+# ── per-patch processing steps (the training_patch lattice, R=2) ──────
+_AX_COLS = ("#C62828", "#2E7D32", "#1A237E")          # PC1/x, PC2/y, PC3/z
+_PATCH_SOURCE = np.array([-7.0, -3.5, 0.0])          # far-away source -> d_source
+
+
+def _patch_lattice(R=2):
+    lx, ly, ring, tris = _hex_lattice(R)
+    return lx, ly, ring, tris, np.column_stack([lx, ly, _patch_height(lx, ly)])
+
+
+def _proj(P, unit):
+    u, w, _ = _axon(P)
+    return u * unit, w * unit
+
+
+def _dots(ax, X, Y, m, face=FEAT_FILL, edge=FEAT_EDGE, s=46, lw=1.1, z=5, **kw):
+    if np.any(m):
+        ax.scatter(X[m], Y[m], s=s, facecolor=face, edgecolor=edge,
+                   linewidths=lw, zorder=z, **kw)
+
+
+def _center_dot(ax, X, Y, ring):
+    c = ring == 0
+    ax.scatter(X[c], Y[c], s=150, facecolor=GEO_FILL, edgecolor=GEO_EDGE,
+               linewidths=1.9, zorder=6)
+
+
+def _tag(ax, x, y, text, color="black", size=11, ha="center", va="center", **kw):
+    ax.text(x, y, text, fontsize=size, fontfamily=FONT, fontweight="bold",
+            color=color, ha=ha, va=va, zorder=9,
+            bbox=dict(facecolor="white", edgecolor="none", alpha=0.85, pad=1.2), **kw)
+
+
+def _tip_tag(ax, tip, text, color, size=11, gap=0.12):
+    """Label just beyond an arrow tip, anchored away from the arrow."""
+    d = np.array(tip) / (np.linalg.norm(tip) + 1e-9)
+    ha = "left" if d[0] > 0.35 else "right" if d[0] < -0.35 else "center"
+    va = "bottom" if d[1] > 0.35 else "top" if d[1] < -0.35 else "center"
+    _tag(ax, tip[0] + gap * d[0], tip[1] + gap * d[1], text, color=color,
+         size=size, ha=ha, va=va)
+
+
+def _arrow3(ax, a, b, unit, color, lw=2.2):
+    (x1, x2), (y1, y2) = _proj(np.array([a, b]), unit)
+    ax.annotate("", xy=(x2, y2), xytext=(x1, y1), zorder=8,
+                arrowprops=dict(arrowstyle="-|>", color=color, lw=lw,
+                                shrinkA=0, shrinkB=0, mutation_scale=13))
+    return x2, y2
+
+
+def _surface_curve(fn_xy, unit):
+    """Lift a (x, y) curve onto the patch height field and project it."""
+    x, y = fn_xy
+    return _proj(np.column_stack([x, y, _patch_height(x, y)]), unit)
+
+
+def _patch_step_assets(unit=0.66):
+    """Images of the per-patch steps: geodesic from center, PCA before/after,
+    Stage-1 / Stage-2 normalization and r1_min dropout.  Each is saved plain
+    and `_labeled`."""
+    from matplotlib.path import Path as MPath
+    from scipy.spatial import ConvexHull
+    lx, ly, ring, tris, P = _patch_lattice(2)
+    nb = ring > 0
+    d_src = np.linalg.norm(P - _PATCH_SOURCE, axis=1)          # geodesic from the source
+    E = np.vstack([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
+    e_mean = float(np.linalg.norm(P[E[:, 0]] - P[E[:, 1]], axis=1).mean())
+    cmap = plt.get_cmap("turbo")
+    saved = []
+
+    def shade(ax, Q, lw=0.7):
+        X, Y = _proj(Q, unit)
+        _shade_faces(ax, X, Y, Q, tris, lw=lw)
+        return X, Y
+
+    # 1. geodesic from the center to every neighbor ------------------
+    def geo_center(ax, labeled):
+        X, Y = shade(ax, P)
+        t = np.linspace(0, 1, 50)
+        for i in np.where(nb)[0]:
+            cx_, cy_ = _surface_curve((lx[i] * t, ly[i] * t), unit)
+            ax.plot(cx_, cy_, color=GEO_EDGE, lw=1.8, solid_capstyle="round", zorder=4)
+        _dots(ax, X, Y, nb)
+        _center_dot(ax, X, Y, ring)
+        if labeled:
+            i = int(np.argmin((lx - 2.0) ** 2 + (ly - 0.0) ** 2))
+            mx, my = _surface_curve((np.array([lx[i] * 0.55]), np.array([ly[i] * 0.55])), unit)
+            _tag(ax, mx[0], my[0] - 0.28, "g_center", color=GEO_EDGE)
+            c = ring == 0
+            _tag(ax, X[c][0] - 0.35, Y[c][0] + 0.32, "v", color=GEO_EDGE, size=13)
+        return X, Y
+
+    # 2/3. PCA canonical rotation -------------------------------------
+    rot = _rot3(yaw=60, pitch=-45, roll=30)              # ~47 deg tilt, all PCs visible
+    Pr = (P - P.mean(0)) @ rot.T
+    lam, V = np.linalg.eigh(np.cov(Pr.T))
+    V = V[:, np.argsort(lam)[::-1]]                   # columns = PC1, PC2, PC3
+    for k in range(3):                                # draw each PC toward the viewer / up
+        u_, w_, dz = _axon(V[:, k][None] * 1.0)
+        if (k == 2 and w_[0] < 0) or (k < 2 and u_[0] + w_[0] < 0):
+            V[:, k] *= -1
+    Pa = Pr @ V                                       # aligned: PC1->x, PC2->y, PC3->z
+    if np.linalg.det(V) < 0:
+        Pa[:, 2] *= -1
+    lens = (2.0, 1.5, 1.1)
+
+    def pca(ax, Q, axes, names, labeled):
+        X, Y = shade(ax, Q)
+        _dots(ax, X, Y, nb)
+        _center_dot(ax, X, Y, ring)
+        tips = []
+        for k in range(3):
+            tip = _arrow3(ax, np.zeros(3), axes[k] * lens[k], unit, _AX_COLS[k])
+            tips.append(tip)
+            if labeled:
+                _tip_tag(ax, tip, names[k], _AX_COLS[k], size=10.5)
+        T = np.array(tips)
+        return np.r_[X, T[:, 0]], np.r_[Y, T[:, 1]]
+
+    # 4. dropout with the r1_min rule (drop only d_source > r1_min) ----
+    r1_min = float(d_src[ring == 1].min())
+    protected = nb & (d_src <= r1_min)
+    eligible = np.where(nb & (d_src > r1_min))[0]
+    dropped = np.zeros(len(P), bool)
+    dropped[np.random.default_rng(3).choice(eligible, size=len(eligible) // 2,
+                                            replace=False)] = True
+    kept = nb & ~protected & ~dropped
+
+    def iso_line(ax, level):
+        """d_source == level on the surface, clipped to the patch hull."""
+        gx, gy = np.meshgrid(np.linspace(-2.2, 2.2, 400), np.linspace(-2.0, 2.0, 400))
+        gd = np.linalg.norm(np.stack([gx, gy, _patch_height(gx, gy)], -1) - _PATCH_SOURCE, axis=-1)
+        cs = plt.figure().add_subplot().contour(gx, gy, gd, levels=[level])
+        segs = cs.allsegs[0]
+        plt.close(cs.axes.figure)
+        hull = MPath(np.column_stack([lx, ly])[ConvexHull(np.column_stack([lx, ly])).vertices])
+        for seg in segs:
+            seg = seg[hull.contains_points(seg)]
+            if len(seg) > 1:
+                cx_, cy_ = _surface_curve((seg[:, 0], seg[:, 1]), unit)
+                ax.plot(cx_, cy_, color="#2E7D32", lw=1.8, ls=(0, (4, 2.5)), zorder=4)
+                yield cx_, cy_
+
+    def dropout(ax, labeled):
+        X, Y = shade(ax, P)
+        lines = list(iso_line(ax, r1_min))
+        _dots(ax, X, Y, kept)
+        _dots(ax, X, Y, dropped, face="white", edge="#B0BEC5")
+        _dots(ax, X, Y, protected, face="#C8E6C9", edge="#2E7D32", lw=1.6)
+        _center_dot(ax, X, Y, ring)
+        if labeled:
+            j = np.where(protected)[0][np.argmin(X[protected])]
+            _tag(ax, X[j] - 0.55, Y[j] - 0.05, "kept\n(≤ r1_min)", color="#2E7D32", size=9.5)
+            j = np.where(dropped)[0][np.argmax(X[dropped])]
+            _tag(ax, X[j] + 0.62, Y[j], "dropped", color=GREY, size=9.5)
+            if lines:
+                cx_, cy_ = lines[0]
+                k = int(np.argmax(cy_))
+                _tag(ax, cx_[k] + 0.15, cy_[k] + 0.25, "d_source = r1_min",
+                     color="#2E7D32", size=9.5)
+        return X, Y
+
+    # 5/6. normalization ----------------------------------------------
+    d1 = (d_src - d_src[nb].min()) / e_mean               # Stage 1: shift + mean-edge scale
+    d2 = d1 / d1[nb].max()                                  # Stage 2: / max distance -> [0, 1]
+
+    def colored(ax, Q, vals):
+        X, Y = shade(ax, Q)
+        m = np.where(nb)[0]
+        ax.scatter(X[m], Y[m], s=52, c=cmap(vals[m]), edgecolors="black",
+                   linewidths=0.8, zorder=5)
+        _center_dot(ax, X, Y, ring)
+        return X, Y
+
+    def stage1(ax, labeled):
+        X, Y = colored(ax, P, d1 / d1[nb].max())
+        # scale bar: one mean edge length, drawn along the screen x axis (exact length)
+        bx0, by = X.min() + 0.05, Y.min() - 0.35
+        bl = e_mean * unit
+        ax.plot([bx0, bx0 + bl], [by, by], color="black", lw=2.0, zorder=6,
+                solid_capstyle="butt")
+        for xx in (bx0, bx0 + bl):
+            ax.plot([xx, xx], [by - 0.07, by + 0.07], color="black", lw=2.0, zorder=6)
+        if labeled:
+            ax.text(bx0 + bl + 0.12, by, "1 = mean edge length", fontsize=9.5,
+                    fontfamily=FONT, va="center", ha="left")
+            j = np.where(nb)[0][np.argmin(d1[nb])]
+            _tag(ax, X[j] - 0.2, Y[j] - 0.12, "0  (min_input)", size=9.5, ha="right", va="top")
+        return np.r_[X, bx0, bx0 + bl], np.r_[Y, by - 0.1, by]
+
+    s2 = 1.0 / (d1[nb].max() * e_mean)                      # xyz: / e_mean, / max_dist
+    P2 = (P - P[nb].mean(0)) * s2
+    u2 = unit / s2 * 0.5                                    # draw the normalized patch at a legible size
+
+    def stage2(ax, labeled):
+        X, Y = shade_scaled(ax, P2, u2)
+        m = np.where(nb)[0]
+        ax.scatter(X[m], Y[m], s=52, c=cmap(d2[m]), edgecolors="black",
+                   linewidths=0.8, zorder=5)
+        _center_dot(ax, X, Y, ring)
+        # dashed [-1, 1]^3 box + unit axes at the origin (= neighbor mean)
+        cube = np.array([[i, j, k] for i in (-1, 1) for j in (-1, 1) for k in (-1, 1)], float)
+        cu, cw = _proj(cube, u2)
+        for a in range(8):
+            for b in range(a + 1, 8):
+                if np.sum(cube[a] != cube[b]) == 1:
+                    ax.plot([cu[a], cu[b]], [cw[a], cw[b]], color="#90A4AE", lw=1.0,
+                            ls=(0, (3, 2.5)), zorder=1)
+        for k, nm in enumerate(("x", "y", "z")):
+            tip = _arrow3(ax, np.zeros(3), np.eye(3)[k], u2, _AX_COLS[k], lw=1.8)
+            if labeled:
+                _tip_tag(ax, tip, nm, _AX_COLS[k], size=10)
+        if labeled:
+            j0 = np.where(nb)[0][np.argmin(d2[nb])]
+            j1 = np.where(nb)[0][np.argmax(d2[nb])]
+            _tag(ax, X[j0] - 0.12, Y[j0] - 0.08, "0", size=9.5, ha="right", va="top")
+            _tag(ax, X[j1] + 0.12, Y[j1] + 0.08, "1", size=9.5, ha="left", va="bottom")
+            _tag(ax, cu.max() - 0.15, cw.min() + 0.1, "[−1, 1]³", color=GREY, size=9.5)
+        return np.r_[X, cu], np.r_[Y, cw]
+
+    def shade_scaled(ax, Q, u):
+        X, Y = _proj(Q, u)
+        _shade_faces(ax, X, Y, Q, tris, lw=0.7)
+        return X, Y
+
+    jobs = (
+        ("patch_geodesic_from_center", geo_center),
+        ("patch_pca_before", lambda ax, l: pca(ax, Pr, V.T, ("PC1", "PC2", "PC3"), l)),
+        ("patch_pca_after", lambda ax, l: pca(ax, Pa, np.eye(3), ("x = PC1", "y = PC2", "z = PC3"), l)),
+        ("patch_norm_stage1", stage1),
+        ("patch_norm_stage2", stage2),
+        ("patch_dropout_r1min", dropout),
+    )
+    for name, fn in jobs:
+        for labeled in (False, True):
+            saved.append(_save_asset(name + ("_labeled" if labeled else ""),
+                                     lambda ax, f=fn, l=labeled: f(ax, l), tight=True))
+
+    def cbar(ax):
+        grad = np.linspace(0, 1, 256)[None]
+        ax.imshow(grad, cmap="turbo", extent=(0, 3, 0, 0.18), aspect="auto")
+        ax.text(0, -0.12, "0", fontsize=11, fontfamily=FONT, ha="center", va="top")
+        ax.text(3, -0.12, "1", fontsize=11, fontfamily=FONT, ha="center", va="top")
+        ax.text(1.5, 0.30, "normalized d_source", fontsize=11,
+                fontfamily=FONT, ha="center", va="bottom")
+        return np.array([-0.25, 3.25]), np.array([-0.4, 0.55])
+    saved.append(_save_asset("colorbar_turbo_dsource_normalized", cbar, margin=0.0))
+    return saved
+
+
+def draw_dataset_assets():
+    """Every icon of the dataset-creation figure as its own image, so the
+    diagram can be rebuilt by hand (PowerPoint / draw.io / Inkscape)."""
+    saved = []
+
+    def sphere_pts(ax, r=0.95):
+        _draw_sphere_points(ax, 0, 0, r, _sphere_level("level_11_v110")[0])
+        return np.array([-r, r]), np.array([-r, r])
+    saved.append(_save_asset("sphere_isotropic_vertices_v110", sphere_pts))
+
+    # coarse enough that triangle edges stay readable at icon size
+    for level, lw in (("level_16_v14", 0.9), ("level_14_v32", 0.85),
+                      ("level_12_v73", 0.75), ("level_10_v166", 0.6),
+                      ("level_8_v379", 0.45)):
+        saved.append(_save_asset(
+            f"sphere_{level}",
+            lambda ax, l=level, w=lw: _draw_real_mesh(ax, 0, 0, *_sphere_level(l), 1.0, lw=w),
+            margin=0.03))
+
+    cat = dict(rot=_CAT_ROT, th=30, ph=22)
+    for name, V_F, lw in (
+            ("tosca_cat0_raw_scan", _cat_mesh(350, raw=True), 0.5),
+            ("tosca_cat0_fine_level", _cat_mesh(1900), 0.3),
+            ("tosca_cat0_coarse_1_f1100", _cat_mesh(1100), 0.4),
+            ("tosca_cat0_coarse_2_f700", _cat_mesh(700), 0.45),
+            ("tosca_cat0_coarse_3_f450", _cat_mesh(450), 0.5),
+            ("tosca_cat0_coarse_4_f250", _cat_mesh(250), 0.55)):
+        saved.append(_save_asset(
+            name, lambda ax, vf=V_F, w=lw: _draw_real_mesh(ax, 0, 0, *vf, 1.5, lw=w, **cat),
+            margin=0.03))
+
+    saved.append(_save_asset("training_patch",
+                             lambda ax: _patch_thumb(ax, 0, 0, 0.66)))
+    saved += _geodesic_heatmap_assets()
+    saved += _patch_step_assets()
+
+    with open(f"{_ASSET_DIR}/README.md", "w") as f:
+        f.write("# Dataset-creation diagram assets\n\n"
+                "Transparent, tightly cropped icons (PNG @600 dpi + SVG) of\n"
+                "`models/GeodesicDataset_creation.png`, drawn at the same physical\n"
+                "scale. Regenerate: `python models/generate_architecture_diagrams.py assets`\n"
+                "(run from the repo root).\n\n"
+                "Sources: sphere = `TrainData/Sphere/mesh_multilevel_iso_log/sphere0`;\n"
+                "cat = `TrainData/TOSCA/matlab/low_res/cat0` (raw) and\n"
+                "`TrainData/TOSCA/mesh_multilevel/cat0/level_6_v3465`, quadric-decimated\n"
+                "to the face count in the name (`f<N>`) so edges stay legible.\n\n"
+                + "".join(f"- `{n}`\n" for n in saved))
+    print(f"Saved {len(saved)} assets to {_ASSET_DIR}")
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -1424,11 +1865,13 @@ if __name__ == "__main__":
     import sys
     which = sys.argv[1] if len(sys.argv) > 1 else "all"
     if which not in ("all", "mesh", "mesh_simple", "dataset", "pipeline",
-                     "encoder_only", "enc_dec", "deep_solver"):
+                     "encoder_only", "enc_dec", "deep_solver", "assets"):
         raise SystemExit("usage: generate_architecture_diagrams.py [all|mesh|"
-                         "mesh_simple|dataset|pipeline|encoder_only|enc_dec|deep_solver]")
+                         "mesh_simple|dataset|pipeline|encoder_only|enc_dec|deep_solver|assets]")
     if which in ("all", "dataset"):
         draw_dataset_creation()
+    if which in ("all", "assets"):
+        draw_dataset_assets()
     if which in ("all", "pipeline"):
         draw_full_pipeline()
     if which in ("all", "mesh_simple"):

@@ -200,6 +200,49 @@ num_sources 1) + four 2-layer ring-4 f32c trainings. See
 Validation reuses `validate_spheres_tmux.sh --root .../mesh_multilevel_iso_log
 --ring_sizes`, `patches/validate_dataset.py`, `iso/check_proportionality.py`.
 
+**ICML experiments (2026-11-16, `plans/plan_sphere_icml_experiments_2026-11-16.md`)** —
+registry + tables mirror in [sphere_mesh/iso_log/EXPERIMENTS.md](sphere_mesh/iso_log/EXPERIMENTS.md).
+
+| Script | Purpose |
+|---|---|
+| `iso_log/train/train_and_eval_chain.sh --variant <v> --model <m> [--no_floor_too]` | train → FM eval (floors) → FM eval `--no_floor`, INSIDE an existing GPU allocation (no srun) |
+| `iso_log/eval/eval_checkpoint_fleet.py` | FM-evaluate any checkpoint on spheres 80–99 × 16 levels (resumable; shares the allocation's GPU) |
+| `iso_log/sweep/{sweep_datasize.yaml,run_datasize_trial.py,launch_agent.sh,agent_after_chain.sh}` | W&B dataset-size sweep (transformer + Huberman × 7 sizes; fixed shared val, nested subsets, fixed step budget; trains then FM-evals each trial) |
+| `iso_log/tables/make_icml_tables.py` + `experiments.yaml` | ICML tables → `report_presentation/icml_tables/*.tex` + Markdown block in `EXPERIMENTS.md`; pending cells `--` |
+
+**Paper output + reruns (2026-11-17, `plans/plan_geodesic_paper_report_skill_2026-11-17.md`):**
+`python ~/.claude/skills/geodesic-paper-report/scripts/paper_report.py --stage coverage|generate|publish|all [--dry_run]`
+(registry `report_presentation/paper_registry.yaml`; also run by `tables/refresh_reports.py`).
+`iso_log/train/run_chains_seq.sh [--after <chain_log>] --tag rerun k4:deep_ring4_f32c k2:deep_ring4_f32c`
+runs several train+eval chains one after another inside one host allocation (Huberman reruns
+with early stopping off). Sweep Huberman trials now use ring 3 and no early stopping
+(`sweep/run_datasize_trial.py`).
+
+**Report + analysis (2026-11-24, `plans/plan_sphere_experiments_report_2026-11-24.md`):**
+
+| Script | Purpose |
+|---|---|
+| `iso_log/tables/collect_models.py` | VERIFIED facts of every model in the registry `models:` list — rebuilds each network through `ModelHandler`, counts parameters, asserts `params + saved buffers == checkpoint elements`, reads epochs / best val from the checkpoint and time / early stopping from `train.log` → cached JSON (imports torch: run as its own process) |
+| `iso_log/analysis/precision_limit.py` + `.yaml` | attainable-order formula + Appendix-B error-model check on the curves listed in the YAML (add a curve = add a range): plug-in, assumptions, common ε, joint fits, sub-ranges, float16/float64 + planned-ladder forecasts → tables, figures, `numbers_pl.tex` |
+| `iso_log/report/build_experiments_report.py` | builds `report_presentation/experiments_report_2026-11-24/report.pdf` (macros + tables from the results, then tectonic) |
+
+**Gotcha — `snode` inside tmux** prints colour codes between the fields; a script that
+regex-parses it must call `TERM=dumb snode` and strip ANSI codes (the watchdog did not, and
+reported "no node available" for an hour, 2026-11-17).
+
+**Gotcha — `fourgpu` QOS:** the account may hold at most **4 GPUs at once**
+(`QOSMaxGRESPerUser`). Pattern used here: ONE 1-GPU "host" allocation per node in tmux
+(`icml_host_<node>`: `srun --gres=gpu:1 --cpus-per-task=N --pty bash -l`), and every
+training / eval / sweep agent started inside it with `nohup … &` — the models are small
+and data-loader-bound, so several share a 48 GB GPU.
+
+**Gotcha — preemption:** SLURM runs `preempt/partition_prio`; every gipdeep node also
+belongs to an owner partition (gipmed, dekel, tamar, cath, …) with a higher priority
+tier, so a job in the default `all` partition can be killed at any time (gipdeep10 host,
+2026-11-16). `srun --pty` hosts are not requeued. For multi-day work run
+`sphere_mesh/iso_log/sweep/icml_watchdog.py` (replaces dead hosts, restarts the Huberman
+chains from scratch) and `sweep/run_missing_trials.py` (reruns dead sweep trials).
+
 ---
 
 ## Pipeline Checklist: Adding a New Shape

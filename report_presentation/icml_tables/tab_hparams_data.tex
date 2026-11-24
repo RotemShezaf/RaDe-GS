@@ -1,0 +1,23 @@
+\begin{table}[t]
+\centering
+\caption{Training data (\texttt{sphere\_iso\_log}).}
+\label{tab:hparams_data}
+\begin{small}
+\begin{tabular}{lp{0.62\columnwidth}}
+\toprule
+Surfaces & 100 unit spheres, isotropic force-relaxed triangulations (edge-length CV $<10\%$, min.\ angle $\ge25^\circ$) \\
+Train / held-out & spheres 0--79 / spheres 80--99 \\
+Mesh levels & 16, log-spaced: $V$ = 6800, 4502, 2981, 1973, 1306, 865, 573, 379, 251, 166, 110, 73, 48, 32, 21, 14 \\
+Ground truth & analytic great-circle distance $\arccos(u\cdot v)$, float64 \\
+Sources per (sphere, level) & 1 per patch-generation iteration (farthest-point sampled pool of 128) \\
+Targets per iteration & 20 \\
+Examples & $\approx 8.0\times10^6$ per ring (7,998,400 for $V^4$) \\
+Allocation across levels & $\propto V^{k}$, $k\in\{0,1,2,4\}$ (uniform, $V^1$, $V^2$, $V^4$); no floor \\
+Neighbourhood & mesh $k$-ring; neighbours ranked by exact (MMP) geodesic distance from the centre \\
+Stored / model neighbour cap & ring 3: 44 / 35; ring 4: 72 / 60 \\
+Normalization & two-stage: shift by the minimum visited distance and scale by the mean edge length; then per-patch centring and max-radius scaling; canonical (PCA) rotation \\
+Precision & float64 patches, labels and normalization \\
+\bottomrule
+\end{tabular}
+\end{small}
+\end{table}

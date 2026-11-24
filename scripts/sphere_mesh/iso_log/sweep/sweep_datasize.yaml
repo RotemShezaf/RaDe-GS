@@ -1,0 +1,28 @@
+# W&B sweep: DATASET-SIZE scaling on sphere_iso_log_mm_80_k4, ring 4 (2026-11-16).
+# plan_sphere_icml_experiments_2026-11-16.md (Q37-Q47).
+#   grid = 2 model families x 7 training-set sizes = 14 runs. (2026-11-17: the deep_solver
+#   family runs at RING 3 with early stopping OFF — see run_datasize_trial.py.)
+#   max_examples = number of TRAINING examples (nested subsets of the fixed train
+#   pool; -1 = the full pool = 6,398,720 = 80% of the 7,998,400-example dataset).
+#   Every run: ONE shared validation set, the SAME optimizer-step budget
+#   (epoch_train_examples = full pool), early stopping as in the base recipe,
+#   then an FM eval on spheres 80..99 x 16 levels (see run_datasize_trial.py).
+# Create:  wandb sweep --project gaussian-patch-transformer scripts/sphere_mesh/iso_log/sweep/sweep_datasize.yaml
+# Agents:  bash scripts/sphere_mesh/iso_log/sweep/launch_agent.sh <SWEEP_ID>   (inside a GPU allocation)
+name: sphere-iso-log-k4-datasize
+project: gaussian-patch-transformer
+program: scripts/sphere_mesh/iso_log/sweep/run_datasize_trial.py
+method: grid
+metric:
+  name: val/mae
+  goal: minimize
+parameters:
+  family:
+    values: [transformer, deep_solver]
+  max_examples:
+    values: [10000, 30000, 100000, 300000, 1000000, 3000000, -1]
+command:
+  - ${env}
+  - python
+  - ${program}
+  - ${args}

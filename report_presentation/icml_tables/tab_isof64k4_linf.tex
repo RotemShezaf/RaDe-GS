@@ -1,0 +1,40 @@
+\begin{table*}[t]
+\centering
+\caption{Maximum error ($L_\infty$) of the geodesic distance on \texttt{sphere\_iso} (doubling ladder) per mesh level (mean $\pm$ std over the 20 held-out spheres; errors in geodesic units on the unit sphere). $V$: vertices, $\bar h$: mean edge length. Each column is scaled by the power of ten in its header row; the best entry per column is in bold. $^\dagger$Our reimplementation of Huberman et al.\ (arXiv:2602.22275), trained on our data. $^\ddagger$Training ended by early stopping at epoch 69 of 200 (rerun pending). Cells marked -- are pending.}
+\label{tab:isof64k4_linf}
+\begin{small}
+\setlength{\tabcolsep}{3pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccccc}
+\toprule
+Level & 2 & 3 & 4 & 5 & 6 & 7 & 8 & 9 \\
+$V$ & 217600 & 108800 & 54400 & 27200 & 13600 & 6800 & 3400 & 1700 \\
+$\bar h$ & 0.008 & 0.012 & 0.016 & 0.023 & 0.033 & 0.047 & 0.066 & 0.093 \\
+scale & $\times10^{-5}$ & $\times10^{-5}$ & $\times10^{-5}$ & $\times10^{-4}$ & $\times10^{-4}$ & $\times10^{-4}$ & $\times10^{-4}$ & $\times10^{-3}$ \\
+\midrule
+FMM & 446{\tiny$\pm$22.5} & 601{\tiny$\pm$29.1} & 777{\tiny$\pm$34.2} & 105{\tiny$\pm$8.01} & 135{\tiny$\pm$6.13} & 179{\tiny$\pm$9.89} & 223{\tiny$\pm$9.95} & 28.4{\tiny$\pm$0.83} \\
+Heat method & 1067{\tiny$\pm$115} & 1141{\tiny$\pm$116} & 1160{\tiny$\pm$122} & 126{\tiny$\pm$17.8} & 131{\tiny$\pm$13.0} & 150{\tiny$\pm$14.0} & 170{\tiny$\pm$13.1} & 20.3{\tiny$\pm$1.83} \\
+Exact polyhedral (VTP) & \textbf{1.31}{\tiny$\pm$0.16} & \textbf{2.69}{\tiny$\pm$0.30} & \textbf{5.27}{\tiny$\pm$0.66} & \textbf{1.09}{\tiny$\pm$0.18} & \textbf{2.11}{\tiny$\pm$0.28} & \textbf{4.19}{\tiny$\pm$0.48} & \textbf{8.73}{\tiny$\pm$1.05} & \textbf{1.68}{\tiny$\pm$0.27} \\
+\addlinespace[2pt]
+Huberman et al.$^\dagger$ & -- & -- & -- & -- & -- & -- & -- & -- \\
+\addlinespace[2pt]
+Ours ($V^4$ data, f64 pipeline) & 16.2{\tiny$\pm$6.80} & 22.5{\tiny$\pm$11.9} & 27.9{\tiny$\pm$7.93} & 4.11{\tiny$\pm$1.38} & 6.61{\tiny$\pm$2.09} & 14.5{\tiny$\pm$7.43} & 51.0{\tiny$\pm$104} & 36.6{\tiny$\pm$40.0} \\
+Ours ($V^4$ data, f32 pipeline) & -- & -- & -- & -- & -- & -- & -- & 35.3{\tiny$\pm$38.9} \\
+\midrule
+Level & 10 & 11 & 12 & 13 & 14 & 15 & 16 &  \\
+$V$ & 850 & 425 & 212 & 108 & 54 & 27 & 14 &  \\
+$\bar h$ & 0.131 & 0.186 & 0.263 & 0.368 & 0.517 & 0.724 & 0.985 &  \\
+scale & $\times10^{-3}$ & $\times10^{-3}$ & $\times10^{-2}$ & $\times10^{-2}$ & $\times10^{-2}$ & $\times10^{-2}$ & $\times10^{-2}$ &  \\
+\midrule
+FMM & 36.9{\tiny$\pm$3.19} & 45.6{\tiny$\pm$3.06} & 5.31{\tiny$\pm$0.58} & 6.72{\tiny$\pm$0.81} & 8.26{\tiny$\pm$0.79} & 7.12{\tiny$\pm$2.07} & \textbf{6.06}{\tiny$\pm$1.01} &  \\
+Heat method & 25.7{\tiny$\pm$2.33} & 33.3{\tiny$\pm$3.07} & 4.61{\tiny$\pm$0.39} & 6.80{\tiny$\pm$0.68} & -- & -- & 19.7{\tiny$\pm$0.98} &  \\
+Exact polyhedral (VTP) & \textbf{3.46}{\tiny$\pm$0.60} & \textbf{6.69}{\tiny$\pm$1.05} & \textbf{1.36}{\tiny$\pm$0.26} & \textbf{2.56}{\tiny$\pm$0.44} & \textbf{4.46}{\tiny$\pm$0.90} & \textbf{7.00}{\tiny$\pm$1.48} & 10.1{\tiny$\pm$5.88} &  \\
+\addlinespace[2pt]
+Huberman et al.$^\dagger$ & -- & -- & -- & -- & -- & -- & -- &  \\
+\addlinespace[2pt]
+Ours ($V^4$ data, f64 pipeline) & 54.3{\tiny$\pm$60.0} & 142{\tiny$\pm$70.2} & 20.7{\tiny$\pm$3.64} & 21.4{\tiny$\pm$2.01} & 21.8{\tiny$\pm$9.27} & 18.2{\tiny$\pm$8.31} & 15.0{\tiny$\pm$12.5} &  \\
+Ours ($V^4$ data, f32 pipeline) & 51.2{\tiny$\pm$56.6} & 134{\tiny$\pm$68.2} & 20.5{\tiny$\pm$3.01} & 22.2{\tiny$\pm$1.77} & 22.0{\tiny$\pm$10.0} & 18.2{\tiny$\pm$8.32} & 15.0{\tiny$\pm$12.5} &  \\
+\bottomrule
+\end{tabular}}
+\end{small}
+\end{table*}

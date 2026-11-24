@@ -1,0 +1,75 @@
+# Registry of the sphere ICML experiments (2026-11-16) — the single source of truth for
+# scripts/sphere_mesh/iso_log/tables/make_icml_tables.py.
+# plan_sphere_icml_experiments_2026-11-16.md. A learned-method row whose eval tree is
+# missing/incomplete is rendered with `--` cells (pending) and filled automatically on the
+# next run of the generator once its 20 x n_levels results exist.
+out_tex: report_presentation/icml_tables
+out_md: scripts/sphere_mesh/iso_log/EXPERIMENTS.md      # block between the TABLES markers
+eval_root: geodesic_propagation/eval_propagation_debug/sphere
+expected_shapes: 20            # sphere80..sphere99 (EVAL-ONLY)
+
+table_sets:
+  - id: isolog
+    caption_name: "\\texttt{sphere\\_iso\\_log}"
+    md_name: "sphere_iso_log (16 log-spaced levels, V = 6800 -> 14)"
+    # report_mesh/metrics.csv of the PRIMARY tree supplies the classical baselines and
+    # the mean edge length per (shape, level).
+    primary_metrics: mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_geo_ring4/report_mesh/metrics.csv
+    baselines: {fmm: "FMM", heat: "Heat method", vtp: "Exact polyhedral (VTP)"}
+    groups:
+      - name: "Learned baseline"
+        rows:
+          # 2026-11-17 (user): the ring-3 V^4 run is the CURRENT Huberman baseline. The ring-4
+          # V^4 run was cut by early stopping at epoch 69/200 (unstable high-LR phase) and is
+          # kept only as a flagged row until its rerun (early stopping off) replaces it.
+          - {key: hub_k4_r3,        label: "Huberman et al.$^\\dagger$ (ring 3, $V^4$ data)",            md: "Huberman et al.† (ring 3, V^4 data) — current baseline", eval_dir: mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring3_f32c}
+          - {key: hub_k4_r3_nf,     label: "\\quad + Alg.~1 (no floors)",                                  md: "  + Alg. 1 (no floors)",                           eval_dir: mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring3_f32c, suffix: _nofloor}
+          - {key: hub_uni_r3,       label: "Huberman et al.$^\\dagger$ (ring 3, uniform data)",          md: "Huberman et al.† (ring 3, uniform data)",        eval_dir: mesh_multilevel_iso_log/sphere_iso_log_mm_80_uniform_deep_ring3_f32c}
+          - {key: hub_uni_r3_nf,    label: "\\quad + Alg.~1 (no floors; paper-style setup)",               md: "  + Alg. 1 (no floors; paper-style setup)",        eval_dir: mesh_multilevel_iso_log/sphere_iso_log_mm_80_uniform_deep_ring3_f32c, suffix: _nofloor}
+          - {key: hub_uni_r4,       label: "Huberman et al.$^\\dagger$ (ring 4, uniform data)",          md: "Huberman et al.† (ring 4, uniform data)",        eval_dir: mesh_multilevel_iso_log/sphere_iso_log_mm_80_uniform_deep_ring4_f32c}
+          - {key: hub_uni_r4_nf,    label: "\\quad + Alg.~1 (no floors)",                                  md: "  + Alg. 1 (no floors)",                           eval_dir: mesh_multilevel_iso_log/sphere_iso_log_mm_80_uniform_deep_ring4_f32c, suffix: _nofloor}
+          - {key: hub_k4_r4_rerun,  label: "Huberman et al.$^\\dagger$ (ring 4, $V^4$ data)",            md: "Huberman et al.† (ring 4, V^4 data) — rerun, early stopping off", eval_dir: mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring4_f32c}
+          - {key: hub_k4_r4_rerun_nf, label: "\\quad + Alg.~1 (no floors)",                                md: "  + Alg. 1 (no floors)",                           eval_dir: mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring4_f32c, suffix: _nofloor}
+          - {key: hub_k2_r4,        label: "Huberman et al.$^\\dagger$ (ring 4, $V^2$ data)",            md: "Huberman et al.† (ring 4, V^2 data)",            eval_dir: mesh_multilevel_iso_log/sphere_iso_log_mm_80_k2_deep_ring4_f32c}
+          - {key: hub_k1_r4,        label: "Huberman et al.$^\\dagger$ (ring 4, $V^1$ data)",            md: "Huberman et al.† (ring 4, V^1 data)",            eval_dir: mesh_multilevel_iso_log/sphere_iso_log_mm_80_k1_deep_ring4_f32c}
+          - {key: hub_k4_r4,        label: "Huberman et al.$^\\dagger$ (ring 4, $V^4$ data)$^\\ddagger$", md: "Huberman et al.† (ring 4, V^4 data) ‡ early-stopped at epoch 69", eval_dir: mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring4_f32c_earlystop69}
+          - {key: hub_k4_r4_nf,     label: "\\quad + Alg.~1 (no floors)$^\\ddagger$",                    md: "  + Alg. 1 (no floors) ‡",                         eval_dir: mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring4_f32c_earlystop69, suffix: _nofloor}
+      - name: "Ours"
+        rows:
+          - {key: ours_k4,      label: "Ours ($V^4$ data)",      md: "Ours (V^4 data)",      eval_dir: mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_geo_ring4}
+          - {key: ours_k2,      label: "Ours ($V^2$ data)",      md: "Ours (V^2 data)",      eval_dir: mesh_multilevel_iso_log/sphere_iso_log_mm_80_k2_geo_ring4}
+          - {key: ours_k1,      label: "Ours ($V^1$ data)",      md: "Ours (V^1 data)",      eval_dir: mesh_multilevel_iso_log/sphere_iso_log_mm_80_k1_geo_ring4}
+          - {key: ours_uniform, label: "Ours (uniform data)",    md: "Ours (uniform data)",  eval_dir: mesh_multilevel_iso_log/sphere_iso_log_mm_80_uniform_geo_ring4}
+
+  - id: isof64k4
+    caption_name: "\\texttt{sphere\\_iso} (doubling ladder)"
+    md_name: "sphere_iso doubling ladder (15 evaluated levels, V = 217600 -> 14)"
+    primary_metrics: mesh_multilevel_iso_f64_k4/sphere_iso_mm_80_f64_k4_geo_ring4_f32c/report_mesh/metrics.csv
+    baselines: {fmm: "FMM", heat: "Heat method", vtp: "Exact polyhedral (VTP)"}
+    groups:
+      - name: "Learned baseline"
+        rows:
+          - {key: hub, label: "Huberman et al.$^\\dagger$", md: "Huberman et al.†", eval_dir: null}     # not trained on this dataset (Q14)
+      - name: "Ours"
+        rows:
+          - {key: ours_f64k4, label: "Ours ($V^4$ data, f64 pipeline)", md: "Ours (V^4 data, f64 pipeline)", eval_dir: mesh_multilevel_iso_f64_k4/sphere_iso_mm_80_f64_k4_geo_ring4_f32c}
+          # float32 control of the dtype experiment (2026-08-02): evaluated on levels 9-16 only so
+          # far; levels 2-8 stay `--` until that eval is run (user 2026-11-17: keep the empty places).
+          - {key: ours_f32k4, label: "Ours ($V^4$ data, f32 pipeline)", md: "Ours (V^4 data, f32 pipeline)", eval_dir: mesh_multilevel_iso_f32_k4/sphere_iso_mm_80_f32_k4_geo_ring4}
+
+# Dataset-size sweep (W&B sweep sphere-iso-log-k4-datasize; scripts/sphere_mesh/iso_log/sweep/).
+datasize:
+  ckpt_root: checkpoints/sphere/mesh_multilevel_iso_log/sweep_datasize
+  sizes: [10000, 30000, 100000, 300000, 1000000, 3000000, -1]     # -1 = full train pool
+  full_pool: 6398720                                                # 80% of 7,998,400
+  show_levels: [1, 6, 11, 16]
+  families:
+    - {key: transformer, label: "Ours",                         md: "Ours",              trial: "k4_geo_ring4_n{size}"}
+    - {key: deep_solver, label: "Huberman et al.$^\\dagger$",   md: "Huberman et al.†",  trial: "k4_deep_ring3_f32c_n{size}"}
+
+# Training configs documented in the hyperparameter tables.
+hparams:
+  models:
+    - {label: "Ours (transformer)",        md: "Ours (transformer)",       config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_geo_ring4.yaml}
+    - {label: "Huberman et al.$^\\dagger$", md: "Huberman et al.†",        config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_deep_ring3_f32c.yaml}
+  dataset_config: DataSets/configs/sphere/mesh_multilevel_iso_log_k4/combined_sphere_iso_log_mm_80_k4.yaml

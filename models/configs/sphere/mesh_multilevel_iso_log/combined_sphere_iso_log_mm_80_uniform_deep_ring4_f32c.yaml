@@ -36,7 +36,7 @@ early_stopping_cfg:
   min_delta: 0.0
   patience: 30
 infrastructure:
-  num_workers: 30
+  num_workers: 44   # 2026-11-16: 48-CPU launch (plan_sphere_icml_experiments Q27)
   save_dir: ./checkpoints/sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_uniform_deep_ring4_f32c
   save_every: 10
 logging:

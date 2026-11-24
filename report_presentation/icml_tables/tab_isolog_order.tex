@@ -1,0 +1,38 @@
+\begin{table}[t]
+\centering
+\caption{Empirical order of accuracy $p$ (error $\propto \bar h^{p}$, least-squares fit in log--log space) on \texttt{sphere\_iso\_log}. \emph{All}: every level; \emph{asymptotic}: the automatically detected convergent range (longest run of level intervals whose local order is at least $0.6\times$ the median local order and is not an outlier above it, so the one-level error jump of a learned solver outside its training resolutions is excluded; detected on the MAE curve); \emph{pre-asymptotic}: the levels coarser than that range (beyond the excluded jump, if there is one). Level ranges in parentheses (1 = finest); a range after the \emph{all} value marks a row evaluated on part of the ladder. $\pm$: standard error of the fitted slope. $^\dagger$Our reimplementation of Huberman et al.\ (arXiv:2602.22275), trained on our data. $^\ddagger$Training ended by early stopping at epoch 69 of 200 (rerun pending). Cells marked -- are pending.}
+\label{tab:isolog_order}
+\begin{small}
+\setlength{\tabcolsep}{4pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{3}{c}{MAE} & \multicolumn{3}{c}{$L_\infty$} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Method & all & asympt. & pre-as. & all & asympt. & pre-as. \\
+\midrule
+FMM & 0.37{\tiny$\pm$0.04} & 0.60{\tiny$\pm$0.03} {\tiny(1--4)} & 0.35{\tiny$\pm$0.06} {\tiny(4--16)} & 0.66{\tiny$\pm$0.02} & 0.71{\tiny$\pm$0.03} & 0.68{\tiny$\pm$0.04} \\
+Heat method & 0.91{\tiny$\pm$0.05} & 1.13{\tiny$\pm$0.04} {\tiny(6--16)} & -- & 0.82{\tiny$\pm$0.05} & 1.06{\tiny$\pm$0.05} & -- \\
+Exact polyhedral (VTP) & 1.94{\tiny$\pm$0.01} & 1.94{\tiny$\pm$0.01} {\tiny(1--16)} & -- & 1.96{\tiny$\pm$0.01} & 1.96{\tiny$\pm$0.01} & -- \\
+\addlinespace[2pt]
+Huberman et al.$^\dagger$ (ring 3, $V^4$ data) & 3.27{\tiny$\pm$0.17} & 2.31{\tiny$\pm$0.14} {\tiny(8--15)} & 0.40 {\tiny(15--16)} & 2.92{\tiny$\pm$0.12} & 2.45{\tiny$\pm$0.08} & 0.21 \\
+\quad + Alg.~1 (no floors) & 3.27{\tiny$\pm$0.17} & 2.31{\tiny$\pm$0.14} {\tiny(8--15)} & 0.41 {\tiny(15--16)} & 2.92{\tiny$\pm$0.11} & 2.45{\tiny$\pm$0.08} & 0.21 \\
+Huberman et al.$^\dagger$ (ring 3, uniform data) & 0.66{\tiny$\pm$0.04} & 0.90{\tiny$\pm$0.08} {\tiny(1--4)} & 0.68{\tiny$\pm$0.05} {\tiny(4--16)} & 0.56{\tiny$\pm$0.06} & 0.92{\tiny$\pm$0.13} & 0.46{\tiny$\pm$0.08} \\
+\quad + Alg.~1 (no floors; paper-style setup) & 0.70{\tiny$\pm$0.03} & 0.92{\tiny$\pm$0.06} {\tiny(7--12)} & 0.80{\tiny$\pm$0.29} {\tiny(12--16)} & 0.59{\tiny$\pm$0.06} & 0.54{\tiny$\pm$0.09} & 0.52{\tiny$\pm$0.46} \\
+Huberman et al.$^\dagger$ (ring 4, uniform data) & 0.78{\tiny$\pm$0.02} & 0.96{\tiny$\pm$0.07} {\tiny(3--8)} & 0.63{\tiny$\pm$0.05} {\tiny(8--16)} & 0.25{\tiny$\pm$0.10} & 1.07{\tiny$\pm$0.16} & -0.21{\tiny$\pm$0.17} \\
+\quad + Alg.~1 (no floors) & 0.80{\tiny$\pm$0.02} & 0.95{\tiny$\pm$0.07} {\tiny(3--8)} & 0.68{\tiny$\pm$0.05} {\tiny(8--16)} & 0.27{\tiny$\pm$0.10} & 1.10{\tiny$\pm$0.17} & -0.18{\tiny$\pm$0.17} \\
+Huberman et al.$^\dagger$ (ring 4, $V^4$ data) & 3.32{\tiny$\pm$0.20} & 3.89{\tiny$\pm$0.17} {\tiny(1--13)} & 0.40{\tiny$\pm$0.10} {\tiny(13--16)} & 3.09{\tiny$\pm$0.16} & 3.48{\tiny$\pm$0.15} & 0.32{\tiny$\pm$0.44} \\
+\quad + Alg.~1 (no floors) & 3.32{\tiny$\pm$0.20} & 3.89{\tiny$\pm$0.17} {\tiny(1--13)} & 0.40{\tiny$\pm$0.10} {\tiny(13--16)} & 3.08{\tiny$\pm$0.16} & 3.48{\tiny$\pm$0.15} & 0.32{\tiny$\pm$0.44} \\
+Huberman et al.$^\dagger$ (ring 4, $V^2$ data) & 2.63{\tiny$\pm$0.20} & 2.07{\tiny$\pm$0.07} {\tiny(5--11)} & 2.31{\tiny$\pm$0.51} {\tiny(13--16)} & 2.55{\tiny$\pm$0.21} & 2.00{\tiny$\pm$0.06} & 1.56{\tiny$\pm$0.88} \\
+Huberman et al.$^\dagger$ (ring 4, $V^1$ data) & 1.27{\tiny$\pm$0.07} & 1.64{\tiny$\pm$0.08} {\tiny(7--16)} & -- & 1.18{\tiny$\pm$0.06} & 1.45{\tiny$\pm$0.11} & -- \\
+Huberman et al.$^\dagger$ (ring 4, $V^4$ data)$^\ddagger$ & 2.60{\tiny$\pm$0.16} & 3.03{\tiny$\pm$0.18} {\tiny(3--13)} & 0.40{\tiny$\pm$0.11} {\tiny(13--16)} & 2.41{\tiny$\pm$0.11} & 2.78{\tiny$\pm$0.08} & 0.38{\tiny$\pm$0.47} \\
+\quad + Alg.~1 (no floors)$^\ddagger$ & 2.60{\tiny$\pm$0.16} & 2.98{\tiny$\pm$0.17} {\tiny(3--13)} & 0.41{\tiny$\pm$0.11} {\tiny(13--16)} & 2.41{\tiny$\pm$0.11} & 2.76{\tiny$\pm$0.08} & 0.38{\tiny$\pm$0.46} \\
+\addlinespace[2pt]
+Ours ($V^4$ data) & 3.53{\tiny$\pm$0.11} & 3.63{\tiny$\pm$0.04} {\tiny(3--12)} & 0.28{\tiny$\pm$0.08} {\tiny(13--16)} & 3.38{\tiny$\pm$0.16} & 3.75{\tiny$\pm$0.13} & -0.48{\tiny$\pm$0.28} \\
+Ours ($V^2$ data) & 3.50{\tiny$\pm$0.24} & 2.68{\tiny$\pm$0.03} {\tiny(5--11)} & 1.10{\tiny$\pm$0.38} {\tiny(13--16)} & 3.24{\tiny$\pm$0.30} & 2.30{\tiny$\pm$0.08} & 0.47{\tiny$\pm$0.50} \\
+Ours ($V^1$ data) & 1.63{\tiny$\pm$0.07} & 1.86{\tiny$\pm$0.06} {\tiny(7--15)} & -- & 1.31{\tiny$\pm$0.09} & 1.46{\tiny$\pm$0.17} & -- \\
+Ours (uniform data) & 0.63{\tiny$\pm$0.03} & 0.82{\tiny$\pm$0.03} {\tiny(5--8)} & 0.48{\tiny$\pm$0.06} {\tiny(8--16)} & 0.19{\tiny$\pm$0.12} & 0.69{\tiny$\pm$0.07} & -0.27{\tiny$\pm$0.24} \\
+\bottomrule
+\end{tabular}}
+\end{small}
+\end{table}

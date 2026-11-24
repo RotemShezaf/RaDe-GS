@@ -102,3 +102,17 @@ allocation); `--variant` picks the dataset, `--model` the architecture/precision
 `--eval_shapes` = sphere80..sphere99, `--no_floor` forwards the FM flag. Logs:
 `geodesic_propagation/eval_propagation_debug/_logs_sphere_iso_log_mm_80_<variant>_<model>_prop[_nofloor]/`.
 
+## ICML experiments (2026-11-16)
+
+Plan: [plans/plan_sphere_icml_experiments_2026-11-16.md](../../../plans/plan_sphere_icml_experiments_2026-11-16.md).
+Registry, protocol and the Markdown mirror of the paper tables: **[EXPERIMENTS.md](EXPERIMENTS.md)**.
+
+| Script | Purpose |
+|---|---|
+| `train/train_and_eval_chain.sh --variant <v> --model <m> [--no_floor_too]` | Train one model, then auto-chain its FM evals (floors, and `--no_floor`). Runs INSIDE an existing GPU allocation (no srun) — the account QOS `fourgpu` caps us at 4 GPUs, so several jobs share one 1-GPU allocation per node |
+| `eval/eval_checkpoint_fleet.py --train_config … --model_path … --ring N --tag T [--no_floor]` | FM-evaluate ANY checkpoint on spheres 80–99 × 16 levels (resumable, `--parallel` jobs on the shared GPU); used for the ring-3 Huberman runs and the sweep trials |
+| `sweep/sweep_datasize.yaml`, `sweep/run_datasize_trial.py`, `sweep/launch_agent.sh`, `sweep/agent_after_chain.sh` | W&B dataset-size sweep (2 families × 7 sizes): fixed shared val set, nested subsets, fixed step budget; each trial trains → FM-evals → writes `fm_summary.json` + `TRIAL_DONE` |
+| `tables/make_icml_tables.py` (+ `tables/experiments.yaml`) | ICML tables (LaTeX → `report_presentation/icml_tables/`, Markdown → `EXPERIMENTS.md`); pending experiments render as `--` and fill automatically |
+
+New configs: `combined_sphere_iso_log_mm_80_{uniform,k4}_deep_ring3_f32c.yaml` (the paper's
+3-ring support; model cap 35). The four first-wave Huberman configs use `num_workers: 44`.

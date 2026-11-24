@@ -29,6 +29,11 @@ DEFAULTS = {
     "max_examples": None,
     "subset_fraction": None,
     "subset_seed": 42,
+    # Dataset-size-sweep protocol (2026-11-16, plan_sphere_icml_experiments; opt-in).
+    # fixed_val_split: split on the FULL dataset, subset only the train pool (nested).
+    # epoch_train_examples: training examples drawn per epoch (-1 = full train pool).
+    "fixed_val_split": False,
+    "epoch_train_examples": None,
 
     # Model
     "embed_dim": 64,
@@ -179,6 +184,18 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--subset_seed", type=int, default=None,
         help="RNG seed for the random subset (default 42)."
+    )
+    parser.add_argument(
+        "--fixed_val_split", action="store_true", default=None,
+        help="Dataset-size-sweep protocol: split train/val on the FULL dataset first "
+             "(one shared val set), then take --max_examples as a NESTED prefix of a "
+             "seeded permutation of the TRAIN pool (models/sweep_data_utils.py)."
+    )
+    parser.add_argument(
+        "--epoch_train_examples", type=int, default=None,
+        help="Draw this many training examples per epoch (cycling shuffled passes over "
+             "the training set); -1 = the full train-pool size. Gives every dataset "
+             "size the same optimizer-step budget."
     )
 
     # ── Model ──────────────────────────────────────────────────────────

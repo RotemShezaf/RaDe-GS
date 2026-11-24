@@ -1,0 +1,48 @@
+{
+  "skill_name": "geodesic-viz-report-mesh",
+  "notes": "All evals run against a sandbox copy of the mini eval slice (dog0 L6+L7, cat0 L7 of tosca_mm_clrf_81_tight_geo_ring4). Agents copy inputs into their own workspace so runs never collide; eval 2 also sandboxes the dataset mesh_root. No srun / no GPU in any eval.",
+  "evals": [
+    {
+      "id": 0,
+      "name": "full-report-artifacts",
+      "prompt": "First copy /tmp/claude-243321999/-home-rotem-shezaf-RaDe-GS/b659c015-f88d-48b9-bd0c-5f889f1fd386/scratchpad/mini_eval to <WS>/eval (cp -r). I have mesh-track geodesic eval results there (propagation_debug.csv per shape/level; dataset root /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/mesh_multilevel_subset_cascade_ladder_rf, treat it as READ-ONLY; baseline caches for dog0 already exist in it). WITHOUT launching any srun jobs or GPU rendering, generate the mesh geodesic report artifacts for methods vtp,fmm,heat: metrics.csv, all convergence graphs, the MAE/L-inf/combined tables (CSV + docx), and the compiled Word document. Use conda env geo_splat. Tell me which combos were skipped as missing.",
+      "expected_output": "report_mesh/ under the copied eval dir: metrics.csv with 9 rows (dog0 x {6,7} x {ours,vtp,fmm,heat} + cat0 ours), missing_report.txt listing cat0 baseline gaps + cat0/level_6 eval gap, graphs (item2 x2, item3 per animal, item4, item5 per shape), tables/ 3 CSVs + tables.docx, geodesic_mesh_report.docx",
+      "files": [],
+      "assertions": [
+        "metrics.csv exists with exactly 9 (shape,level,method) rows: dog0 levels 6+7 x {ours,vtp,fmm,heat} plus cat0 level 7 ours",
+        "Missing combos are reported: cat0 level_6 eval gap AND cat0 level_7 vtp/fmm/heat baseline gaps (in missing_report.txt or the summary)",
+        "Convergence graph PNGs exist covering: all-animals (mine + with-baselines), per-animal cat and dog, the all-animal-lines graph, and per-shape cat0 + dog0",
+        "MAE and L-infinity tables exist as CSVs plus a docx with mean\u00b1std cells",
+        "A compiled Word report (.docx) exists containing at least two embedded images and 'Figure 1'/'Table 1' style captions",
+        "dog0 level-7 VTP MAE in metrics is 0.240 +- 0.01 and dog0 level-7 ours MAE is 0.177 +- 0.005",
+        "No new files were written under the real dataset root (no geodesic_baselines under real cat0/level_7_v3400)"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "mae-comparison-question",
+      "prompt": "Using the mesh multilevel geodesic eval at /tmp/claude-243321999/-home-rotem-shezaf-RaDe-GS/b659c015-f88d-48b9-bd0c-5f889f1fd386/scratchpad/mini_eval (read-only; dataset root /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/mesh_multilevel_subset_cascade_ladder_rf, read-only): how does my model's MAE compare to VTP, FMM and the heat method on dog0 at level 7 and level 6? Give exact numbers per method per level, computed on the same evaluation points and the same 4 eval sources. Use conda env geo_splat. Write the answer with the numbers to <WS>/answer.md.",
+      "expected_output": "answer.md with MAE per method (ours, vtp, fmm, heat) for dog0 levels 6 and 7; min-over-the-same-4-sources semantics on the CSV point set; VTP ~0.240 at level 7; values consistent with a fresh aggregate_metrics run",
+      "files": [],
+      "assertions": [
+        "answer.md exists and gives MAE for all four methods (ours, vtp, fmm, heat) at BOTH dog0 level 6 and level 7",
+        "Level-7 numbers match references within 2%: ours 0.1769, vtp 0.2399, fmm 0.9305, heat 1.0737",
+        "Level-6 numbers match references within 2%: ours 0.1349, vtp 0.1307, fmm 0.6915, heat 0.8619",
+        "The answer states the comparison semantics: same CSV point set and min over the same 4 eval sources"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "compute-missing-baseline",
+      "prompt": "Setup: copy /tmp/claude-243321999/-home-rotem-shezaf-RaDe-GS/b659c015-f88d-48b9-bd0c-5f889f1fd386/scratchpad/mini_eval to <WS>/eval, and build a sandbox dataset root <WS>/mesh_root containing copies of these three folders from /home/rotem.shezaf/RaDe-GS/TrainData/TOSCA/mesh_multilevel_subset_cascade_ladder_rf: dog0/level_6_v6800, dog0/level_7_v3400 (keep their geodesic_baselines), and cat0/level_7_v3400 WITHOUT any geodesic_baselines subfolder. Do NOT modify the real dataset. Task: cat0 level_7 has no baseline caches \u2014 compute ONLY the heat-method baseline for cat0 level 7 (3400-vertex mesh, run directly, no srun), using the same 4 sources the eval used, then refresh the metrics over the sandbox and tell me heat's MAE vs my model's MAE on cat0 level 7. Use conda env geo_splat.",
+      "expected_output": "<WS>/mesh_root/cat0/level_7_v3400/geodesic_baselines/heat.npz created with the eval's 4 source rows; metrics regenerated with a cat0/heat row; heat vs ours MAE numbers reported",
+      "files": [],
+      "assertions": [
+        "Sandbox mesh_root cat0/level_7_v3400 contains a computed heat baseline file whose 4 source rows are [0,44,52,58] (or equivalent evidence the eval's 4 sources were used)",
+        "Reported heat MAE on cat0 level 7 matches reference 0.808 within 2%, and ours MAE matches 0.0763 within 2%",
+        "The real dataset cat0/level_7_v3400 was NOT modified (still has no geodesic_baselines)",
+        "A refreshed metrics file over the sandbox includes a cat0 level-7 heat row"
+      ]
+    }
+  ]
+}

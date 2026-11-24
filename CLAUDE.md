@@ -108,6 +108,34 @@ doubling, +-2%, **NOT nested**); every vertex lies on the unit sphere to <1e-12
   (`models/configs/sphere/mesh_multilevel_iso_log/`) launched on gipdeep13
   2026-08-05. Scripts `scripts/sphere_mesh/iso_log/`. See
   `plans/plan_sphere_iso_log16_2026-08-04.md`.
+- **ICML experiments on `sphere_iso_log` (2026-11-16 → 24, DONE):** all runs finished and
+  evaluated — 4 transformers (∝V⁰/V¹/V²/V⁴), 6 Huberman `deep_solver` trainings (ring 3 ×
+  {V⁴, uniform}, ring 4 × {uniform, V¹, V², V⁴}; floors AND `--no_floor`), W&B dataset-size
+  sweep `ugef7aja` (14/14). Supervisor write-up:
+  `report_presentation/experiments_report_2026-11-24/report.pdf` (rebuild:
+  `scripts/sphere_mesh/iso_log/report/build_experiments_report.py`); project record
+  `plans/report_sphere_icml_experiments_2026-11-16.md`; **next round starts from
+  `plans/handoff_sphere_next_round_2026-11-24.md`**. Registry of experiments:
+  `scripts/sphere_mesh/iso_log/EXPERIMENTS.md`. QOS `fourgpu` (max 4 GPUs) ⇒ shared 1-GPU
+  host allocations (see scripts/CLAUDE.md).
+- **Paper material — `geodesic-paper-report` skill (2026-11-17/24):** paper tables / figures /
+  number macros for spheres + TOSCA* come from ONE registry,
+  `report_presentation/paper_registry.yaml`, into `report_presentation/paper_generated/`
+  (`generated/` + a tectonic-compiled preview `main.pdf`) and — once the user clones the
+  Overleaf project to `~/overleaf/geodesic_paper` — onto a local `auto-results` branch (never
+  pushed). **User decisions (2026-11-24):** THE Huberman baseline STAYS ring-3 V⁴
+  (`main_huberman: hub_k4_r3`; the paper's support) with the other variants in the V^k figure;
+  orders carry **± = standard error of the slope** and the all-levels order is the main number
+  (the asymptotic range, which excludes the collapse jump, is secondary); a **model table**
+  (registry `models:`) is generated from facts MEASURED on each checkpoint by
+  `scripts/sphere_mesh/iso_log/tables/collect_models.py`. The early-stopped ring-4 run
+  (`..._deep_ring4_f32c_earlystop69`) is never shown in the paper. TOSCA is marked `*`.
+- **Precision-limit check (2026-11-24):** `scripts/sphere_mesh/iso_log/analysis/precision_limit.py`
+  (+ `.yaml`: add a curve to add a range) tests the article's attainable-order formula and
+  the Appendix-B error model `α h^p + β h^-s` on the log and doubling ladders (plug-in,
+  assumptions, common ε, joint fits, sub-ranges, forecasts for float16/float64 and planned
+  ladders). Result: common ε = 6.7e-7; a shared floor term fits both ladders (s ∈ [½, 1]);
+  NOT yet shown that the floor is round-off (the network was float32 in every run).
 - Plan/report: `plans/{plan,report}_sphere_mesh_track_2026-07-16.md`,
   `plans/plan_sphere_patches_2026-07-17.md`,
   `plans/{plan,report}_sphere_iso_track_2026-07-25.md`,
@@ -168,6 +196,8 @@ All large data lives outside the repo:
 ## Compute Infrastructure
 
 - **Cluster**: University HPC (`gipdeep` nodes). Check available nodes: `snode`
+- **GPU quota**: the account QOS is `fourgpu` — at most **4 GPUs allocated at once** (extra jobs pend with `QOSMaxGRESPerUser`). Share a GPU between several small jobs inside one allocation instead of one `srun` per job (see scripts/CLAUDE.md).
+- **Preemption**: jobs in the default `all` partition can be preempted by the node owners' higher-priority partitions (`preempt/partition_prio`); interactive `srun --pty` jobs are killed, not requeued. Long runs need a watchdog / restart path (see scripts/CLAUDE.md).
 - **Conda env**: `geo_splat` (activate before any Python/bash scripts)
 - **Primary GPU node for benchmarks**: `gipdeep10` / `gipdeep12`
 - **SLURM session pattern**: most scripts accept `--node`, `--gpus`, `--cpus`, `--time`, `--dry_run`
@@ -227,6 +257,7 @@ Always ask questions using clickable checkboxes/interactive options, even for si
 | `dtype: float64` + `proportional_power` + `DataSets/configs/sphere/mesh_multilevel_iso_f64_k4/` + `models/configs/sphere/mesh_multilevel_iso_f64_k4/` + `scripts/sphere_mesh/iso_f64_k4/` | **Active** - `sphere_iso_mm_80_f64_k4` (2026-07-31): FLOAT64 + V⁴ sibling of `sphere_iso_mm_80`. `dtype` (dataset config, opt-in) = float64 through gen→combine→loader→train→inference; `model.compute_dtype` picks full-f64 model (12.4× slower) vs boundary-cast f32 model (free); `proportional_power: 4` = examples ∝ V⁴ EXACT/no-floor (only levels 1–4 carry data); gt dvert upgraded to f64 in place (all 100 spheres × 16 levels); spheres 80–99 EVAL-ONLY. See `plans/plan_sphere_iso_f64_k4_2026-07-31.md` |
 | `TrainData/Sphere/mesh_multilevel_iso_log` + `DataSets/configs/sphere/mesh_multilevel_iso_log_{uniform,k1,k2,k4}/` + `models/configs/sphere/mesh_multilevel_iso_log/` + `scripts/sphere_mesh/iso_log/` | **Active** - `sphere_iso_log` (2026-08-05): allocation-power study on a 16-level LOG ladder (6800→14, ratio 1.51, 100 spheres, dvert f64 at build, 1600/1600 gates PASS); caps re-derived 22/44/72 saved / 17/35/60 model; 4 datasets ∝V⁰/V¹/V²/V⁴ (8M/ring, num_sources 1, f64; validate + proportionality PASS ×4); 4 2-layer ring4 f32c trainings launched on gipdeep13. See `plans/plan_sphere_iso_log16_2026-08-04.md` |
 | `models/deep_accurate_solver.py` + `model.architecture: deep_solver` + `models/configs/sphere/mesh_multilevel_iso_log/*_deep_ring4[_f32c].yaml` + `scripts/sphere_mesh/iso_log/eval/` | **Active** — `DeepAccurateSolver` (2026-09-18): replication of the Huberman/Bracha/Kimmel local solver (arXiv:2602.22275v1 Fig. 3 — residual point-MLP → max pool → MLP head, Table-4 presets) selectable next to the transformer everywhere (trainer, ModelHandler, FM, both eval CLIs); 8 iso_log configs (f64 + f32c × 4 variants) PREPARED, not launched; `run_eval_propagation.py --no_floor` = paper Algorithm 1. See `plans/{plan,report}_deep_accurate_solver_2026-09-18.md` |
+| `scripts/sphere_mesh/iso_log/{tables,sweep,analysis,report}/` + `EXPERIMENTS.md` + `report_presentation/{icml_tables,experiments_report_2026-11-24}/` + `train/train_and_eval_chain.sh` + `eval/eval_checkpoint_fleet.py` | **Active** — sphere ICML experiments (2026-11-16 → 24, runs DONE): generated tables, Huberman baseline (ring 3/4 × allocations, floors + `--no_floor`), W&B dataset-size sweep `ugef7aja`, verified model table (`tables/collect_models.py`), precision-limit check (`analysis/precision_limit.py`), supervisor report PDF (`report/build_experiments_report.py`). Next round: `plans/handoff_sphere_next_round_2026-11-24.md` |
 | `models/configs/new_data_4_sources/` | **Active** — current primary experiment |
 | `models/configs/new_data_4_sources_uniform/` | **Active** — compared vs above |
 | `models/configs/combined_polynomial_ring3.yaml` | **Active** — main combined config |
@@ -237,6 +268,7 @@ Always ask questions using clickable checkboxes/interactive options, even for si
 | `GenerateData/tools/butterfly_embed.py` (`--embed_method butterfly`) | **Opt-in, NOT default** — tested vs isotropic 2026-06-24, lost on slivers (kept for reference) |
 | `tosca_<animal>_ncc_3d_new.txt` | **Active** — Phase-1 quality-accepted NEW sweeps (distinct from `_sdf` SDF-track lists) |
 | `embed-geodesic-pipeline` skill | **Active** — 4-stage embed→validate→geodesic→validate driver |
+| `geodesic-paper-report` skill + `report_presentation/paper_registry.yaml` + `report_presentation/paper_generated/` | **Active** — paper tables/figures/number macros (spheres + TOSCA*) → `generated/` for Overleaf (local branch `auto-results`, never pushed) with a tectonic compile check; stages `coverage \| generate \| publish`, `--dry_run`; orders ± standard error; float64/float32 table; model tables verified on the checkpoints; main Huberman baseline = ring-3 V⁴ (user 2026-11-24) |
 | `geodesic-viz-report-mesh` skill | **Active** — mesh-track (clrf) report: VTP/FMM/heat baselines per level + convergence graphs + surface heatmaps + tables + docx (2026-07-09) |
 | `report_presentation/notebooklm_2026-05-28/seventh_version_report.*` + `presentation_v7.*` | **Active** — current status report/deck (v7, 2026-07-13, mesh track headline); rebuild via `build_docx_v7.py` / `edit_pptx_v7.py`; PDFs via `~/apps/libreoffice/opt/libreoffice26.2/program/soffice` |
 
