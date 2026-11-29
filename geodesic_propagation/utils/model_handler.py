@@ -442,6 +442,18 @@ class ModelHandler:
                     structural_keys |= inferred.keys() & {'pos_encoding_type', 'sort_by'}
                     merged = {**yaml_cfg, **{k: v for k, v in inferred.items()
                                              if k in structural_keys}}
+                    # geo_center_mode: drop WITHOUT the geodesic PE (the `none` ablation,
+                    # 2026-11-29): the encoder width then equals the attributes minus
+                    # `geodesic_center`, so the inferred list lacks the column the input
+                    # builder still feeds (it is dropped inside the model). Restore the
+                    # dataset's attribute list, or every forward fails on a 5-vs-4 width.
+                    if merged.get('geo_center_mode') == 'drop' \
+                            and 'geodesic_center' not in (merged.get('attributes') or []):
+                        dcfg = self._dataset_config_from_yaml() or {}
+                        d_attrs = [x for x in dcfg.get('attributes', []) if not x.startswith('_')]
+                        if 'geodesic_center' in d_attrs and \
+                                [x for x in d_attrs if x != 'geodesic_center'] == merged.get('attributes'):
+                            merged['attributes'] = d_attrs
                     self.config = merged
                 else:
                     self.config = inferred

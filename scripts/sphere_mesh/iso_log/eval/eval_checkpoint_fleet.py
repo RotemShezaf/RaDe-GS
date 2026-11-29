@@ -55,6 +55,10 @@ def main(argv=None) -> int:
     ap.add_argument("--tag", required=True, help="Log-dir tag (no spaces)")
     ap.add_argument("--mesh_root", default="TrainData/Sphere/mesh_multilevel_iso_log")
     ap.add_argument("--shapes", default="80-99", help="Sphere indices, e.g. '80-99'")
+    ap.add_argument("--shape_names", default=None,
+                    help="Explicit shape directory names instead of --shapes: 'cat8,dog10' or "
+                         "'@file' (one name per line). For roots that are not sphere<i> "
+                         "(TOSCA log ladder, 2026-11-25).")
     ap.add_argument("--levels", default="1-16")
     ap.add_argument("--parallel", type=int, default=3)
     ap.add_argument("--no_floor", action="store_true")
@@ -70,15 +74,23 @@ def main(argv=None) -> int:
     mesh_root = ROOT / a.mesh_root
     log_dir = ROOT / "geodesic_propagation" / "eval_propagation_debug" / (
         f"_logs_{a.tag}" + ("_nofloor" if a.no_floor else ""))
+    if a.shape_names:
+        if a.shape_names.startswith("@"):
+            names = [l.split()[0] for l in Path(a.shape_names[1:]).read_text().splitlines()
+                     if l.strip() and not l.startswith("#")]
+        else:
+            names = [n for n in a.shape_names.split(",") if n]
+    else:
+        names = [f"sphere{s}" for s in _parse_range(a.shapes)]
     jobs = []
-    for s in _parse_range(a.shapes):
+    for name in names:
         for lvl in _parse_range(a.levels):
-            hits = sorted((mesh_root / f"sphere{s}").glob(f"level_{lvl}_v*"))
+            hits = sorted((mesh_root / name).glob(f"level_{lvl}_v*"))
             if not hits or not (hits[0] / "mesh.ply").exists() \
                     or not (hits[0] / "gt_geodesic.npz").exists():
-                print(f"  [skip] sphere{s} level_{lvl}: missing dir/mesh/gt")
+                print(f"  [skip] {name} level_{lvl}: missing dir/mesh/gt")
                 continue
-            jobs.append((f"sphere{s}_level_{lvl}", hits[0].relative_to(ROOT)))
+            jobs.append((f"{name}_level_{lvl}", hits[0].relative_to(ROOT)))
     print(f"eval fleet '{a.tag}' no_floor={a.no_floor}: {len(jobs)} jobs, "
           f"parallel={a.parallel}, logs -> {log_dir}", flush=True)
     if a.dry_run:

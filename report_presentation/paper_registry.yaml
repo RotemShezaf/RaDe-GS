@@ -80,7 +80,26 @@ datasets:
          label: "Huberman et al.$^\\dagger$ (4-ring, $V^4$)", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring4_f32c}
       - {key: hub_k4_r4_nf,  group: "Learned baseline", style: huberman, family: huberman, k: 4, ring: 4, nofloor: true,
          label: "\\quad + Alg.~1 (no floors)", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring4_f32c, suffix: _nofloor}
+      # ── must-run batch 2026-11-25 (plans/plan_must_run_2026-11-25.md): hidden until complete ──
+      - {key: hub_k4_r3_s43, group: "Learned baseline", style: huberman, family: huberman, ring: 3, seed_of: hub_k4_r3,
+         label: "Huberman et al.$^\\dagger$ (3-ring, $V^4$), seed 43", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring3_f32c_s43}
+      - {key: hub_k4_r3_s44, group: "Learned baseline", style: huberman, family: huberman, ring: 3, seed_of: hub_k4_r3,
+         label: "Huberman et al.$^\\dagger$ (3-ring, $V^4$), seed 44", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring3_f32c_s44}
+      - {key: hub_k4_r3_lr3e4w10, group: "Learned baseline", style: huberman, family: huberman, ring: 3,
+         label: "Huberman et al.$^\\dagger$ (3-ring, $V^4$), lr $3{\\cdot}10^{-4}$ + warm-up", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring3_f32c_lr3e4w10}
+      - {key: hub_k4_r3_lr1e4w10, group: "Learned baseline", style: huberman, family: huberman, ring: 3,
+         label: "Huberman et al.$^\\dagger$ (3-ring, $V^4$), lr $10^{-4}$ + warm-up", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring3_f32c_lr1e4w10}
+      - {key: hub_k4_r3_lr1e3w10, group: "Learned baseline", style: huberman, family: huberman, ring: 3,
+         label: "Huberman et al.$^\\dagger$ (3-ring, $V^4$), lr $10^{-3}$ + warm-up", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_deep_ring3_f32c_lr1e3w10}
+      - {key: hub_uni_r3_noes, group: "Learned baseline", style: huberman, family: huberman, ring: 3,
+         label: "Huberman et al.$^\\dagger$ (3-ring, uniform), no early stopping", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_uniform_deep_ring3_f32c_noes}
+      - {key: hub_uni_r3_noes_nf, group: "Learned baseline", style: huberman, family: huberman, ring: 3, nofloor: true,
+         label: "\\quad + Alg.~1 (no floors)", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_uniform_deep_ring3_f32c_noes, suffix: _nofloor}
       - {key: ours_k4,      group: Ours, style: ours, family: ours, k: 4, source: primary, label: "Ours ($V^4$)"}
+      - {key: ours_k4_s43, group: Ours, style: ours, family: ours, seed_of: ours_k4, label: "Ours ($V^4$), seed 43", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_geo_ring4_s43}
+      - {key: ours_k4_s44, group: Ours, style: ours, family: ours, seed_of: ours_k4, label: "Ours ($V^4$), seed 44", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_geo_ring4_s44}
+      - {key: ours_k4_r3, group: Ours, style: ours, family: ours, ring: 3, label: "Ours ($V^4$), 3-ring", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_geo_ring3}
+      - {key: ours_k4_nope, group: Ours, style: ours, family: ours, label: "Ours ($V^4$), no positional encoding", eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_none_ring4}
       - {key: ours_k2,      group: Ours, style: ours, family: ours, k: 2, label: "Ours ($V^2$)",
          eval_dir: sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k2_geo_ring4}
       - {key: ours_k1,      group: Ours, style: ours, family: ours, k: 1, label: "Ours ($V^1$)",
