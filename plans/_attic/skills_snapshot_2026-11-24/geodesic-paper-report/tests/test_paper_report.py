@@ -300,3 +300,97 @@ class TestModelTables:
 
     def test_unreadable_checkpoint_is_not_printed(self):
         assert T.model_tables([{"key": "x", "error": "boom"}]) == {}
+
+
+# ───────────────────── Overleaf GitHub repository (submodule, push to main) ─────────────────────
+def _git(cwd, *a):
+    import subprocess
+    r = subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def _paper_repo(tmp_path):
+    """bare 'GitHub' repository + a clone with an article that holds the main marker."""
+    import subprocess
+    bare, seed, clone = tmp_path / "gh.git", tmp_path / "seed", tmp_path / "paper"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True)
+    subprocess.run(["git", "clone", "-q", str(bare), str(seed)], check=True)
+    for k, v in (("user.email", "t@example.com"), ("user.name", "t")):
+        _git(seed, "config", k, v)
+    (seed / "main.tex").write_text("\\documentclass{article}\n\\usepackage{booktabs,graphicx,amsmath}\n"
+                                   "\\begin{document}\n% AUTO-RESULTS-MAIN\n\\end{document}\n")
+    _git(seed, "add", "-A"); _git(seed, "commit", "-qm", "article"); _git(seed, "push", "-q", "origin", "HEAD:main")
+    subprocess.run(["git", "clone", "-q", str(bare), str(clone)], check=True)
+    for k, v in (("user.email", "t@example.com"), ("user.name", "t")):
+        _git(clone, "config", k, v)
+    return bare, seed, clone
+
+
+MARKERS = {"main": "% AUTO-RESULTS-MAIN", "appendix": "% AUTO-RESULTS-APPENDIX"}
+
+
+class TestOverleafMain:
+    def _staged(self, tmp_path, val="1"):
+        st = tmp_path / "st" / "generated"; st.mkdir(parents=True, exist_ok=True)
+        (st / "numbers.tex").write_text(val)
+        return st
+
+    def _extra(self, tmp_path):
+        src = tmp_path / "rep"; (src / "real").mkdir(parents=True, exist_ok=True)
+        (src / "real" / "t.tex").write_text("x"); (src / "report.log").write_text("log")
+        if not (src / "generated").exists():
+            (src / "generated").symlink_to(src / "real")
+        (src / "report.tex").write_text("\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n")
+        ex = {"name": "experiments_report", "source": "rep", "files": ["report.tex", "generated"],
+              "path_fix": ["report.tex"]}
+        return P.stage_extra(ex, tmp_path, tmp_path / "extra")
+
+    def test_stage_extra_is_self_contained(self, tmp_path):
+        d = self._extra(tmp_path)
+        assert (d / "generated" / "t.tex").read_text() == "x" and not (d / "generated").is_symlink()
+        assert not (d / "report.log").exists()
+        t = (d / "report.tex").read_text()
+        assert "\\def\\input@path{{experiments_report/}{./}}" in t
+        assert "\\graphicspath{{experiments_report/}{./}}" in t
+        assert P.tex_path_fix(t, "experiments_report") == t          # idempotent
+
+    def test_push_to_main_only_owned_paths(self, tmp_path):
+        bare, _, clone = _paper_repo(tmp_path)
+        s = P.publish_overleaf(self._staged(tmp_path), clone, "auto-results", MARKERS, "m", mode="main",
+                               extras=(("experiments_report", self._extra(tmp_path)),))
+        assert s["mode"] == "main" and s["branch"] == "main" and s["pushed"] is True
+        assert s["article"] == "main.tex" and s["markers_inserted"] == ["main"]   # report.tex is not the article
+        files = _git(bare, "ls-tree", "-r", "--name-only", "main").split("\n")
+        assert "generated/numbers.tex" in files and "experiments_report/generated/t.tex" in files
+        assert "\\input{generated/results_main}" in _git(bare, "show", "main:main.tex")
+        # second run, nothing changed -> no commit, nothing to push
+        s2 = P.publish_overleaf(self._staged(tmp_path), clone, "auto-results", MARKERS, "m", mode="main",
+                                extras=(("experiments_report", self._extra(tmp_path)),))
+        assert s2["commit"] is None and s2["pushed"] is None
+
+    def test_remote_edits_are_kept(self, tmp_path):
+        bare, seed, clone = _paper_repo(tmp_path)
+        P.publish_overleaf(self._staged(tmp_path), clone, "auto-results", MARKERS, "m", mode="main")
+        _git(seed, "pull", "-q", "origin", "main")
+        (seed / "intro.tex").write_text("written on Overleaf"); _git(seed, "add", "-A")
+        _git(seed, "commit", "-qm", "overleaf edit"); _git(seed, "push", "-q", "origin", "HEAD:main")
+        s = P.publish_overleaf(self._staged(tmp_path, "2"), clone, "auto-results", MARKERS, "m", mode="main")
+        assert s["pushed"] is True
+        assert _git(bare, "show", "main:intro.tex") == "written on Overleaf"
+        assert _git(bare, "show", "main:generated/numbers.tex") == "2"
+
+    def test_no_push_keeps_commit_and_next_run_pushes(self, tmp_path):
+        bare, _, clone = _paper_repo(tmp_path)
+        s = P.publish_overleaf(self._staged(tmp_path), clone, "auto-results", MARKERS, "m", mode="main", push=False)
+        assert s["commit"] and s["pushed"] is False
+        assert "generated/numbers.tex" not in _git(bare, "ls-tree", "-r", "--name-only", "main")
+        s2 = P.publish_overleaf(self._staged(tmp_path), clone, "auto-results", MARKERS, "m", mode="main")
+        assert s2["commit"] is None and s2["pushed"] is True
+        assert "generated/numbers.tex" in _git(bare, "ls-tree", "-r", "--name-only", "main")
+
+    def test_branch_mode_never_pushes(self, tmp_path):
+        bare, _, clone = _paper_repo(tmp_path)
+        s = P.publish_overleaf(self._staged(tmp_path), clone, "auto-results", MARKERS, "m")
+        assert s["mode"] == "branch" and s["branch"] == "auto-results" and s["pushed"] is False
+        assert _git(bare, "branch", "--list") .replace("*", "").split() == ["main"]

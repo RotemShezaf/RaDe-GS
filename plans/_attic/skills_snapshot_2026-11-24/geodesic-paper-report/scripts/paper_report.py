@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """geodesic-paper-report — paper tables, figures and number macros from the mesh-track
-eval trees (spheres + TOSCA*), written to `generated/` in the Overleaf clone (local branch,
-never pushed) or, until the clone exists, to an offline stand-in that is compiled as a check.
+eval trees (spheres + TOSCA*), written to `generated/` in the paper repository (submodule `paper/`,
+pushed to its default branch) or, until the submodule exists, to an offline stand-in that is compiled as a check.
 
 Stages (run one, or `all`):
   coverage   what exists / what is pending, per dataset and row. Writes nothing.
@@ -251,6 +251,8 @@ def main(argv=None) -> int:
     ap.add_argument("--compute_baselines", action="store_true")
     ap.add_argument("--baseline_wait_minutes", type=float, default=240)
     ap.add_argument("--no_compile", action="store_true")
+    ap.add_argument("--no_push", action="store_true",
+                    help="overleaf_push: main only — commit in the paper repository but do not push")
     ap.add_argument("--staging", default=None, help="Staging dir (default: <offline_target>/.staging/generated)")
     a = ap.parse_args(argv)
 
@@ -304,18 +306,40 @@ def main(argv=None) -> int:
         if rc:
             print("  [overleaf] skipped: the preview did not compile")
         else:
+            mode = reg.get("overleaf_push", "branch")
+            extras = []
+            if mode == "main":
+                for ex in reg.get("overleaf_extra") or []:
+                    extras.append((ex["name"], P.stage_extra(ex, D.rpath("."), staging.parent / "extra")))
             s = P.publish_overleaf(staging, clone, reg["branch"], reg["markers"],
-                                   f"auto-results: regenerate tables and figures ({time.strftime('%Y-%m-%d %H:%M')})")
+                                   f"auto-results: regenerate tables and figures ({time.strftime('%Y-%m-%d %H:%M')})",
+                                   mode=mode, extras=tuple(extras), push=not a.no_push)
             print(f"  [overleaf] branch {s['branch']} (from {s['base']}), commit {s['commit']}; "
                   f"{len(s['new'])} new, {len(s['changed'])} changed, {len(s['removed'])} removed")
+            for name, d in s["extras"].items():
+                print(f"  [overleaf] {name}/: {len(d['new'])} new, {len(d['changed'])} changed, {len(d['removed'])} removed")
             if s["markers_missing"]:
                 print(f"  [overleaf] MARKERS MISSING for {s['markers_missing']} in {s['article'] or 'the article'}: add the "
                       f"comment line(s) {[reg['markers'][m] for m in s['markers_missing']]} where the results should "
                       f"appear, then re-run (nothing was inserted for those).")
             if s["packages_missing"]:
                 print(f"  [overleaf] packages not found in the project (add to the preamble yourself): {s['packages_missing']}")
-            print("  [overleaf] NOT pushed — review with `git -C %s diff %s..%s`, then merge and push yourself."
-                  % (clone, s["base"], s["branch"]))
+            if mode == "main":
+                if s["pushed"]:
+                    print(f"  [overleaf] PUSHED to GitHub ({s['base']}). In Overleaf: Menu > GitHub > "
+                          f"'Pull GitHub changes into Overleaf'.")
+                elif s["pushed"] is None:
+                    print("  [overleaf] nothing new to push")
+                elif s["push_error"]:
+                    print(f"  [overleaf] PUSH FAILED: {s['push_error']} — the commit is kept locally in {clone}; "
+                          f"re-run after fixing (the next run merges the remote changes first).")
+                else:
+                    print(f"  [overleaf] committed, NOT pushed (--no_push): `git -C {clone} push origin HEAD:{s['branch']}`")
+                if s["commit"]:
+                    print(f"  [overleaf] the RaDe-GS submodule pointer changed — commit `{clone.name}` in RaDe-GS when ready.")
+            else:
+                print("  [overleaf] NOT pushed — review with `git -C %s diff %s..%s`, then merge and push yourself."
+                      % (clone, s["base"], s["branch"]))
     else:
         print(f"  [overleaf] no clone at {clone} — offline target only (clone it there to enable the branch step)")
     return rc

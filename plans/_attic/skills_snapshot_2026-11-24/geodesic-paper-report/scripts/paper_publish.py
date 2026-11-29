@@ -3,10 +3,18 @@
 Two targets (plan Q1-Q3, Q26-Q27, Q33, Q35-Q37):
   * OFFLINE (default until the Overleaf clone exists): <repo>/report_presentation/
     paper_generated/ gets generated/ + a minimal wrapper article `main.tex`.
-  * OVERLEAF clone (`overleaf_clone` in the registry, when it is a git repo): branch
-    `auto-results` is RECREATED from the latest default branch, generated/ is replaced,
-    the two \\input lines are inserted after the marker comments, ONE commit is made.
-    Nothing is ever pushed, the preamble is never edited, and a dirty clone stops the run.
+  * OVERLEAF clone (`overleaf_clone` in the registry, when it is a git repo — since
+    2026-11-29 the git SUBMODULE `paper/`, the GitHub repository Overleaf syncs with):
+    generated/ is replaced, the extra folders (`overleaf_extra`, e.g. the experiments
+    report) are replaced, the two \\input lines are inserted after the marker comments
+    (only where the user put the markers), ONE commit is made. Two modes
+    (`overleaf_push` in the registry):
+      - `main`   (user 2026-11-29): the commit goes on the DEFAULT branch — the only
+                 branch Overleaf syncs — and is pushed to GitHub. Only the generated
+                 folders (and the article, if it holds markers) are ever staged.
+      - `branch` (the old rule): local branch `auto-results`, recreated from the default
+                 branch, never pushed.
+    The preamble is never edited and a dirty clone stops the run.
 The wrapper article is always compiled with tectonic (conda env `tectonic`) as the
 compile check; LaTeX errors fail the run.
 """
@@ -96,9 +104,11 @@ def insert_inputs(text: str, markers: dict) -> tuple[str, list, list]:
     return "\n".join(lines), inserted, missing
 
 
-def find_article(clone: Path, markers: dict) -> Path | None:
-    """The .tex that holds the main marker, else the one with \\documentclass."""
-    texs = [p for p in clone.rglob("*.tex") if "generated" not in p.parts]
+def find_article(clone: Path, markers: dict, skip: tuple = ()) -> Path | None:
+    """The .tex that holds the main marker, else the one with \\documentclass.
+    Folders this tool owns (`generated`, the extra folders in `skip`) are never the article."""
+    own = {"generated", *skip}
+    texs = [p for p in clone.rglob("*.tex") if not own & set(p.relative_to(clone).parts)]
     for p in texs:
         if markers["main"] in p.read_text(errors="replace"):
             return p
@@ -106,9 +116,10 @@ def find_article(clone: Path, markers: dict) -> Path | None:
     return docs[0] if len(docs) == 1 else None
 
 
-def missing_packages(clone: Path) -> list:
+def missing_packages(clone: Path, skip: tuple = ()) -> list:
+    own = {"generated", *skip}
     blob = "\n".join(p.read_text(errors="replace") for p in clone.rglob("*.tex")
-                     if "generated" not in p.parts)
+                     if not own & set(p.relative_to(clone).parts))
     blob += "\n".join(p.read_text(errors="replace") for p in clone.rglob("*.sty"))
     return [pk for pk in NEEDED_PACKAGES if pk not in blob]
 
@@ -121,16 +132,91 @@ def publish_offline(staged: Path, target_root: Path, date: str) -> dict:
     return summary
 
 
-def publish_overleaf(staged: Path, clone: Path, branch: str, markers: dict, message: str) -> dict:
+PATH_FIX_TAG = "% AUTO-PATHS"
+
+
+def tex_path_fix(text: str, folder: str) -> str:
+    """Make a stand-alone .tex in sub-folder `folder` compile whether LaTeX runs inside
+    that folder or in the project root (Overleaf compiles an open file that has its own
+    \\documentclass; the working directory is the file's folder, but do not depend on it)."""
+    if PATH_FIX_TAG in text:
+        return text
+    fix = (f"{PATH_FIX_TAG}: files are found from this folder or from the project root\n"
+           f"\\makeatletter\\def\\input@path{{{{{folder}/}}{{./}}}}\\makeatother\n"
+           f"\\graphicspath{{{{{folder}/}}{{./}}}}\n")
+    key = "\\usepackage{graphicx}"
+    i = text.find(key)
+    if i < 0:
+        return text
+    j = text.find("\n", i) + 1
+    return text[:j] + fix + text[j:]
+
+
+def stage_extra(extra: dict, root: Path, out: Path) -> Path:
+    """Copy one `overleaf_extra` entry into out/<name> as a SELF-CONTAINED folder:
+    symlinks are followed (Overleaf / Windows have none), logs are left out."""
+    src, dst = root / extra["source"], out / extra["name"]
+    if dst.exists():
+        shutil.rmtree(dst)
+    dst.mkdir(parents=True)
+    skip = shutil.ignore_patterns("*.log", "*.aux", "*.out", ".gitignore", ".cache", "*.json")
+    for item in extra["files"]:
+        s_item = src / item
+        if not s_item.exists():
+            raise RuntimeError(f"overleaf_extra '{extra['name']}': {s_item} does not exist")
+        if s_item.is_dir():
+            shutil.copytree(s_item, dst / item, ignore=skip)          # follows symlinks
+        else:
+            shutil.copy2(s_item, dst / item)
+    for tex in extra.get("path_fix", []):
+        f = dst / tex
+        f.write_text(tex_path_fix(f.read_text(), extra["name"]))
+    return dst
+
+
+def default_branch(clone: Path) -> str:
+    """'origin/<default>' — from origin/HEAD, else the first of main / master that exists."""
+    ref = git(clone, "symbolic-ref", "--short", "refs/remotes/origin/HEAD", check=False)
+    if ref:
+        return ref
+    for cand in ("origin/main", "origin/master"):
+        if git(clone, "rev-parse", "--verify", "--quiet", cand, check=False):
+            return cand
+    return "origin/master"
+
+
+def publish_overleaf(staged: Path, clone: Path, branch: str, markers: dict, message: str,
+                     mode: str = "branch", extras: tuple = (), push: bool = True) -> dict:
+    """mode 'branch': local `branch` recreated from the default branch, never pushed.
+    mode 'main': commit on the default branch and (push=True) push it; `extras` are
+    (name, staged_dir) folders replaced next to generated/."""
+    if mode not in ("branch", "main"):
+        raise RuntimeError(f"overleaf_push must be 'main' or 'branch', got {mode!r}")
     if git(clone, "status", "--porcelain"):
         raise RuntimeError(f"{clone} has uncommitted changes — commit or stash them first")
     git(clone, "fetch", "origin", check=False)           # offline is fine: use what we have
-    default = git(clone, "symbolic-ref", "--short", "refs/remotes/origin/HEAD", check=False)
-    base = default if default else "origin/master"
-    git(clone, "checkout", "-B", branch, base)
+    base = default_branch(clone)
+    if mode == "main":
+        branch = base.split("/", 1)[1]
+        local = git(clone, "rev-parse", "--verify", "--quiet", branch, check=False)
+        if local and git(clone, "rev-list", "--count", f"{base}..{branch}", check=False) not in ("", "0"):
+            # earlier commits that were never pushed: keep them, bring in the remote ones
+            git(clone, "checkout", branch)
+            git(clone, "merge", "--no-edit", base)
+        else:
+            git(clone, "checkout", "-B", branch, base)
+    else:
+        git(clone, "checkout", "-B", branch, base)
     summary = diff_summary(staged, clone / "generated")
     replace_dir(staged, clone / "generated")
-    article = find_article(clone, markers)
+    owned = ["generated"]
+    summary["extras"] = {}
+    for name, src in extras:
+        summary["extras"][name] = diff_summary(src, clone / name)
+        replace_dir(src, clone / name)
+        owned.append(name)
+    skip = tuple(n for n, _ in extras)
+    article = find_article(clone, markers, skip)
     summary["article"] = str(article.relative_to(clone)) if article else None
     summary["markers_missing"] = list(markers)
     if article is not None:
@@ -138,14 +224,27 @@ def publish_overleaf(staged: Path, clone: Path, branch: str, markers: dict, mess
         if inserted:
             article.write_text(new)
         summary["markers_inserted"], summary["markers_missing"] = inserted, missing
-    summary["packages_missing"] = missing_packages(clone)
-    git(clone, "add", "-A")
-    if git(clone, "status", "--porcelain"):
+    summary["packages_missing"] = missing_packages(clone, skip)
+    if article is not None and summary.get("markers_inserted"):
+        owned.append(str(article.relative_to(clone)))
+    git(clone, "add", "-A", "--", *owned)                # only what this tool owns
+    if git(clone, "diff", "--cached", "--name-only"):
         git(clone, "commit", "-m", message)
         summary["commit"] = git(clone, "rev-parse", "--short", "HEAD")
     else:
         summary["commit"] = None
-    summary["branch"], summary["base"] = branch, base
+    summary["branch"], summary["base"], summary["mode"] = branch, base, mode
+    summary["pushed"], summary["push_error"] = False, None
+    if mode == "main" and push:
+        ahead = git(clone, "rev-list", "--count", f"{base}..HEAD", check=False)
+        if ahead not in ("", "0"):
+            res = subprocess.run(["git", "-C", str(clone), "push", "origin", f"HEAD:{branch}"],
+                                 capture_output=True, text=True)
+            summary["pushed"] = res.returncode == 0
+            if res.returncode != 0:
+                summary["push_error"] = res.stderr.strip().splitlines()[-1] if res.stderr.strip() else "push failed"
+        else:
+            summary["pushed"] = None                     # nothing new to push
     return summary
 
 

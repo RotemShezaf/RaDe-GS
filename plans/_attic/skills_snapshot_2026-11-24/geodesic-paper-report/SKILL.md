@@ -5,8 +5,9 @@ description: >
   (per-resolution MAE / L-infinity, order of accuracy, dataset-size scaling, per-animal,
   hyper-parameters), paper-styled convergence figures (PDF + PNG), headline-number macros
   and two include files — from the mesh-track eval trees (unit spheres and TOSCA*), and
-  place them in a `generated/` folder of the Overleaf project on a local `auto-results`
-  branch (never pushed), or in an offline stand-in that is compiled as a check. Use this
+  place them in a `generated/` folder of the Overleaf project (the GitHub repository Overleaf
+  syncs with, submodule `paper/` of RaDe-GS; committed on its default branch and pushed), or
+  in an offline stand-in that is compiled as a check. Use this
   skill whenever the user says "update the paper tables", "regenerate the paper figures",
   "fill the tables", "paper report", "ICML tables", "Overleaf tables", "update Overleaf",
   "put the results in the article", "refresh the generated results", "what is still
@@ -25,7 +26,7 @@ registry file, so changing what the paper shows is a registry edit, not a code c
 
 - Registry: `RaDe-GS/report_presentation/paper_registry.yaml`
 - Offline target (until the Overleaf clone exists): `RaDe-GS/report_presentation/paper_generated/`
-- Overleaf clone (when present): `~/overleaf/geodesic_paper`, branch `auto-results`
+- Paper repository (when present): submodule `RaDe-GS/paper/` (Overleaf's GitHub repository), default branch, pushed
 - Design decisions: `RaDe-GS/plans/plan_geodesic_paper_report_skill_2026-11-17.md`
 
 ## Run it
@@ -161,31 +162,41 @@ that feeds the Markdown mirror in `scripts/sphere_mesh/iso_log/EXPERIMENTS.md`.
 
 ## Overleaf
 
-Until `~/overleaf/geodesic_paper` exists the skill only fills the offline target and
-compiles `main.tex` there (a stand-alone wrapper, not the article) → `main.pdf`.
+The paper lives in the GitHub repository that Overleaf syncs with, added to RaDe-GS as the
+git submodule `paper/` (registry `overleaf_clone: paper`; user decision 2026-11-29,
+`plans/plan_overleaf_github_submodule_2026-11-29.md`). Until `paper/` exists the skill only
+fills the offline target and compiles `main.tex` there (a stand-alone wrapper, not the
+article) → `main.pdf`.
 
-To connect Overleaf the user clones the project once themselves (the git token must not
-pass through Claude):
+Overleaf ⇄ GitHub is a manual sync of ONE branch (the default one): in Overleaf,
+*Menu → GitHub → Pull GitHub changes into Overleaf* and *Push Overleaf changes to GitHub*.
+Tell the user to pull after every publish; nothing shows on Overleaf before that.
 
-```bash
-mkdir -p ~/overleaf && git clone https://git@git.overleaf.com/6ab6c4670fc66f72ed88b0e8 ~/overleaf/geodesic_paper
-```
+The user may add two comment lines to the article where the results belong:
+`% AUTO-RESULTS-MAIN` and `% AUTO-RESULTS-APPENDIX`. Each run (registry `overleaf_push: main`):
 
-and adds two comment lines to the article where the results belong:
-`% AUTO-RESULTS-MAIN` and `% AUTO-RESULTS-APPENDIX`. From then on each run:
-
-1. stops if the clone has uncommitted changes;
-2. fetches, recreates branch `auto-results` from the latest default branch (so the user's
-   own Overleaf edits are always included and conflicts cannot pile up);
-3. replaces `generated/`, inserts `\input{generated/results_main}` /
-   `\input{generated/results_appendix}` right after the markers (idempotent; a missing
-   marker is reported, never guessed);
-4. reports any of `booktabs`, `graphicx`, `amsmath` missing from the project — it does not
+1. stops if the paper repository has uncommitted changes;
+2. fetches and checks out the default branch at its latest remote state (edits made on
+   Overleaf and pushed to GitHub are kept; local commits that were never pushed are merged);
+3. replaces `generated/` and every `overleaf_extra` folder (now `experiments_report/`: the
+   report source, its tables / figures and `report.pdf`, self-contained — links followed,
+   `report.tex` gets two `% AUTO-PATHS` lines so it compiles from its folder or the root);
+4. inserts `\input{generated/results_main}` / `\input{generated/results_appendix}` right
+   after the markers (idempotent; a missing marker is reported, never guessed);
+5. reports any of `booktabs`, `graphicx`, `amsmath` missing from the project — it does not
    edit the preamble, ICML style files are easy to break;
-5. makes one commit and **does not push**. Overleaf's git bridge accepts only its default
-   branch; the user reviews `git diff origin/master..auto-results`, merges and pushes.
+6. makes one commit of ONLY the paths it owns and pushes it to the default branch on
+   GitHub. `--no_push` stops after the commit. A rejected push keeps the commit; the next
+   run merges the remote first. After a push the RaDe-GS submodule pointer `paper` is
+   modified — commit it in RaDe-GS when the user asks for a commit.
 
-Relay steps 3–5's messages to the user verbatim; they are what the user must act on.
+`overleaf_push: branch` is the old rule (local branch `auto-results`, recreated from the
+default branch, never pushed; no extra folders).
+
+The experiments report is NOT rebuilt by this skill: rebuild it first with
+`scripts/sphere_mesh/iso_log/report/build_experiments_report.py` when its numbers changed.
+
+Relay the `[overleaf]` messages to the user verbatim; they are what the user must act on.
 
 ## Checks to do after a run
 

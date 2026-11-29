@@ -21,6 +21,7 @@ The pipeline has two independent tracks:
 | `sdf_analysis/` | Per-Gaussian SDF research: analysis, debug, and sweep scripts (experimental) | [CLAUDE.md](sdf_analysis/CLAUDE.md) |
 | `scripts/` | Bash orchestration for all pipeline stages | [CLAUDE.md](scripts/CLAUDE.md) |
 | `plans/` | Design plans — read before touching multi-step tasks | [CLAUDE.md](plans/CLAUDE.md) |
+| `paper/` | **Git submodule** — the article's GitHub repository (synced with Overleaf). Only `generated/` and `experiments_report/` are written by tools; never edit `main.tex` | |
 | `Gaussian_MAE/` | **Reference only** — copied from ShapeSplat repo for inspiration; do not run |
 | `train.py`, `render.py` | Original RaDe-GS Gaussian splatting training (forked, may be modified) |
 | `calculate_sdf.py`, `calculate_centers_sdf.py` | Per-Gaussian SDF computation (pipeline entry-points; see `sdf_analysis/`) |
@@ -121,9 +122,12 @@ doubling, +-2%, **NOT nested**); every vertex lies on the unit sphere to <1e-12
 - **Paper material — `geodesic-paper-report` skill (2026-11-17/24):** paper tables / figures /
   number macros for spheres + TOSCA* come from ONE registry,
   `report_presentation/paper_registry.yaml`, into `report_presentation/paper_generated/`
-  (`generated/` + a tectonic-compiled preview `main.pdf`) and — once the user clones the
-  Overleaf project to `~/overleaf/geodesic_paper` — onto a local `auto-results` branch (never
-  pushed). **User decisions (2026-11-24):** THE Huberman baseline STAYS ring-3 V⁴
+  (`generated/` + a tectonic-compiled preview `main.pdf`) and into the PAPER repository —
+  the GitHub repository Overleaf syncs with, git submodule **`paper/`** (user 2026-11-29):
+  `generated/` + `experiments_report/` (the supervisor report, self-contained) are committed
+  on its `main` branch and pushed (`overleaf_push: main`; the article `main.tex` is never
+  edited); the user then clicks *Menu → GitHub → Pull GitHub changes into Overleaf*. See
+  `plans/plan_overleaf_github_submodule_2026-11-29.md`. **User decisions (2026-11-24):** THE Huberman baseline STAYS ring-3 V⁴
   (`main_huberman: hub_k4_r3`; the paper's support) with the other variants in the V^k figure;
   orders carry **± = standard error of the slope** and the all-levels order is the main number
   (the asymptotic range, which excludes the collapse jump, is secondary); a **model table**
@@ -268,7 +272,7 @@ Always ask questions using clickable checkboxes/interactive options, even for si
 | `GenerateData/tools/butterfly_embed.py` (`--embed_method butterfly`) | **Opt-in, NOT default** — tested vs isotropic 2026-06-24, lost on slivers (kept for reference) |
 | `tosca_<animal>_ncc_3d_new.txt` | **Active** — Phase-1 quality-accepted NEW sweeps (distinct from `_sdf` SDF-track lists) |
 | `embed-geodesic-pipeline` skill | **Active** — 4-stage embed→validate→geodesic→validate driver |
-| `geodesic-paper-report` skill + `report_presentation/paper_registry.yaml` + `report_presentation/paper_generated/` | **Active** — paper tables/figures/number macros (spheres + TOSCA*) → `generated/` for Overleaf (local branch `auto-results`, never pushed) with a tectonic compile check; stages `coverage \| generate \| publish`, `--dry_run`; orders ± standard error; float64/float32 table; model tables verified on the checkpoints; main Huberman baseline = ring-3 V⁴ (user 2026-11-24) |
+| `geodesic-paper-report` skill + `report_presentation/paper_registry.yaml` + `report_presentation/paper_generated/` | **Active** — paper tables/figures/number macros (spheres + TOSCA*) → `generated/` (+ `experiments_report/`) in the paper repository = submodule `paper/` (Overleaf's GitHub repository; committed on `main` and pushed, user 2026-11-29) with a tectonic compile check; stages `coverage \| generate \| publish`, `--dry_run`; orders ± standard error; float64/float32 table; model tables verified on the checkpoints; main Huberman baseline = ring-3 V⁴ (user 2026-11-24) |
 | `geodesic-viz-report-mesh` skill | **Active** — mesh-track (clrf) report: VTP/FMM/heat baselines per level + convergence graphs + surface heatmaps + tables + docx (2026-07-09) |
 | `report_presentation/notebooklm_2026-05-28/seventh_version_report.*` + `presentation_v7.*` | **Active** — current status report/deck (v7, 2026-07-13, mesh track headline); rebuild via `build_docx_v7.py` / `edit_pptx_v7.py`; PDFs via `~/apps/libreoffice/opt/libreoffice26.2/program/soffice` |
 

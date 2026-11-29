@@ -5,9 +5,23 @@
 #
 # Paths are relative to the RaDe-GS root unless absolute / starting with "~".
 
-overleaf_clone: ~/overleaf/geodesic_paper        # used when it exists (Q2); else offline_target
+# The paper = the GitHub repository that Overleaf syncs with, a git SUBMODULE of RaDe-GS
+# (user 2026-11-29; plans/plan_overleaf_github_submodule_2026-11-29.md). Until the
+# submodule exists only the offline target is filled.
+overleaf_clone: paper
 offline_target: report_presentation/paper_generated
-branch: auto-results                              # recreated from the default branch each run (Q37)
+# main   = commit generated/ + the extra folders on the paper's DEFAULT branch and push to
+#          GitHub (the only branch Overleaf syncs; user 2026-11-29). --no_push = commit only.
+# branch = the old rule: local branch `branch`, recreated from the default branch, never pushed.
+overleaf_push: main
+branch: auto-results                              # used by overleaf_push: branch (Q37)
+# Extra self-contained folders copied into the paper repository (overleaf_push: main only).
+# `path_fix` files get two lines so they compile from their folder or the project root.
+overleaf_extra:
+  - name: experiments_report
+    source: report_presentation/experiments_report_2026-11-24
+    files: [report.tex, report.pdf, analysis, gen, generated]
+    path_fix: [report.tex]
 markers: {main: "% AUTO-RESULTS-MAIN", appendix: "% AUTO-RESULTS-APPENDIX"}
 eval_base: geodesic_propagation/eval_propagation_debug
 # Dataset-size sweep + hyper-parameter sections are read from the sphere registry so the
