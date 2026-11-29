@@ -72,3 +72,28 @@ in Overleaf. To show the tables in the article the user adds `\usepackage{bookta
 where wanted, `\input{generated/numbers}`, `\input{generated/results_main}`,
 `\input{generated/results_appendix}` (or the two marker comments, then the tool inserts the
 last two). The report text itself was not rewritten for the must-run results.
+
+## Addendum — tables inside the article (2026-11-29, later the same day)
+
+User request after pulling in Overleaf: "now put the results table and pdf at the overleaf".
+Decisions (AskUserQuestion): tables go in a NEW section after "Preliminary Results"; the
+report PDF stays a separate file (`experiments_report/report.pdf`); "check what to do with
+Huberman".
+
+Done in `paper/main.tex` (commit b4e551c, pushed to `main`; this is the first time the
+article itself was edited — only additions, the existing text and the supervisors' comments
+are untouched):
+- preamble: `\usepackage{booktabs}`;
+- new section "Updated Experimental Results" before "Research Plan": `\input{generated/numbers}`,
+  a five-sentence introduction (what the dagger rows are, finest-level error and all-levels
+  order of ours and of the re-implemented baseline, all from the number macros), the marker
+  `% AUTO-RESULTS-MAIN` and `\input{generated/results_main}`;
+- new appendix section "Full experimental tables": marker `% AUTO-RESULTS-APPENDIX` and
+  `\input{generated/results_appendix}`.
+Compile check on the server (tectonic): OK, 35 pages, no undefined reference; one generated
+table (inference settings) is 12 pt too wide.
+
+While this was prepared, two commits arrived on GitHub from Overleaf (a long comment block by
+Ron Kimmel in `main.tex` + a new file `interpolation_order.tex`); the push was rejected, the
+edit was replayed on top of them without conflict. Lesson: always `git fetch` in `paper/`
+right before committing — the supervisors edit `main.tex` on Overleaf.
