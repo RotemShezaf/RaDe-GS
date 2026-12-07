@@ -384,3 +384,81 @@ with Eldad).
 - The `base` arm (old recipe on the new files) is NOT launched: the data are bit-identical
   to the parent and the model with default options is bit-identical to the baseline model
   (unit test), so E0 remains the reference.
+
+### Log — 2026-12-07 (session resumed after six days)
+
+**State found.** All nine trainings finished on 2–3 December (150 epochs; previews 30).
+Uniform chains complete. The four V⁴ chains (hemb, corr, corr_hemb, hlin) stopped inside
+their fine-level fleets on 3 December: host on gipdeep9 hit its time limit (16:53), the
+others were lost with their allocations. E0 fleets complete (in-between, h_min/2, /4 with
+20 spheres, h_min/8 with 5, float32 + float64 arithmetic). E-10 (h_min/16) had not started.
+The must-run chain `k4_none_ring4` finished on 4 December; its host `icml_host_r23`
+(gipdeep7, job 129583) is idle and still holds one GPU — not touched.
+
+**First results (MAE, held-out spheres, float32; `haber/collect_results.py`).**
+
+| V⁴ allocation | h_min | h_min/2 | h_min/4 | h_min/8 | order in range (24 res.) | order, h_min and finer |
+|---|---|---|---|---|---|---|
+| E0 full solution | 1.41e-5 | 1.13e-5 | 8.98e-6 | 1.06e-5 | 3.54 ± 0.08 | 0.16 ± 0.10 |
+| E1 + h-embedding | 1.54e-5 | 4.54e-5 | 2.19e-4 | open | 3.73 ± 0.12 | −1.92 ± 0.20 |
+| E1L + linear h | 1.35e-5 | 3.66e-5 | 5.89e-5 | open | 3.68 ± 0.10 | −1.07 ± 0.22 |
+| E1 fine-tune preview | 1.39e-5 | 9.2e-5 | 1.95e-4 | 2.83e-4 | 3.61 ± 0.09 | −1.41 ± 0.36 |
+| E2 correction | 1.73e-4 | 1.88e-4 | 2.73e-4 | open | 2.36 ± 0.08 | −0.33 ± 0.12 |
+| E3 correction + h-emb. | 2.38e-4 | 1.80e-3 | 8.91e-4 | open | 2.17 ± 0.20 | −0.95 ± 1.14 |
+
+Uniform allocation: E0 7.53e-5 / 5.72e-5 / 5.44e-5 / 5.17e-5 (order 0.93 ± 0.15 in range);
+E1 5.70e-5 / 6.40e-5 / 1.29e-4 / 2.13e-4; E3 2.37e-4 / 1.37e-3 / 1.01e-3 / 3.22e-4;
+E2 7.79e-3 (see below). Float64 arithmetic with the same weights agrees with float32 to
+about 1 % wherever both exist. Frozen h (h = h_min below the range) helps the h-embedding
+arms but does not reach E0 (V⁴ fine-tune preview: 4.9e-5 / 5.2e-5 at h_min/2, /4).
+E3-V⁴ has a spike at the in-between resolution V = 5,533 (4.0e-3) — not yet examined.
+
+**Suspect arm diagnosed — uniform E2 (correction).** Per sphere the error is a constant
+positive offset (bias = MAE, no correlation with distance), 2e-4 … 1.9e-2 depending on the
+sphere. It is created in the first updates next to the source: with `--seed_mode none` the
+first-ring vertices enter with their Euclidean value and are then re-predicted from one or
+two known neighbours; this checkpoint overestimates there (+3 % on the nearest neighbour)
+and the wavefront carries the offset. Test: `--seed_mode all_visited` (first ring fixed at
+its Euclidean value) on spheres 80, 81, 84, 85, 86 at V = 6,800 gives 2.2–2.8e-4 on all
+five (unseeded: 2.7e-4, 1.8e-2, 1.6e-2, 1.7e-2, 1.9e-2). So: a start-up failure of this
+model, not an evaluation bug; the same code is clean for V⁴-E2 and uniform-E3 on the same
+spheres. Seeded-protocol fleets launched for uniform E2 and uniform E0 (control), suffix
+`_seeded`.
+
+**User decisions (20 questions, 2026-12-07).**
+1. Plateau below the range: run the one-step test and a float64-weights fine-tune; AFTER
+   these checks train the V⁴ model on a wider range of h. The user's reading: "the model
+   simply reached a numerical limit".
+2. h-embedding: report + frozen-h evaluations on every h-embedding arm.
+3. Correction: diagnose first (one-step test, u_C error per resolution).
+4. Uniform correction arm: diagnose before reporting (done, above).
+5. Wider ladder = the current 8M-row V⁴ dataset + 8M new rows on new log levels between
+   V = 6,800 and 27,200, ∝ V⁴ among themselves.
+6. Finish all open evaluations. 7. h_min/16: E0-V⁴ only. 8. Three GPUs for this round.
+9. Note: first version after the checks, short (2–3 pages), four main arms per allocation
+   (E0, E1, E2, E3; linear-h and the fine-tune preview in an appendix table).
+10. Coarse levels V = 14 / 21 / 32: keep in the tables with a footnote, exclude from the
+    order fits of learned methods.
+11. One seed is stated; no repeats now. 12. The reply to Eldad was NOT sent yet (give the
+    corrected FMM sentence). 13. **3.54 is the formal order; the behaviour below the range
+    is a side note.** 14. Huberman track after the first note.
+15. Disk: the user deleted datasets themselves (patch folder 1,472 → 1,253 GB, 37 → 24
+    folders); I delete nothing except my own part files. 16. Commit on the current branch,
+    no push (done: a15dd85). 17. CLAUDE.md files with the final report. 18. Paper output
+    unchanged for now (only the coarse-level footnote).
+
+**Launched 2026-12-07** (three new 1-GPU hosts, 5 days: tmux `haber2_host_gipdeep1` job
+130618 [RTX 2080 Ti, 56 CPUs], `haber2_host_gipdeep9` job 130619 [A40, 56 CPUs],
+`haber2_host_gipdeep6` job 130620 [GTX 1080 Ti, 24 CPUs]; not under a watchdog):
+- gipdeep9: the V⁴ chains hemb, corr, hlin resumed with `--skip_train`
+  (`chain_haber_<name>.resume.log`); gipdeep6: corr_hemb.
+- gipdeep1: E-10, E0-V⁴ at V = 1,740,800, spheres 80–84, float32 + float64 arithmetic.
+- New diagnostic `run_eval_propagation.py --oracle_inputs` (ONE-STEP test: points accepted
+  in exact order, every update sees the exact distances of its visited neighbours; the
+  saved values are the single-update predictions; suffix `_onestep`) and `--out_suffix`.
+  Launcher `haber/run_diagnostics.sh --mode onestep|seeded|hfix8`. Running: one-step for
+  E0-V⁴ and E2-V⁴ (gipdeep1), seeded for uniform E2 + uniform E0 (gipdeep6).
+  First value: E0-V⁴, sphere80, V = 6,800: one-step MAE 5.4e-6 against 1.5e-5 propagated.
+- Float64-weights test: `sphere_iso_log_mm_80_k4_ft64_ring4` (full float64 network) and
+  its control `…_ft32_ring4` (identical, float32), both 10 epochs from the E0 weights at
+  lr 1e-5 on E0's own dataset, then the full evaluation chain (gipdeep9).

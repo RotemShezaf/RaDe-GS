@@ -68,7 +68,8 @@ def collect(model):
         level, suffix = m.group(1), m.group(2)
         if root in FINE_LEVELS and level not in FINE_LEVELS[root]:
             continue
-        if suffix not in ("", "_f64arith", "_nofloor", "_hfix", "_nofloor_f64arith"):
+        if suffix not in ("", "_f64arith", "_nofloor", "_hfix", "_nofloor_f64arith",
+                          "_onestep", "_f64arith_onestep", "_seeded", "_hfix_onestep"):
             continue
         a = np.genfromtxt(csv, delimiter=",", skip_header=1, usecols=(3,))
         a = a[np.isfinite(a)]

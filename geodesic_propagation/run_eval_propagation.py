@@ -208,6 +208,19 @@ def parse_args():
              "See plans/plan_haber_h_embedding_correction_2026-12-01.md (E-1).",
     )
     parser.add_argument(
+        "--out_suffix", type=str, default="",
+        help="Extra suffix of the output dir, for protocol variants that have no "
+             "suffix of their own (e.g. '--seed_mode all_visited --out_suffix _seeded').",
+    )
+    parser.add_argument(
+        "--oracle_inputs", action="store_true",
+        help="(diagnostic) ONE-STEP test: accept points in GT order and feed every "
+             "prediction the EXACT distances of its visited neighbours; the saved "
+             "'distances' are the single-update predictions (no accumulation). "
+             "Output dir gets a '_onestep' suffix. Plan_haber_h_embedding_correction "
+             "(2026-12-07).",
+    )
+    parser.add_argument(
         "--h_override", type=float, default=None,
         help="Control for h-embedding models: freeze the EMBEDDED mesh size at this "
              "value (e.g. the finest trained h) instead of the local edge length. "
@@ -326,6 +339,10 @@ def main():
         output_dir = output_dir.parent / f"{output_dir.name}_f64arith"
     if args.h_override is not None:
         output_dir = output_dir.parent / f"{output_dir.name}_hfix"
+    if args.oracle_inputs:
+        output_dir = output_dir.parent / f"{output_dir.name}_onestep"
+    if args.out_suffix:
+        output_dir = output_dir.parent / f"{output_dir.name}{args.out_suffix}"
 
     # ── Skip-existing: bail out early if a COMPLETE result already exists ──
     # Keyed off the final result artifact (propagation_debug.npz, written last),
@@ -741,11 +758,12 @@ def main():
         max_visited=args.max_visited,
         refine_passes=args.refine_passes,
         refine_interval=args.refine_interval,
-        gt_distances=gt_dists if args.gt_order else None,
+        gt_distances=gt_dists if (args.gt_order or args.oracle_inputs) else None,
         refine_ring1=args.refine_ring1,
         seed_mode=args.seed_mode,
         single_pop=args.single_pop,
         blocked_indices=blocked,
+        oracle_inputs=args.oracle_inputs,
     )
     t_prop = time.perf_counter() - t0
 

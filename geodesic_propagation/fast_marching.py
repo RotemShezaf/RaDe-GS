@@ -596,9 +596,17 @@ class FastMarchingPropagator:
         seed_mode: str = "all_visited",
         single_pop: bool = False,
         blocked_indices: Optional[Union[List[int], np.ndarray]] = None,
+        oracle_inputs: bool = False,
     ) -> np.ndarray:
         """
         Run Fast Marching with batched model predictions for efficiency.
+
+        ``oracle_inputs`` (diagnostic, 2026-12-07, plan_haber_h_embedding_correction):
+        ONE-STEP test. Needs ``gt_distances`` (points are accepted in GT order). Every
+        accepted point is written to the state with its GT distance, so each model
+        prediction sees EXACT values at its visited neighbours; the prediction itself
+        is only recorded and returned. The result is the local (single-update) error
+        of the solver, with no accumulation along the propagation.
         
         Identical algorithm to ``propagate`` but the per-iteration update of
         affected wavefront points is grouped into GPU-sized batches via
@@ -643,6 +651,9 @@ class FastMarchingPropagator:
             Array of geodesic distances for all points
         """
         self.reset()
+        if oracle_inputs and gt_distances is None:
+            raise ValueError("oracle_inputs=True needs gt_distances")
+        _oracle_pred = np.full(self.num_points, np.inf) if oracle_inputs else None
 
         # Register blocked points before initializing sources so that
         # initialize_sources() already respects the blocked mask.
@@ -650,6 +661,8 @@ class FastMarchingPropagator:
             self._blocked_mask[np.asarray(blocked_indices, dtype=np.intp)] = True
 
         self.initialize_sources(source_indices)
+        if oracle_inputs:
+            _oracle_pred[np.asarray(source_indices, dtype=np.intp)] = 0.0
 
         # Store all source positions for Euclidean floor computation
         # (multi-source: floor = min Euclidean distance to any source)
@@ -726,6 +739,9 @@ class FastMarchingPropagator:
 
         for nbr_idx in seed_visited:
             euc_dist = self._euclidean_floor(nbr_idx)
+            if oracle_inputs:
+                _oracle_pred[nbr_idx] = euc_dist
+                euc_dist = float(gt_distances[nbr_idx])
             self.distances[nbr_idx] = euc_dist
             self.wavefront.set_visited(nbr_idx, euc_dist)
             self.visited_mask[nbr_idx] = True
@@ -817,6 +833,10 @@ class FastMarchingPropagator:
             
             # Mark all accepted points as visited.
             for point_idx, distance in accepted:
+                if oracle_inputs:
+                    # one-step test: keep the prediction aside, propagate the GT value
+                    _oracle_pred[point_idx] = distance
+                    distance = float(gt_distances[point_idx])
                 self.distances[point_idx] = distance
                 self.visited_mask[point_idx] = True
                 if distance > self._max_visited_dist:
@@ -883,6 +903,9 @@ class FastMarchingPropagator:
                     label=f"post-FM {pass_idx + 1}/{refine_passes}",
                 )
 
+        if oracle_inputs:
+            # return the recorded single-update predictions (state held GT values)
+            self.distances = _oracle_pred
         return self.distances
 
     def _run_refinement_pass(
