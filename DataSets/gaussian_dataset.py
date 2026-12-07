@@ -984,6 +984,17 @@ class GaussianPatchDataset(Dataset):
                         # geo-PE factor at DATA precision (geo_center_norm_scale,
                         # D6): inverse applied in _denormalize_results.
                         nbhd[real_mask, gc_off] *= self.geo_center_norm_scale
+                # Opt-in distance-like columns of the correction formulation
+                # (plan_haber_h_embedding_correction_2026-12-01): 'fmm' (global FMM
+                # value, same frame as the geodesic column) and 'h_rel' (local mesh
+                # size in label units) scale by max_dist like every distance —
+                # neighbours AND the point's own value. 'h_local' (absolute mesh
+                # size, the h-embedding input) is never normalized.
+                for _dist_attr in ("fmm", "h_rel"):
+                    if _dist_attr in attr_offsets:
+                        _off = attr_offsets[_dist_attr][0]
+                        nbhd[real_mask, _off] /= max_dist
+                        pf[_off] = pf[_off] / max_dist
 
                 neighborhood[b] = nbhd
                 point_features[b] = pf
@@ -1078,6 +1089,15 @@ class GaussianPatchDataset(Dataset):
             neighborhood[real_mask, gc_off] *= max_dist
             if self.geo_center_norm_scale != 1.0:
                 neighborhood[real_mask, gc_off] /= self.geo_center_norm_scale
+        for _dist_attr in ("fmm", "h_rel"):
+            if _dist_attr in self.attributes:
+                _off = 0
+                for attr in self.attributes:
+                    if attr == _dist_attr:
+                        break
+                    _off += {"xyz": 3, "rotation": 4, "normals": 3, "scale": 3, "sh": 3, "_aug_normals": 3}.get(attr, 1)
+                neighborhood[real_mask, _off] *= max_dist
+                point_features[_off] = point_features[_off] * max_dist
         target = target * max_dist
 
         return neighborhood, point_features, target

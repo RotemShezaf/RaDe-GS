@@ -49,6 +49,7 @@ class ModelHandler:
         config: Optional[Dict[str, Any]] = None,
         device: Optional[str] = None,
         train_config_path: Optional[Union[str, Path]] = None,
+        arith_dtype: Optional[str] = None,
     ):
         """
         Initialize the model handler.
@@ -66,7 +67,16 @@ class ModelHandler:
                 not the case for most checkpoints (they only ever contain
                 ``best_model.pth``). Takes precedence over the checkpoint-dir
                 search in ``_load_yaml_config``.
+            arith_dtype: Opt-in INFERENCE-ONLY arithmetic override
+                (plan_haber_h_embedding_correction_2026-12-01, step E-1).
+                ``"float64"`` upcasts a float32 checkpoint AFTER its weights are
+                loaded, so the SAME trained weights (exactly representable in
+                float64) are evaluated in float64 arithmetic. ``None`` (default)
+                = unchanged: the checkpoint weight dtype decides.
         """
+        if arith_dtype not in (None, "float32", "float64"):
+            raise ValueError(f"arith_dtype must be None|float32|float64, got {arith_dtype!r}")
+        self._arith_dtype = arith_dtype
         # Set device
         if device is None:
             self.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -454,6 +464,14 @@ class ModelHandler:
                         if 'geodesic_center' in d_attrs and \
                                 [x for x in d_attrs if x != 'geodesic_center'] == merged.get('attributes'):
                             merged['attributes'] = d_attrs
+                    # Opt-in aux columns of the h-embedding / FMM-correction models
+                    # (2026-12-01, plan_haber_h_embedding_correction): they are
+                    # selected INSIDE the model, so the encoder width does not reveal
+                    # them — the dataset's attribute list is authoritative.
+                    _dcfg = self._dataset_config_from_yaml() or {}
+                    _d_attrs = [x for x in _dcfg.get('attributes', []) if not x.startswith('_')]
+                    if any(x in _d_attrs for x in ('fmm', 'h_local', 'h_rel')):
+                        merged['attributes'] = _d_attrs
                     self.config = merged
                 else:
                     self.config = inferred
@@ -489,7 +507,18 @@ class ModelHandler:
             print("Checkpoint weights are float64 -> model runs in float64")
 
         self.model.load_state_dict(state_dict)
-        
+
+        # Inference-only arithmetic override (step E-1, 2026-12-01): upcast AFTER
+        # the weights are in place, so the float32-trained values are kept exactly.
+        if getattr(self, "_arith_dtype", None) == "float64" \
+                and next(self.model.parameters()).dtype != torch.float64:
+            self.model = self.model.double()
+            print("arith_dtype=float64 -> float32-trained weights run in float64 arithmetic")
+        elif getattr(self, "_arith_dtype", None) == "float32" \
+                and next(self.model.parameters()).dtype != torch.float32:
+            raise ValueError("arith_dtype=float32 on a float64 checkpoint would "
+                             "round the trained weights; not supported.")
+
         self.model.to(self.device)
         self.model.eval()
         

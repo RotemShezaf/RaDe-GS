@@ -34,7 +34,7 @@ try:
         TransformerDecoderBlock,
         GeodesicEmbedding,
     )
-    from utils import get_attribute_dim, get_attributes_indices, PositionalEncoding, SpatialPositionalEncoding, GeodesicScalarEncoding, RelativePositionBias, compute_geodesic_distance_scores, ATTRIBUTE_DIMS
+    from utils import get_attribute_dim, get_attributes_indices, PositionalEncoding, SpatialPositionalEncoding, GeodesicScalarEncoding, RelativePositionBias, compute_geodesic_distance_scores, ATTRIBUTE_DIMS, MeshSizeEmbedding, HABER_AUX_ATTRIBUTES
 except ImportError:
     from .transformer import (
         GaussianPatchEncoder,
@@ -48,7 +48,7 @@ except ImportError:
         TransformerDecoderBlock,
         GeodesicEmbedding,
     )
-    from .utils import get_attribute_dim, get_attributes_indices, PositionalEncoding, SpatialPositionalEncoding, GeodesicScalarEncoding, RelativePositionBias, compute_geodesic_distance_scores, ATTRIBUTE_DIMS
+    from .utils import get_attribute_dim, get_attributes_indices, PositionalEncoding, SpatialPositionalEncoding, GeodesicScalarEncoding, RelativePositionBias, compute_geodesic_distance_scores, ATTRIBUTE_DIMS, MeshSizeEmbedding, HABER_AUX_ATTRIBUTES
 
 
 class GaussianPatchTransformer(nn.Module):
@@ -87,9 +87,20 @@ class GaussianPatchTransformer(nn.Module):
         geo_center_mode: str = "zero",
         geo_pe_scale: float = 1.0,
         geo_pe_scale_learnable: bool = False,
+        h_embedding: str = "none",
+        formulation: str = "full",
     ):
         """
         Initialize GaussianPatchTransformer.
+
+        ``h_embedding`` / ``formulation`` (opt-in, 2026-12-01,
+        plan_haber_h_embedding_correction; absent ⇒ unchanged):
+          h_embedding: "none" | "sinusoidal_log" | "linear" — embed the local mesh
+              size (point value of the 'h_local' attribute) and add it to every token.
+          formulation: "full" (predict u) | "fmm_correction" (the head outputs u_C and
+              the prediction is u_FMM + h * u_C, built from the point values of the
+              'fmm' and 'h_rel' attributes; the neighbour encoder sees xyz, the
+              neighbour's FMM value, u - u_FMM of the neighbour, and u).
         
         Args:
             attributes: List of Gaussian attributes for neighbors (e.g., ["xyz", "opacity", "scale"])
@@ -200,6 +211,42 @@ class GaussianPatchTransformer(nn.Module):
         encoder_attributes = list(attributes)
         if geo_center_mode == "drop" and "geodesic_center" in encoder_attributes:
             encoder_attributes = [a for a in encoder_attributes if a != "geodesic_center"]
+
+        # ── h-embedding / correction formulation (opt-in, 2026-12-01) ──────────
+        if h_embedding not in ("none", "sinusoidal_log", "linear"):
+            raise ValueError(f"h_embedding must be none|sinusoidal_log|linear, got '{h_embedding}'")
+        if formulation not in ("full", "fmm_correction"):
+            raise ValueError(f"formulation must be full|fmm_correction, got '{formulation}'")
+        self.h_embedding = h_embedding
+        self.formulation = formulation
+        self.h_override = None   # inference control: freeze the embedded h (float) or None
+        self._haber_cols = any(a in attributes for a in HABER_AUX_ATTRIBUTES)
+        if h_embedding != "none" and "h_local" not in attributes:
+            raise ValueError("h_embedding requires the 'h_local' attribute in the dataset")
+        if formulation == "fmm_correction" and not ("fmm" in attributes and "h_rel" in attributes):
+            raise ValueError("formulation='fmm_correction' requires the 'fmm' and 'h_rel' attributes")
+        if self._haber_cols:
+            if attributes[0] != "xyz":
+                raise ValueError("the fmm/h_local/h_rel attributes require 'xyz' to be the first attribute")
+            _all_idx = self._compute_attributes_indices(list(attributes))
+            # The stored aux columns never reach the encoder as they are; in the
+            # correction formulation the neighbour's FMM value is kept and a derived
+            # column (u - u_FMM) is appended before the geodesic.
+            encoder_attributes = [a for a in encoder_attributes if a not in HABER_AUX_ATTRIBUTES]
+            keep = []
+            for a in encoder_attributes:
+                keep.extend(range(*_all_idx[a]))
+            self._enc_keep_cols = keep                        # attribute columns, no geodesic
+            self._geo_col = get_attribute_dim(attributes)     # geodesic = last column
+            self._fmm_col = _all_idx["fmm"][0] if "fmm" in _all_idx else None
+            self._gc_pos_in_enc = (encoder_attributes.index("geodesic_center") + 2
+                                   if "geodesic_center" in encoder_attributes else None)
+            # point-feature offsets (same attribute order, no geodesic)
+            self._pt_h_local = _all_idx["h_local"][0] if "h_local" in _all_idx else None
+            self._pt_h_rel = _all_idx["h_rel"][0] if "h_rel" in _all_idx else None
+            self._pt_fmm = _all_idx["fmm"][0] if "fmm" in _all_idx else None
+            if formulation == "fmm_correction":
+                encoder_attributes = encoder_attributes + ["fmm", "fmm_err"]
 
         # Neighbor encoder: encodes neighbor features with geodesic distances
         NeighborEncoderCls = {
@@ -365,9 +412,19 @@ class GaussianPatchTransformer(nn.Module):
             nn.Linear(128, 1),
             nn.Softplus()  # Geodesic distance is strictly non-negative; Softplus is smooth and bounded below by 0
         )
-        
+        if self.formulation == "fmm_correction":
+            # The head outputs the correction u_C, which is signed (FMM over-estimates,
+            # so u_C < 0 on the spheres): no Softplus. Softplus has no parameters, so
+            # the state-dict layout is the same in both formulations.
+            self.prediction_head = nn.Sequential(*list(self.prediction_head.children())[:-1])
+
+        self.h_embed = (MeshSizeEmbedding(embed_dim, mode=h_embedding)
+                        if h_embedding != "none" else None)
+
         # Initialize weights
         self.apply(self._init_weights)
+        if self.h_embed is not None:
+            self.h_embed.zero_init_last()   # start identical to the model without it
         if self.cls_token is not None:
             trunc_normal_(self.cls_token, std=0.02)
         if self.cls_pos is not None:
@@ -556,7 +613,29 @@ class GaussianPatchTransformer(nn.Module):
         # (it informs ordering + positional encoding only — Q46). This keeps the
         # ring4 'none'-PE ablation on the same geodesic-culled data clean.
         geo_center_vals = None
-        if "geodesic_center" in self.geo_center_indices:
+        if self._haber_cols:
+            # Opt-in aux columns (fmm / h_local / h_rel): build the encoder input by
+            # explicit column selection (2026-12-01, plan_haber_h_embedding_correction).
+            full = sorted_neighbors
+            if "geodesic_center" in self.geo_center_indices:
+                g0, g1 = self.geo_center_indices["geodesic_center"]
+                geo_center_vals = full[:, :, g0:g1].clone()
+            geo = full[:, :, self._geo_col:self._geo_col + 1]
+            cols = [full[:, :, self._enc_keep_cols]]
+            if self.geo_center_mode != "drop" and "geodesic_center" in self.geo_center_indices:
+                cols[0] = cols[0].clone()
+                _k = self._enc_keep_cols.index(self.geo_center_indices["geodesic_center"][0])
+                cols[0][:, :, _k] = 0.0
+            if self.formulation == "fmm_correction":
+                fmm_n = full[:, :, self._fmm_col:self._fmm_col + 1]
+                # u - u_FMM of each VISITED neighbour (both in the same normalized
+                # frame); 0 for neighbours without a value (they are masked anyway).
+                err = torch.where(sorted_valid_mask.unsqueeze(-1), geo - fmm_n,
+                                  torch.zeros_like(geo))
+                cols += [fmm_n, err]
+            cols.append(geo)
+            sorted_neighbors = torch.cat(cols, dim=2)
+        elif "geodesic_center" in self.geo_center_indices:
             g0, g1 = self.geo_center_indices["geodesic_center"]
             geo_center_vals = sorted_neighbors[:, :, g0:g1].clone()  # (B, N, 1)
             if self.geo_center_mode == "drop":
@@ -589,6 +668,14 @@ class GaussianPatchTransformer(nn.Module):
         
         token_parts.append(neighbor_tokens)
         tokens = torch.cat(token_parts, dim=1)
+
+        # h-embedding: one vector per patch, added to EVERY token (CLS + neighbours),
+        # as a time embedding is added in every block of a diffusion U-Net.
+        if self.h_embed is not None:
+            h_val = point_features[:, self._pt_h_local]
+            if self.h_override is not None:
+                h_val = torch.full_like(h_val, float(self.h_override))
+            tokens = tokens + self.h_embed(h_val).unsqueeze(1)
         
         # Number of prefix tokens (before neighbors) for slicing later
         n_prefix = (1 if self.use_cls_token else 0) + (1 if self.use_point_token else 0)
@@ -749,10 +836,18 @@ class GaussianPatchTransformer(nn.Module):
         
         # Predict geodesic distance
         prediction = self.prediction_head(combined_features)  # (B, 1)
+        u_c = None
+        if self.formulation == "fmm_correction":
+            # u = u_FMM + h * u_C, in the normalized label frame: the point's 'fmm'
+            # value is u_FMM(target) and its 'h_rel' value is h in label units.
+            u_c = prediction
+            prediction = (point_features[:, self._pt_fmm:self._pt_fmm + 1]
+                          + point_features[:, self._pt_h_rel:self._pt_h_rel + 1] * u_c)
         
         if return_embeddings:
             return {
                 'prediction': prediction,
+                'u_c': u_c,
                 'neighbor_tokens': neighbor_tokens,
                 'point_token': point_token.squeeze(1) if self.use_point_token else None,
                 'cls_output': cls_output,
@@ -2038,6 +2133,8 @@ def create_gaussian_patch_transformer(
         'geo_center_mode': 'zero',  # zero (keep col, write 0.0) | drop (remove col from encoder input)
         'geo_pe_scale': 1.0,        # numeric multiplier on the geodesic_center PE input
         'geo_pe_scale_learnable': False,  # softplus-positive learnable scale (init = geo_pe_scale)
+        'h_embedding': 'none',            # none | sinusoidal_log | linear (needs the 'h_local' attribute)
+        'formulation': 'full',            # full | fmm_correction (needs the 'fmm' + 'h_rel' attributes)
         # 'architecture': 'transformer' | 'deep_solver' (absent ⇒ transformer; routed below)
         # 'solver_*': DeepAccurateSolver knobs, ignored by the transformer family
     }

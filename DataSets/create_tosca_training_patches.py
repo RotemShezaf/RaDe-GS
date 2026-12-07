@@ -806,6 +806,13 @@ def process_single_mesh_level(level_dir: Path, args: argparse.Namespace) -> Tupl
         "source_positions": src_pos,
         "gaussian_positions": positions,
     }
+    # Opt-in 'fmm' attribute (correction formulation u = u_FMM + h*u_C,
+    # plan_haber_h_embedding_correction_2026-12-01): one global FMM solve per stored
+    # source, cached as <level_dir>/fmm_dvert.npz.
+    if "fmm" in args.attributes:
+        from DataSets.utils.fmm_utils import load_or_compute_fmm_dvert
+        geodesic_data["fmm_distances"] = load_or_compute_fmm_dvert(
+            level_dir, positions, faces, src_loc)
 
     # Stage-1 normalization scale = mean incident-edge length per vertex.
     from GenerateData.utils.data_generation_utils import mean_edge_length_per_vertex

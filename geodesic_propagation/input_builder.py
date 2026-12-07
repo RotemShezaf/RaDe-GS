@@ -559,6 +559,23 @@ class GaussianInputBuilder:
         self.per_point_nn_distances = np.asarray(ppd, dtype=self._np_dtype)
         self.normalization_factor = float(ppd.mean())
 
+    def set_fmm_distances(self, fmm_distances: Optional[np.ndarray]) -> None:
+        """Global FMM solution (N,) from the CURRENT propagation source(s).
+
+        Needed only when the dataset attributes contain ``fmm`` (correction
+        formulation u = u_FMM + h*u_C, plan_haber_h_embedding_correction_2026-12-01).
+        Must be set before the propagation starts and replaced when the source changes.
+        """
+        if fmm_distances is None:
+            self.fmm_distances = None
+            return
+        arr = np.asarray(fmm_distances, dtype=np.float64)
+        if arr.shape != (self.num_points,):
+            raise ValueError(f"fmm_distances must have shape ({self.num_points},), got {arr.shape}")
+        if not np.isfinite(arr).all():
+            raise ValueError("fmm_distances contains non-finite values")
+        self.fmm_distances = arr
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -745,6 +762,7 @@ class GaussianInputBuilder:
             inverse_ring1_nbrs=inverse_ring1_nbrs_dict,
             return_norm_info=True,
             geo_center_nbrs=geo_center_nbrs,
+            fmm_distances=getattr(self, "fmm_distances", None),
         )
 
         if result is None:

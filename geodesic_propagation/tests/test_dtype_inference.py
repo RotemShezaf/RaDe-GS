@@ -79,3 +79,42 @@ def test_default_f32_path_unchanged(tmp_path):
     nb, pf, vm = _inputs(torch.float32)
     out = mh.predict(nb, pf, vm)
     assert out.dtype == torch.float32
+
+
+# --- arith_dtype override (2026-12-01, plan_haber_h_embedding_correction E-1) ---
+
+def test_arith_override_runs_f32_weights_in_f64(tmp_path):
+    p, ref = _save_ckpt(tmp_path, double=False)
+    mh = ModelHandler(device="cpu", arith_dtype="float64")
+    mh.load_model(p)
+    assert next(mh.model.parameters()).dtype == torch.float64
+    # the trained float32 values are kept EXACTLY (upcast after loading)
+    for k, v in ref.state_dict().items():
+        if v.is_floating_point():
+            assert torch.equal(mh.model.state_dict()[k], v.double())
+    nb, pf, vm = _inputs(torch.float64)
+    out64 = mh.predict(nb, pf, vm)
+    assert out64.dtype == torch.float64
+    # agrees with the float32 run of the same weights to float32 rounding
+    mh32 = ModelHandler(device="cpu")
+    mh32.load_model(p)
+    out32 = mh32.predict(nb, pf, vm)
+    assert torch.allclose(out64, out32, atol=1e-4, rtol=1e-4)
+    assert not torch.equal(out64, out32)  # really a different arithmetic
+
+
+def test_arith_override_default_is_unchanged(tmp_path):
+    p, _ = _save_ckpt(tmp_path, double=False)
+    a = ModelHandler(device="cpu"); a.load_model(p)
+    b = ModelHandler(device="cpu", arith_dtype=None); b.load_model(p)
+    nb, pf, vm = _inputs(torch.float32)
+    assert torch.equal(a.predict(nb, pf, vm), b.predict(nb, pf, vm))
+
+
+def test_arith_override_rejects_bad_values(tmp_path):
+    with pytest.raises(ValueError):
+        ModelHandler(device="cpu", arith_dtype="float16")
+    p, _ = _save_ckpt(tmp_path, double=True)
+    mh = ModelHandler(device="cpu", arith_dtype="float32")
+    with pytest.raises(ValueError):
+        mh.load_model(p)

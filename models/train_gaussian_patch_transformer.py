@@ -390,6 +390,8 @@ def main():
         use_cls_token=args.use_cls_token,
         sort_by=getattr(args, "sort_by", None),
         geo_center_mode=getattr(args, "geo_center_mode", "zero"),
+        h_embedding=getattr(args, "h_embedding", None) or "none",
+        formulation=getattr(args, "formulation", None) or "full",
         geo_pe_scale=args.geo_pe_scale,
         geo_pe_scale_learnable=args.geo_pe_scale_learnable,
         # Architecture family + DeepAccurateSolver knobs (2026-09-18,
@@ -416,6 +418,27 @@ def main():
                        if args.compute_dtype == "float32" and args.data_dtype == "float64"
                        else ""))
     model.print_model_info()
+
+    # ── Optional warm start from another run's weights (opt-in, 2026-12-01) ──
+    # training.init_from: <checkpoint>. Loads the model weights ONLY (fresh optimizer,
+    # schedule and epoch counter) — used for the fine-tune PREVIEW of the h-embedding
+    # arms, which start from the trained no-embedding model
+    # (plan_haber_h_embedding_correction_2026-12-01, step E-8). Only parameters that
+    # the source run cannot have (the zero-initialised h-embedding) may be missing.
+    init_from = getattr(args, "init_from", None)
+    if init_from:
+        _ck = torch.load(init_from, map_location="cpu")
+        _sd = _ck.get("model_state_dict", _ck.get("state_dict", _ck))
+        _sd = {k: (v.to(next(model.parameters()).dtype)
+                   if torch.is_tensor(v) and v.is_floating_point() else v)
+               for k, v in _sd.items()}
+        _res = model.load_state_dict(_sd, strict=False)
+        _bad = [k for k in _res.missing_keys if not k.startswith("h_embed.")]
+        if _bad or _res.unexpected_keys:
+            raise ValueError(f"init_from={init_from}: incompatible checkpoint "
+                             f"(missing {_bad}, unexpected {list(_res.unexpected_keys)})")
+        logger.info(f"  init_from:       {init_from} "
+                    f"({len(_sd)} tensors loaded; new: {sorted(_res.missing_keys)})")
 
     # ── Optimizer & scheduler ─────────────────────────────────────────
     optimizer = torch.optim.AdamW(

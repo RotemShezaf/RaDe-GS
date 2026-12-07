@@ -62,6 +62,16 @@ def main(argv=None) -> int:
     ap.add_argument("--levels", default="1-16")
     ap.add_argument("--parallel", type=int, default=3)
     ap.add_argument("--no_floor", action="store_true")
+    ap.add_argument("--arith_dtype", default=None, choices=["float32", "float64"],
+                    help="Forwarded --arith_dtype (float64 = same weights, float64 "
+                         "arithmetic; results get the '_f64arith' suffix)")
+    ap.add_argument("--batch_size", type=int, default=None,
+                    help="Forwarded --batch_size (default: run_eval_propagation's)")
+    ap.add_argument("--extra", default="",
+                    help="Extra run_eval_propagation.py arguments, forwarded verbatim "
+                         "(e.g. '--h_override 0.0465'); --log_suffix names the log dir")
+    ap.add_argument("--log_suffix", default="",
+                    help="Suffix of the log dir (use with --extra, e.g. '_hfix')")
     ap.add_argument("--omp_threads", type=int, default=4)
     ap.add_argument("--output_dir", default=None,
                     help="Forwarded --output_dir (default: run_eval_propagation's)")
@@ -73,7 +83,8 @@ def main(argv=None) -> int:
         return 2
     mesh_root = ROOT / a.mesh_root
     log_dir = ROOT / "geodesic_propagation" / "eval_propagation_debug" / (
-        f"_logs_{a.tag}" + ("_nofloor" if a.no_floor else ""))
+        f"_logs_{a.tag}" + ("_nofloor" if a.no_floor else "")
+        + ("_f64arith" if a.arith_dtype == "float64" else "") + a.log_suffix)
     if a.shape_names:
         if a.shape_names.startswith("@"):
             names = [l.split()[0] for l in Path(a.shape_names[1:]).read_text().splitlines()
@@ -106,6 +117,13 @@ def main(argv=None) -> int:
                "--ring", str(a.ring), "--seed_mode", "none", "--skip_existing"]
         if a.no_floor:
             cmd.append("--no_floor")
+        if a.arith_dtype:
+            cmd += ["--arith_dtype", a.arith_dtype]
+        if a.batch_size:
+            cmd += ["--batch_size", str(a.batch_size)]
+        if a.extra:
+            import shlex
+            cmd += shlex.split(a.extra)
         if a.output_dir:
             cmd += ["--output_dir", a.output_dir]
         with open(log_dir / f"{tag}.log", "w") as fh:

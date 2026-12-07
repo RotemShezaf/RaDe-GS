@@ -264,6 +264,10 @@ def _generate_chunk(params: Tuple) -> List[np.ndarray]:
 
         selected_distances = all_geodesic_distances[selected_source_idxs]
         min_distances = selected_distances.min(axis=0)
+        # Global FMM solution for the same source set (opt-in 'fmm' attribute).
+        _all_fmm = geodesic_data.get('fmm_distances')
+        min_fmm = (_all_fmm[selected_source_idxs].min(axis=0)
+                   if _all_fmm is not None else None)
 
         source_gaussian_idxs = all_source_indices[selected_source_idxs]
         available_points = np.setdiff1d(np.arange(num_gaussians), source_gaussian_idxs)
@@ -290,6 +294,7 @@ def _generate_chunk(params: Tuple) -> List[np.ndarray]:
                 inverse_ring1_nbrs=inv_ring1,
                 bad_gaussian_set=bad_gaussian_set,
                 geo_center_nbrs=geo_center_nbrs,
+                fmm_distances=min_fmm,
             )
             if example is not None:
                 examples.append(example)
@@ -473,11 +478,19 @@ def normalize_neighborhood(
                 attr_index += 4
             elif attr == "sh":
                 attr_index += sh_features.shape[1] if sh_features is not None else 0
-            elif attr in ("euclidean_distances", "geodesic_center"):
+            elif attr in ("euclidean_distances", "geodesic_center", "h_rel"):
                 part[:, attr_index:attr_index + 1] = (
                     part[:, attr_index:attr_index + 1] / current_normalization
                 ) * nn_mean
                 attr_index += 1
+            elif attr == "fmm":
+                # same frame as the geodesic column: shift by min_input, then scale
+                part[:, attr_index:attr_index + 1] = (
+                    (part[:, attr_index:attr_index + 1] - min_input) / current_normalization
+                ) * nn_mean
+                attr_index += 1
+            elif attr == "h_local":
+                attr_index += 1  # absolute mesh size: never normalized
 
     # Scale geodesic distances for valid neighborhood only
     valid_neighborhood[:, -1] = (
@@ -517,6 +530,24 @@ def normalize_neighborhood(
                 r1_neighborhood[:, attr_index:attr_index + 1] / current_normalization
             ) * nn_mean
             attr_index += 1
+        elif attr == "h_rel":
+            r1_neighborhood[:, attr_index:attr_index + 1] = (
+                r1_neighborhood[:, attr_index:attr_index + 1] / current_normalization
+            ) * nn_mean
+            p_features[attr_index:attr_index + 1] = (
+                p_features[attr_index:attr_index + 1] / current_normalization
+            ) * nn_mean
+            attr_index += 1
+        elif attr == "fmm":
+            r1_neighborhood[:, attr_index:attr_index + 1] = (
+                (r1_neighborhood[:, attr_index:attr_index + 1] - min_input) / current_normalization
+            ) * nn_mean
+            p_features[attr_index:attr_index + 1] = (
+                (p_features[attr_index:attr_index + 1] - min_input) / current_normalization
+            ) * nn_mean
+            attr_index += 1
+        elif attr == "h_local":
+            attr_index += 1  # absolute mesh size: never normalized
 
     p_u = (p_u / current_normalization) * nn_mean
     r1_min_val = (r1_min_val / current_normalization) * nn_mean
@@ -606,6 +637,18 @@ def denormalize_neighborhood(
             attr_index += sh_features.shape[1] if sh_features is not None else 0
         elif attr in ("euclidean_distances", "geodesic_center"):
             neighborhood[:, attr_index:attr_index + 1] *= scale
+            attr_index += 1
+        elif attr == "h_rel":
+            neighborhood[:, attr_index:attr_index + 1] *= scale
+            point_features[attr_index:attr_index + 1] *= scale
+            attr_index += 1
+        elif attr == "fmm":
+            neighborhood[:, attr_index:attr_index + 1] = (
+                neighborhood[:, attr_index:attr_index + 1] * scale + min_input)
+            point_features[attr_index:attr_index + 1] = (
+                point_features[attr_index:attr_index + 1] * scale + min_input)
+            attr_index += 1
+        elif attr == "h_local":
             attr_index += 1
 
     # Denormalize geodesic distances (only for non-masked entries)
@@ -916,9 +959,16 @@ def create_train_example(
     return_norm_info: bool = False,
     bad_gaussian_set: Optional[frozenset] = None,
     geo_center_nbrs: Optional[Dict[int, np.ndarray]] = None,
+    fmm_distances: Optional[np.ndarray] = None,
 ) -> Optional[np.ndarray]:
     """
     Create a single training example for a point.
+
+    ``fmm_distances`` (opt-in, plan_haber_h_embedding_correction_2026-12-01):
+    (N,) GLOBAL first-order FMM distance from the same source(s) as
+    ``geodesic_distances``. Required by the ``fmm`` attribute; the attributes
+    ``h_local`` / ``h_rel`` read ``gaussian_data.per_point_nn_distances`` (the
+    per-vertex mean incident-edge length on the mesh track).
 
     Calling convention::
 
@@ -1193,6 +1243,38 @@ def create_train_example(
             nbrs_features.append(np.expand_dims(nbrs_geo_center, axis=1))
             r1_nbrs_features.append(np.expand_dims(r1_nbrs_geo_center, axis=1))
             p_features.append(np.array([0.0]))  # geodesic from the center to itself
+        elif attr == "fmm":
+            # Global FMM distance from the source, kept in the SAME frame as the
+            # geodesic (label) column: shifted by min_input and scaled in
+            # normalize_neighborhood. Known for every vertex (also unvisited ones).
+            if fmm_distances is None:
+                raise ValueError("'fmm' attribute requires fmm_distances "
+                                 "(global FMM solution from the source)")
+            if patch_config.add_reverse_ring1_neighbors:
+                raise ValueError("'fmm' attribute is incompatible with "
+                                 "add_reverse_ring1_neighbors")
+            nbrs_features.append(np.expand_dims(
+                np.asarray(fmm_distances[nbrs], dtype=np.float64), axis=1))
+            r1_nbrs_features.append(np.expand_dims(
+                np.asarray(fmm_distances[r1_nbrs], dtype=np.float64), axis=1))
+            p_features.append(np.array([float(fmm_distances[point_idx])]))
+        elif attr in ("h_local", "h_rel"):
+            # Local mesh size = per-vertex mean incident-edge length.
+            # h_local stays in ABSOLUTE units (never normalized) — the h-embedding
+            # input. h_rel is the same value scaled like a distance (Stage 1 and
+            # Stage 2), i.e. h in the units of the normalized label — the factor
+            # of the correction  u = u_FMM + h * u_C.
+            if per_point_nn_distances is None:
+                raise ValueError(f"'{attr}' attribute requires per_point_nn_distances "
+                                 "(per-vertex mean edge length)")
+            if patch_config.add_reverse_ring1_neighbors:
+                raise ValueError(f"'{attr}' attribute is incompatible with "
+                                 "add_reverse_ring1_neighbors")
+            nbrs_features.append(np.expand_dims(
+                np.asarray(per_point_nn_distances[nbrs], dtype=np.float64), axis=1))
+            r1_nbrs_features.append(np.expand_dims(
+                np.asarray(per_point_nn_distances[r1_nbrs], dtype=np.float64), axis=1))
+            p_features.append(np.array([float(per_point_nn_distances[point_idx])]))
         elif attr == "_aug_normals":
             if surface_type is None:
                 raise ValueError("surface_type required for '_aug_normals' attribute")
@@ -1770,6 +1852,9 @@ def _generate_sequential(
 
         selected_distances = all_geodesic_distances[selected_source_idxs]
         min_distances = selected_distances.min(axis=0)
+        _all_fmm = geodesic_data.get('fmm_distances')
+        min_fmm = (_all_fmm[selected_source_idxs].min(axis=0)
+                   if _all_fmm is not None else None)
 
         source_gaussian_idxs = all_source_indices[selected_source_idxs]
         available_points = np.setdiff1d(np.arange(num_gaussians), source_gaussian_idxs)
@@ -1796,6 +1881,7 @@ def _generate_sequential(
                 inverse_ring1_nbrs=inv_ring1,
                 bad_gaussian_set=bad_gaussian_set,
                 geo_center_nbrs=geo_center_nbrs,
+                fmm_distances=min_fmm,
             )
             if example is not None:
                 examples.append(example)

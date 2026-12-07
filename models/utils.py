@@ -24,7 +24,15 @@ ATTRIBUTE_DIMS = {
     "euclidean_distances": 1,
     "geodesic_distance": 1,
     "geodesic_center": 1,
+    # plan_haber_h_embedding_correction_2026-12-01 (opt-in mesh-track columns):
+    "fmm": 1,        # global FMM distance, same frame as the geodesic column
+    "h_local": 1,    # local mesh size (mean incident-edge length), ABSOLUTE units
+    "h_rel": 1,      # local mesh size in the units of the normalized label
+    "fmm_err": 1,    # DERIVED in the model (u - u_FMM of a visited neighbour); never on disk
 }
+
+# Columns the transformer never feeds to the neighbour encoder as they are stored.
+HABER_AUX_ATTRIBUTES = ("fmm", "h_local", "h_rel")
 
 
 def get_attribute_dim(attributes: List[str]) -> int:
@@ -809,3 +817,61 @@ class CrossAttention(nn.Module):
         x = self.proj_dropout(x)
         
         return x
+
+
+class MeshSizeEmbedding(nn.Module):
+    """Embedding of the local mesh size h, added to every token (U-Net time-embedding style).
+
+    plan_haber_h_embedding_correction_2026-12-01 (Eldad Haber's Question 1, step 4;
+    council verdict 2026-12-01). ``mode``:
+
+    * ``"sinusoidal_log"`` — features of x = ln(h): a centred raw channel plus
+      sin/cos pairs whose WAVELENGTHS (in units of ln h) are geometric between
+      ``min_wavelength`` and ``max_wavelength``. The defaults (12 .. 96) are longer than
+      the trained span of ln h (about 3.0) plus the extrapolation to h_min/16 (2.8 more),
+      so no feature wraps around inside the range that is ever evaluated.
+    * ``"linear"`` — the raw h only (the check arm: h -> 0 is an interpolation in h).
+
+    Features -> Linear -> SiLU -> Linear. The LAST layer is zero-initialised (call
+    :meth:`zero_init_last` after any global weight init), so the model starts exactly
+    as a model without the embedding.
+    """
+
+    def __init__(self, embed_dim: int, mode: str = "sinusoidal_log", n_freqs: int = 8,
+                 min_wavelength: float = 12.0, max_wavelength: float = 96.0,
+                 log_center: float = -1.5, log_scale: float = 1.5):
+        super().__init__()
+        if mode not in ("sinusoidal_log", "linear"):
+            raise ValueError(f"h_embedding mode must be sinusoidal_log|linear, got {mode!r}")
+        self.mode = mode
+        self.log_center = float(log_center)
+        self.log_scale = float(log_scale)
+        if mode == "sinusoidal_log":
+            wavelengths = torch.logspace(math.log10(min_wavelength),
+                                         math.log10(max_wavelength), n_freqs)
+            self.register_buffer("omega", 2.0 * math.pi / wavelengths)
+            in_dim = 1 + 2 * n_freqs
+        else:
+            self.register_buffer("omega", torch.zeros(0))
+            in_dim = 1
+        self.mlp = nn.Sequential(nn.Linear(in_dim, embed_dim), nn.SiLU(),
+                                 nn.Linear(embed_dim, embed_dim))
+        self.zero_init_last()
+
+    def zero_init_last(self) -> None:
+        nn.init.zeros_(self.mlp[-1].weight)
+        nn.init.zeros_(self.mlp[-1].bias)
+
+    def features(self, h: torch.Tensor) -> torch.Tensor:
+        """h: (B,) positive mesh sizes -> (B, in_dim)."""
+        h = h.reshape(-1, 1)
+        if self.mode == "linear":
+            return h
+        x = torch.log(h.clamp_min(1e-30))
+        arg = x * self.omega.to(x.dtype).unsqueeze(0)
+        return torch.cat([(x - self.log_center) / self.log_scale,
+                          torch.sin(arg), torch.cos(arg)], dim=1)
+
+    def forward(self, h: torch.Tensor) -> torch.Tensor:
+        """(B,) -> (B, embed_dim)."""
+        return self.mlp(self.features(h))

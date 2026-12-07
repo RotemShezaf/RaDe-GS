@@ -200,6 +200,20 @@ def parse_args():
              "See plans/plan_deep_accurate_solver_2026-09-18.md (D26).",
     )
     parser.add_argument(
+        "--arith_dtype", type=str, default=None, choices=["float32", "float64"],
+        help="Inference-only arithmetic override: 'float64' runs a float32-trained "
+             "checkpoint with the SAME weights in float64 arithmetic (needs a "
+             "dtype: float64 dataset config, otherwise the data path stays float32). "
+             "Output dir gets a '_f64arith' suffix. Default: the checkpoint decides. "
+             "See plans/plan_haber_h_embedding_correction_2026-12-01.md (E-1).",
+    )
+    parser.add_argument(
+        "--h_override", type=float, default=None,
+        help="Control for h-embedding models: freeze the EMBEDDED mesh size at this "
+             "value (e.g. the finest trained h) instead of the local edge length. "
+             "Output dir gets a '_hfix' suffix. Plan_haber_h_embedding_correction (E-7).",
+    )
+    parser.add_argument(
         "--disable_inv_r1", action="store_true",
         help="(diagnostic) Force-disable the inverse-ring-1 injection at "
              "inference even if dataset config has add_reverse_ring1_neighbors=true."
@@ -301,6 +315,17 @@ def main():
         # Paper-faithful FM (no floors on the model output) — separate output
         # tree from the default runs (2026-09-18, plan_deep_accurate_solver D26).
         output_dir = output_dir.parent / f"{output_dir.name}_nofloor"
+
+    if args.arith_dtype == "float64":
+        # Same weights, float64 arithmetic (E-1, 2026-12-01) — separate output tree.
+        if str(_ds_cfg_for_type.get("dtype", "float32")) != "float64":
+            raise SystemExit(
+                "--arith_dtype float64 needs a dataset config with dtype: float64 "
+                "(the data path would stay float32 and the test would be void)."
+            )
+        output_dir = output_dir.parent / f"{output_dir.name}_f64arith"
+    if args.h_override is not None:
+        output_dir = output_dir.parent / f"{output_dir.name}_hfix"
 
     # ── Skip-existing: bail out early if a COMPLETE result already exists ──
     # Keyed off the final result artifact (propagation_debug.npz, written last),
@@ -479,6 +504,7 @@ def main():
     model_handler = ModelHandler(
         model_path=str(model_path), device=str(device),
         train_config_path=str(train_config_path),
+        arith_dtype=args.arith_dtype,
     )
     transforms_cfg = train_cfg.get("dataset", {}).get("transforms", None)
     p(f"    Model loaded on {device}")
@@ -691,6 +717,24 @@ def main():
     t0 = time.perf_counter()
     source_indices = [int(s) for s in source_gaussian_idxs]
     blocked = np.where(bad_gaussian_mask)[0] if bad_gaussian_mask.any() else None
+    # Correction formulation (dataset attribute 'fmm', 2026-12-01): one GLOBAL FMM
+    # solve from the propagation source(s) — the same solver as in patch generation.
+    if "fmm" in (ib.dataset.attributes if hasattr(ib, "dataset") else []):
+        if not is_mesh:
+            raise SystemExit("the 'fmm' attribute is only supported for input_type=mesh")
+        from DataSets.utils.fmm_utils import compute_fmm_rows
+        _t = time.perf_counter()
+        _fmm = compute_fmm_rows(positions, faces, source_indices).min(axis=0)
+        ib.set_fmm_distances(_fmm)
+        _fin = np.isfinite(gt_dists)
+        p(f"    [fmm] global FMM from {len(source_indices)} source(s) "
+          f"[{time.perf_counter() - _t:.2f}s]; FMM MAE vs GT = "
+          f"{float(np.abs(_fmm[_fin] - gt_dists[_fin]).mean()):.3e}")
+    if args.h_override is not None:
+        if getattr(model_handler.model, "h_embed", None) is None:
+            raise SystemExit("--h_override needs a model with an h-embedding")
+        model_handler.model.h_override = float(args.h_override)
+        p(f"    [h_override] the embedded mesh size is frozen at {args.h_override:g}")
     distances = propagator.propagate_batch(
         source_indices,
         batch_size=args.batch_size,
