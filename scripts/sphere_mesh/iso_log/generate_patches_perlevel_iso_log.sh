@@ -50,8 +50,8 @@ done
 # *_hfmm = the Haber-experiment siblings (parent variant + fmm / h_local / h_rel
 # columns, ring 4 only; plan_haber_h_embedding_correction_2026-12-01) — pass --rings "4".
 case "$VARIANT" in
-  uniform|k1|k2|k4|uniform_hfmm|k4_hfmm) ;;
-  *) echo "--variant must be uniform|k1|k2|k4|uniform_hfmm|k4_hfmm (got '${VARIANT:-}')" >&2; exit 2 ;;
+  uniform|k1|k2|k4|uniform_hfmm|k4_hfmm|k4_wide_hfmm) ;;   # k4_wide_hfmm: wider ladder (2026-12-07), geometry mesh_multilevel_iso_log_wide
+  *) echo "--variant must be uniform|k1|k2|k4|uniform_hfmm|k4_hfmm|k4_wide_hfmm (got '${VARIANT:-}')" >&2; exit 2 ;;
 esac
 SESSION="${SESSION:-spherepatch_isolog_$VARIANT}"
 

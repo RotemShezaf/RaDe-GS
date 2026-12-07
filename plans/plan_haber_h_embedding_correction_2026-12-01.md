@@ -462,3 +462,20 @@ spheres. Seeded-protocol fleets launched for uniform E2 and uniform E0 (control)
 - Float64-weights test: `sphere_iso_log_mm_80_k4_ft64_ring4` (full float64 network) and
   its control `…_ft32_ring4` (identical, float32), both 10 epochs from the E0 weights at
   lr 1e-5 on E0's own dataset, then the full evaluation chain (gipdeep9).
+- **Wider ladder, geometry done (2026-12-07):** `TrainData/Sphere/mesh_multilevel_iso_log_wide`,
+  100 spheres × V = 27,200 / 19,233 / 13,600 / 9,617 (ratio √2), iso_force_rand, dvert
+  float64; build 100/100 without retries, validation 100/100 PASS (min angle ≥ 34.8°).
+  EXACT ring maxima on the new levels: 7 / 23 / 44 / **74** (rings 1–4). The saved ring-4
+  cap stays **72** (model sequence length and geo-PE factor depend on it; inference of E0
+  on the fine meshes already uses it), so the rare ring-4 neighbourhoods with 73–74
+  vertices are cut to their 72 closest at generation — a deviation from the "saved cap =
+  absolute maximum, 0 culling" convention of the parent datasets, accepted and recorded.
+- **Wider ladder, configs written** (`haber/make_wide_configs.py`):
+  `DataSets/configs/sphere/mesh_multilevel_iso_log_k4_wide_hfmm/` — new rows only:
+  8,000,000 rows ∝ V⁴ among the four levels (75.3 % / 18.8 % / 4.7 % / 1.2 %; 320 jobs);
+  `combined_…_k4_wideall_hfmm.yaml` = training config with two data sources (the current
+  k4_hfmm rows + the new rows, 16M); model config
+  `…_k4_wideall_hfmm_base_ring4.yaml` = the E0 recipe (`base` arm: no h-embedding, full
+  solution). The new rows carry the fmm / h columns so that h-embedding or correction arms
+  could be trained on the wide ladder later without regeneration. Patch generation and
+  training wait for the checks (user decision 1); dry run of the launcher OK.
