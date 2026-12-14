@@ -90,8 +90,8 @@ E1 5.70e-5 / 6.40e-5 / 1.29e-4 / 2.13e-4; E2 7.79e-3 / 4.27e-3 / 3.81e-3 / 1.65e
 Result-directory suffixes: `_f64arith` (float64 arithmetic), `_nofloor`, `_hfix` (frozen h),
 `_onestep` (one-step test), `_seeded` (first ring seeded).
 
-Commits on `feat/deep-accurate-solver` (not pushed): `a15dd85`, `b800981`, `fd81391`, plus the
-report commit of 2026-12-14. `calculate_sdf.py`, `calculate_centers_sdf.py` and
+Commits on `feat/deep-accurate-solver` (not pushed): `a15dd85`, `b800981`, `fd81391`,
+`bbd5699` (report + this handoff). `calculate_sdf.py`, `calculate_centers_sdf.py` and
 `submodules/simple-knn` are modified but belong to other work — leave them out.
 
 ## 5. What to do next, in order
