@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accuracy below the trained range</title>
+<meta name="claude:search" content="Research report on a learned geodesic-distance solver tested on unit-sphere meshes finer than the ones it was trained on. It shows convergence charts of error against mesh size for four model variants, a single-update error test, and tables of error and order of accuracy. A reading page with interactive log-log line charts and data tables; an experiment report or convergence study.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one reading column (about 68 characters) for the argument; charts and
+   tables are full-width cards on a slightly cool grey page. Colour is spent on data only. */
+:root {
+  --bg: #f5f6f8; --surface: #ffffff; --ink: #191919; --ink2: #666666;
+  --line: rgba(11,11,11,0.10); --grid: #e7e7e7; --axis: #c2c2c2; --band: #f1f3f6;
+  --accent: #1b64be;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+  --display: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c;
+    --line: rgba(255,255,255,0.10); --grid: #303030; --axis: #474747; --band: #202327;
+    --accent: #84b9f3;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c;
+  --line: rgba(255,255,255,0.10); --grid: #303030; --axis: #474747; --band: #202327;
+  --accent: #84b9f3;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--body);
+  font-size: 16px; line-height: 1.55; }
+.rep { max-width: 980px; margin: 0 auto; padding: 40px 20px 72px; display: flex;
+  flex-direction: column; gap: 28px; }
+.rep header { display: flex; flex-direction: column; gap: 10px; }
+.rep h1 { font-family: var(--display); font-weight: 600; font-size: clamp(1.8rem, 4.5vw, 2.6rem);
+  line-height: 1.12; margin: 0; text-wrap: balance; }
+.rep h2 { font-family: var(--display); font-weight: 600; font-size: 1.45rem; line-height: 1.2;
+  margin: 12px 0 0; text-wrap: balance; }
+.rep h3 { font-size: 1rem; font-weight: 600; margin: 0; }
+.rep p, .rep ul, .rep ol { max-width: 68ch; margin: 0; }
+.rep ul, .rep ol { padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+.lede { color: var(--ink2); font-size: 1.05rem; }
+.meta { color: var(--ink2); font-size: 0.875rem; }
+section { display: flex; flex-direction: column; gap: 14px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
+.tile .lab { color: var(--ink2); font-size: 0.875rem; }
+.tile .val { font-size: 1.7rem; font-weight: 600; line-height: 1.2; }
+.tile .sub { color: var(--ink2); font-size: 0.8125rem; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  padding: 16px 16px 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.card .ctitle { font-weight: 600; }
+.card .csub { color: var(--ink2); font-size: 0.875rem; max-width: none; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 0.8125rem; color: var(--ink2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.plot { position: relative; width: 100%; }
+.plot svg { display: block; overflow: visible; }
+.plot svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.tick { fill: var(--ink2); font-size: 11px; font-family: var(--body); font-variant-numeric: tabular-nums; }
+.dlabel { fill: var(--ink); font-size: 12px; font-family: var(--body); }
+.tip { position: absolute; pointer-events: none; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 0.8125rem;
+  box-shadow: 0 4px 14px rgba(0,0,0,0.12); min-width: 190px; z-index: 2; display: none; }
+.tip .th { color: var(--ink2); margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+.tip .tr { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.tip .tr b { font-weight: 600; font-variant-numeric: tabular-nums; min-width: 62px; }
+.tip .tr .nm { color: var(--ink2); }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+details.dt { font-size: 0.875rem; }
+details.dt summary { cursor: pointer; color: var(--accent); padding: 4px 0; width: fit-content; }
+details.dt summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tablewrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 10px; }
+details.dt .tablewrap { border: 0; border-radius: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.875rem; }
+th, td { padding: 7px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+thead th { color: var(--ink2); font-weight: 500; white-space: nowrap; }
+tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
+tbody th { font-weight: 500; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.n { color: var(--ink2); font-size: 0.75rem; font-weight: 400; }
+.miss { color: var(--ink2); font-style: italic; }
+.note { color: var(--ink2); font-size: 0.875rem; }
+code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.875em; }
+@media (prefers-reduced-motion: no-preference) { .tip { transition: opacity .08s; } }
+</style>
+</head>
+<body>
+<main class="rep">
+
+<header>
+  <h1>Accuracy below the trained range</h1>
+  <p class="lede">Unit-sphere experiments on three questions raised by Eldad Haber: does the order of accuracy hold on meshes finer than the trained ones, does an embedding of the mesh size h help, and is it better to learn a correction to Fast Marching than the full solution.</p>
+  <p class="meta">State of 14 December 2026 · one training seed per model · plan and live log: <code>plans/plan_haber_h_embedding_correction_2026-12-01.md</code></p>
+</header>
+
+<div class="tiles" id="key-numbers">
+  <div class="tile"><span class="lab">Order inside the trained range</span><span class="val">[[k4_E0_ord_in]]</span><span class="sub">existing V⁴ model, 24 resolutions</span></div>
+  <div class="tile"><span class="lab">Order from h_min to h_min/16</span><span class="val">[[k4_E0_ord_below]]</span><span class="sub">same model, 5 resolutions</span></div>
+  <div class="tile"><span class="lab">Error at h_min/16</span><span class="val">[[e0_1740800]]</span><span class="sub">at h_min it is [[e0_6800]]</span></div>
+</div>
+
+<section id="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li><strong>The order does not hold below the trained range.</strong> The existing V⁴ model converges at order [[k4_E0_ord_in]] inside the range, then stays near 1e-5 on every finer mesh down to h_min/16 (1,740,800 vertices).</li>
+    <li><strong>The plateau comes from the network's single-update accuracy.</strong> Below the range the error of one update still falls, but only about linearly in h (order [[os_E0_ord_below]], against [[os_E0_ord_in]] inside the range). Inference in float64 arithmetic gives the same errors, and a float64 fine-tune did not lower the validation error.</li>
+    <li><strong>The h-embedding does not help.</strong> Inside the range it matches the existing model; below it the error grows ([[k4_E1_27200]] at h_min/2 against [[k4_E0_27200]]).</li>
+    <li><strong>The correction formulation is less accurate than the full solution.</strong> With V⁴ allocation its error at h_min is [[ratio_e2_e0]] times larger ([[k4_E2_6800]] against [[k4_E0_6800]]) and its order is [[k4_E2_ord_in]].</li>
+    <li><strong>Not finished:</strong> the training on a wider range of h (data prepared, not run), the propagation test of the float64 fine-tune, and a few evaluations listed at the end.</li>
+  </ul>
+</section>
+
+<section id="setup">
+  <h2>Setup</h2>
+  <ul>
+    <li><strong>Data.</strong> Isotropic meshes of the unit sphere with analytic geodesic distances. Training uses spheres 0–79 on 16 log-spaced resolutions, V = 14 to 6,800 (mean edge length h from 0.98 down to h_min = [[hmin]]). All errors here are on the held-out spheres 80–99.</li>
+    <li><strong>Finer meshes.</strong> h_min/2, /4, /8, /16 are V = 27,200, 108,800, 435,200 and 1,740,800. The first two use 20 spheres, the last two 5. Eight more resolutions lie between trained levels and were never seen in training.</li>
+    <li><strong>Models.</strong> A 2-layer transformer on the 4-ring neighbourhood, trained with two sample allocations: proportional to V⁴ (the paper's main model) and uniform over levels. Four arms per allocation: full solution (the existing model), full solution + h-embedding, correction u = u_FMM + h·u_C, and correction + h-embedding.</li>
+    <li><strong>Error.</strong> Mean absolute error of the propagated distance against the analytic one, averaged over spheres. Orders are least-squares slopes in log–log, ± the standard error of the slope.</li>
+  </ul>
+</section>
+
+<section id="q1">
+  <h2>1 · Does the order hold on finer meshes?</h2>
+  <p>No. Inside the trained range the V⁴ models follow a steep line, and the eight unseen in-between resolutions fall on it. Left of the range every curve leaves that line: the existing model goes flat, and the other three arms rise.</p>
+  <div class="card" id="chart-k4" data-label="Line chart: mean absolute error against mesh size for four models trained with V to the fourth allocation">
+    <div class="ctitle">V⁴ allocation: error against mesh size</div>
+    <p class="csub">Mean absolute error on held-out spheres, log–log. The shaded band is the range of h seen in training.</p>
+    <div class="legend"></div>
+    <div class="plot"></div>
+    <details class="dt"><summary>Show the data as a table</summary><div class="tablewrap"></div></details>
+  </div>
+  [[T_FINE_K4]]
+  <p class="note">Mean absolute error at the finest trained mesh and below it, V⁴ allocation. “not run” marks evaluations that were lost when the GPU allocations ended; n is given where fewer spheres than planned finished.</p>
+  [[T_ORDERS]]
+  <p class="note">Fitted orders with the number of resolutions in brackets. “All 24” is the 16 trained plus 8 in-between resolutions. “V ≥ 48” leaves out V = 14, 17, 21, 32 and 39: at V = 14, 21 and 32 the held-out spheres have the same point configuration as training spheres up to a rotation, so those levels do not test generalisation.</p>
+</section>
+
+<section id="q1b">
+  <h2>2 · Why the existing model goes flat</h2>
+  <p>The one-step test separates the network's own accuracy from what the propagation accumulates. Vertices are accepted in the exact order, and every update is given the exact distances of its already-accepted neighbours, so the result is the error of a single update.</p>
+  <div class="pair">
+    <div class="card" id="chart-onestep-e0" data-label="Line chart: existing model, error after propagation and error of a single update, against mesh size">
+      <div class="ctitle">Full solution (existing V⁴ model)</div>
+      <p class="csub">Solid: after propagation. Dashed: one update with exact inputs.</p>
+      <div class="legend"></div>
+      <div class="plot"></div>
+      <details class="dt"><summary>Show the data as a table</summary><div class="tablewrap"></div></details>
+    </div>
+    <div class="card" id="chart-onestep-e2" data-label="Line chart: correction model, error after propagation and error of a single update, against mesh size">
+      <div class="ctitle">Correction u_FMM + h·u_C (V⁴)</div>
+      <p class="csub">Same test and the same vertical scale.</p>
+      <div class="legend"></div>
+      <div class="plot"></div>
+      <details class="dt"><summary>Show the data as a table</summary><div class="tablewrap"></div></details>
+    </div>
+  </div>
+  [[T_ONESTEP]]
+  <ul>
+    <li><strong>Inside the range</strong> the single-update error of the existing model falls at order [[os_E0_ord_in]], and the propagated error stays 3 to 4 times above it from V = 865 to V = 6,800.</li>
+    <li><strong>Below the range</strong> the single-update error keeps falling, but at order [[os_E0_ord_below]]: [[os_E0_6800]] at h_min, [[os_E0_27200]] at h_min/2, [[os_E0_108800]] at h_min/4. Divided by h it stops improving, at about [[osh_E0_6800]] to [[osh_E0_108800]].</li>
+    <li><strong>Accumulation grows</strong> at the same time: the ratio of propagated to single-update error is [[osr_E0_6800]] at h_min, [[osr_E0_27200]] at h_min/2 and [[osr_E0_108800]] at h_min/4. An update error proportional to h, summed over a path whose number of steps grows like 1/h, gives a constant: this is the plateau.</li>
+    <li><strong>It is not round-off at inference.</strong> The same weights in float64 arithmetic give [[e0f64_27200]], [[e0f64_108800]], [[e0f64_435200]] and [[e0f64_1740800]] at h_min/2 … /16, against [[e0f32x_27200]], [[e0f32x_108800]], [[e0f32x_435200]] and [[e0f32x_1740800]] in float32.</li>
+    <li><strong>Float64 weights did not help in a short test.</strong> Ten more epochs from the existing weights at a low learning rate: best validation error [[val_ft32]] with a float32 network and [[val_ft64]] with a float64 network (stopped after [[ep_ft64]] of 10 epochs when its GPU allocation ended); the existing model has [[val_e0]]. The float32 run propagated gives [[ft32_6800]] at h_min and [[ft32_27200]] at h_min/2, close to the existing model's [[k4_E0_6800]] and [[k4_E0_27200]]. The float64 checkpoint has not been propagated yet.</li>
+  </ul>
+  <p>My reading: the network reaches a fixed accuracy relative to the mesh size, about 1e-4·h per update, at the two finest trained levels, and finer meshes look the same to it after normalisation. That is a limit of the fit, not of floating-point arithmetic. Whether training on finer levels moves it is the open experiment.</p>
+</section>
+
+<section id="q2">
+  <h2>3 · Does an h-embedding help?</h2>
+  <p>Not in these runs. The embedding gives the network the local edge length, as a sinusoidal encoding of log h or as a linear feature.</p>
+  <ul>
+    <li><strong>Inside the range</strong> it is equivalent to the existing model: [[k4_E1_6800]] at h_min (existing [[k4_E0_6800]]), order [[k4_E1_ord_in]].</li>
+    <li><strong>Below the range it is worse</strong>: [[k4_E1_27200]] at h_min/2 and [[k4_E1_108800]] at h_min/4. The linear version degrades more slowly ([[k4_E1L_27200]], [[k4_E1L_108800]]). The embedding receives values of h it never saw.</li>
+    <li><strong>Freezing the embedded h at h_min</strong> below the range is not a fix. For the model trained from scratch it is worse ([[hfix_k4_E1_27200]] at h_min/2). For the 30-epoch fine-tune of the existing model it is better ([[hfix_k4_E1ft_27200]] against [[k4_E1ft_27200]]) but still above the existing model.</li>
+    <li><strong>Uniform allocation</strong>: the embedding improves the trained range ([[uniform_E1_6800]] against [[uniform_E0_6800]] at h_min) and is worse below it ([[uniform_E1_27200]] against [[uniform_E0_27200]] at h_min/2, [[uniform_E1_108800]] against [[uniform_E0_108800]] at h_min/4). The 30-epoch fine-tune behaves differently: it is lower than the existing uniform model at h_min/2 and h_min/4 ([[uniform_E1ft_27200]], [[uniform_E1ft_108800]]) and higher at h_min/8; see the uniform table in the next section.</li>
+  </ul>
+</section>
+
+<section id="q3">
+  <h2>4 · Correction to Fast Marching, or the full solution?</h2>
+  <p>The full solution is more accurate. In the correction arm the network outputs u_C and the prediction is u_FMM + h·u_C, with u_FMM the first-order Fast Marching solution from the same source.</p>
+  <ul>
+    <li><strong>About the Fast Marching baseline.</strong> On these meshes its error follows 0.093·h·ln(1/h) − 0.036·h to within 1% for h &lt; 0.3: first order up to a logarithm. So u_C = (u − u_FMM)/h is not bounded but grows like ln(1/h); in the training data its mean size is 0.25 at h_min and its maximum 0.52.</li>
+    <li><strong>V⁴ allocation.</strong> [[k4_E2_6800]] at h_min against [[k4_E0_6800]], order [[k4_E2_ord_in]] against [[k4_E0_ord_in]], and flat or rising below the range ([[k4_E2_27200]], [[k4_E2_108800]]). Its single-update error is [[os_E2_6800]] at h_min, against [[os_E0_6800]] for the full solution, and falls only slowly from about V = 1,300; the propagated error is [[osr_E2_6800]] times the single-update error (full solution: [[osr_E0_6800]]).</li>
+    <li><strong>With the h-embedding added</strong> it is worse again and unstable outside the trained levels ([[k4_E3_27200]] at h_min/2).</li>
+    <li><strong>Uniform allocation, start-up failure.</strong> The correction model gives [[uniform_E2_6800]] at h_min. Per sphere this is a constant offset created in the first updates next to the source, where only one or two neighbours are known. With the first ring fixed at its Euclidean value the same model gives [[u_E2_seed_6800]]; the uniform full-solution model gives [[u_E0_seed_6800]] under that protocol and [[uniform_E0_6800]] under the standard one.</li>
+  </ul>
+  <div class="card" id="chart-uniform" data-label="Line chart: mean absolute error against mesh size for four models trained with uniform allocation">
+    <div class="ctitle">Uniform allocation: error against mesh size</div>
+    <p class="csub">Standard protocol for all four arms; the correction curve shows the start-up failure described above.</p>
+    <div class="legend"></div>
+    <div class="plot"></div>
+    <details class="dt"><summary>Show the data as a table</summary><div class="tablewrap"></div></details>
+  </div>
+  [[T_FINE_U]]
+  <p class="note">Mean absolute error at the finest trained mesh and below it, uniform allocation. The last two rows use the seeded protocol.</p>
+</section>
+
+<section id="open">
+  <h2>What is not finished</h2>
+  <ul>
+    <li><strong>Wider-ladder training.</strong> Meshes at V = 9,617, 13,600, 19,233 and 27,200 are built and validated (100 spheres), and the dataset and training configurations are written. Patches are not generated and the model is not trained. This is the test of whether the plateau moves with the trained range.</li>
+    <li><strong>Float64 fine-tune.</strong> Stopped at epoch [[ep_ft64]] of 10; its best checkpoint exists but was not propagated. The comparison above rests on validation error only.</li>
+    <li><strong>Evaluations lost with the GPU allocations (8–9 December).</strong> h_min/8 for three V⁴ arms, some frozen-h runs, and the last sets of the float32 fine-tune. All fleets resume without repeating finished runs.</li>
+    <li><strong>One seed.</strong> Every model was trained once. The differences reported are factors of 3 to 12; smaller differences should not be read into.</li>
+    <li><strong>One spike not examined.</strong> The V⁴ correction + h-embedding model gives 4.0e-3 at the unseen resolution V = 5,533, between two trained levels where it gives 2.4e-4.</li>
+  </ul>
+</section>
+
+</main>
+
+<script>
+(function () {
+  var DATA = [[DATA]];
+  var NS = 'http://www.w3.org/2000/svg';
+  var SUP = {'-': '⁻', '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴',
+             '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹'};
+  function pow10(e) { return '10' + String(e).split('').map(function (c) { return SUP[c]; }).join(''); }
+  function fmt(v) { var p = v.toExponential(2).split('e'); return p[0] + 'e' + parseInt(p[1], 10); }
+  function el(name, attrs, parent) {
+    var n = document.createElementNS(NS, name);
+    for (var k in attrs) { n.setAttribute(k, attrs[k]); }
+    if (parent) { parent.appendChild(n); }
+    return n;
+  }
+  function markerPath(shape, r) {
+    if (shape === 'square') { var s = r * 0.9; return 'M' + (-s) + ',' + (-s) + 'h' + 2 * s + 'v' + 2 * s + 'h' + (-2 * s) + 'z'; }
+    if (shape === 'triangle') { return 'M0,' + (-r * 1.2) + 'L' + r * 1.1 + ',' + r * 0.8 + 'L' + (-r * 1.1) + ',' + r * 0.8 + 'z'; }
+    if (shape === 'diamond') { return 'M0,' + (-r * 1.3) + 'L' + r * 1.1 + ',0L0,' + r * 1.3 + 'L' + (-r * 1.1) + ',0z'; }
+    return 'M' + (-r) + ',0a' + r + ',' + r + ' 0 1,0 ' + 2 * r + ',0a' + r + ',' + r + ' 0 1,0 ' + (-2 * r) + ',0';
+  }
+  function styleMark(node, s) {
+    var c = 'var(--' + s.color + ')';
+    if (s.dash) { node.style.fill = 'var(--surface)'; node.style.stroke = c; node.style.strokeWidth = '1.75'; }
+    else { node.style.fill = c; node.style.stroke = 'var(--surface)'; node.style.strokeWidth = '1.5'; }
+  }
+  function key(s, w) {
+    var svg = el('svg', {width: w, height: 12, viewBox: '0 0 ' + w + ' 12', 'aria-hidden': 'true'});
+    var ln = el('line', {x1: 0, y1: 6, x2: w, y2: 6}, svg);
+    ln.style.stroke = 'var(--' + s.color + ')'; ln.style.strokeWidth = '2';
+    if (s.dash) { ln.style.strokeDasharray = '5 3'; }
+    var mk = el('path', {d: markerPath(s.marker, 3.5), transform: 'translate(' + w / 2 + ',6)'}, svg);
+    styleMark(mk, s);
+    return svg;
+  }
+  function buildStatic(id) {
+    var cfg = DATA.charts[id], host = document.getElementById(id);
+    var lg = host.querySelector('.legend');
+    cfg.series.forEach(function (s) {
+      var sp = document.createElement('span'); sp.appendChild(key(s, 30));
+      var t = document.createElement('span'); t.textContent = s.label; sp.appendChild(t); lg.appendChild(sp);
+    });
+    var Vs = {};
+    cfg.series.forEach(function (s) { s.pts.forEach(function (p) { Vs[p.V] = p.h; }); });
+    var order = Object.keys(Vs).map(Number).sort(function (a, b) { return a - b; });
+    var tb = document.createElement('table'), th = document.createElement('thead'), tr = document.createElement('tr');
+    ['V', 'h'].concat(cfg.series.map(function (s) { return s.label; })).forEach(function (h, i) {
+      var c = document.createElement('th'); c.textContent = h; if (i > 0) { c.className = 'num'; } tr.appendChild(c);
+    });
+    th.appendChild(tr); tb.appendChild(th);
+    var body = document.createElement('tbody');
+    order.forEach(function (V) {
+      var r = document.createElement('tr');
+      var c0 = document.createElement('th'); c0.scope = 'row'; c0.textContent = V.toLocaleString('en-US'); r.appendChild(c0);
+      var c1 = document.createElement('td'); c1.className = 'num'; c1.textContent = Vs[V].toFixed(4); r.appendChild(c1);
+      cfg.series.forEach(function (s) {
+        var p = s.pts.filter(function (q) { return q.V === V; })[0];
+        var c = document.createElement('td'); c.className = 'num'; c.textContent = p ? fmt(p.y) : '–'; r.appendChild(c);
+      });
+      body.appendChild(r);
+    });
+    tb.appendChild(body); host.querySelector('.tablewrap').appendChild(tb);
+  }
+  function draw(id) {
+    var cfg = DATA.charts[id], host = document.getElementById(id), plot = host.querySelector('.plot');
+    plot.textContent = '';
+    var W = Math.max(260, Math.floor(plot.clientWidth)), narrow = W < 620;
+    var Ht = narrow ? 300 : 390, m = {t: 14, r: 14, b: 44, l: 44}, pad = narrow ? 10 : 205;
+    var all = [];
+    cfg.series.forEach(function (s) { all = all.concat(s.pts); });
+    var hs = all.map(function (p) { return p.h; }), ys = all.map(function (p) { return p.y; });
+    var lx0 = Math.log10(Math.min.apply(null, hs)), lx1 = Math.log10(Math.max.apply(null, hs));
+    var x0 = m.l + pad, x1 = W - m.r - 6;
+    function X(h) { return x0 + (Math.log10(h) - lx0) / (lx1 - lx0) * (x1 - x0); }
+    var e0, e1;
+    if (cfg.ydomain) { e0 = Math.round(Math.log10(cfg.ydomain[0])); e1 = Math.round(Math.log10(cfg.ydomain[1])); }
+    else { e0 = Math.floor(Math.log10(Math.min.apply(null, ys))); e1 = Math.ceil(Math.log10(Math.max.apply(null, ys))); }
+    var yb = Ht - m.b, yt = m.t;
+    function Y(v) { return yb + (Math.log10(v) - e0) / (e1 - e0) * (yt - yb); }
+    var svg = el('svg', {width: W, height: Ht, viewBox: '0 0 ' + W + ' ' + Ht, role: 'img', tabindex: '0',
+                         'aria-label': host.getAttribute('data-label') + '. Use the left and right arrow keys to read values.'});
+    plot.appendChild(svg);
+    // trained range
+    var bx0 = Math.max(X(DATA.trained[0]), m.l), bx1 = Math.min(X(DATA.trained[1]), x1 + 6);
+    var band = el('rect', {x: bx0, y: yt, width: Math.max(0, bx1 - bx0), height: yb - yt}, svg);
+    band.style.fill = 'var(--band)';
+    var bl = el('text', {x: (bx0 + bx1) / 2, y: yt + 13, 'text-anchor': 'middle', 'class': 'tick'}, svg);
+    bl.textContent = 'trained range';
+    // grid and axes
+    for (var e = e0; e <= e1; e++) {
+      var gy = Y(Math.pow(10, e));
+      var gl = el('line', {x1: m.l, x2: W - m.r, y1: gy, y2: gy}, svg);
+      gl.style.stroke = 'var(--grid)'; gl.style.strokeWidth = '1';
+      var gt = el('text', {x: m.l - 6, y: gy + 4, 'text-anchor': 'end', 'class': 'tick'}, svg);
+      gt.textContent = pow10(e);
+    }
+    var ax = el('line', {x1: m.l, x2: W - m.r, y1: yb, y2: yb}, svg);
+    ax.style.stroke = 'var(--axis)'; ax.style.strokeWidth = '1';
+    [0.003, 0.01, 0.03, 0.1, 0.3, 1].forEach(function (t) {
+      var lt = Math.log10(t);
+      if (lt < lx0 - 0.02 || lt > lx1 + 0.02) { return; }
+      var tx = X(t);
+      var tk = el('line', {x1: tx, x2: tx, y1: yb, y2: yb + 4}, svg); tk.style.stroke = 'var(--axis)';
+      var tt = el('text', {x: tx, y: yb + 16, 'text-anchor': 'middle', 'class': 'tick'}, svg); tt.textContent = String(t);
+    });
+    var xt = el('text', {x: (x0 + x1) / 2, y: Ht - 6, 'text-anchor': 'middle', 'class': 'tick'}, svg);
+    xt.textContent = narrow ? 'mean edge length h (finer to the left)' : 'mean edge length h  (finer meshes to the left)';
+    // series
+    var labels = [];
+    cfg.series.forEach(function (s) {
+      var pts = s.pts.slice().sort(function (a, b) { return a.h - b.h; });
+      if (!pts.length) { return; }
+      var d = pts.map(function (p, i) { return (i ? 'L' : 'M') + X(p.h).toFixed(1) + ',' + Y(p.y).toFixed(1); }).join('');
+      var path = el('path', {d: d, fill: 'none'}, svg);
+      path.style.stroke = 'var(--' + s.color + ')'; path.style.strokeWidth = '2';
+      path.style.strokeLinejoin = 'round'; path.style.strokeLinecap = 'round';
+      if (s.dash) { path.style.strokeDasharray = '6 4'; }
+      pts.forEach(function (p) {
+        var mk = el('path', {d: markerPath(s.marker, 4), transform: 'translate(' + X(p.h).toFixed(1) + ',' + Y(p.y).toFixed(1) + ')'}, svg);
+        styleMark(mk, s);
+      });
+      labels.push({s: s, x: X(pts[0].h), y: Y(pts[0].y), ly: Y(pts[0].y)});
+    });
+    if (!narrow) {   // direct labels in the gutter left of the plot, tied to each series' finest point
+      labels.sort(function (a, b) { return a.y - b.y; });
+      for (var i = 1; i < labels.length; i++) { if (labels[i].ly - labels[i - 1].ly < 16) { labels[i].ly = labels[i - 1].ly + 16; } }
+      labels.forEach(function (L) {
+        var gx = x0 - 16;
+        if (L.x - gx > 20 || Math.abs(L.ly - L.y) > 3) {
+          var ld = el('line', {x1: gx + 4, y1: L.ly - 4, x2: L.x - 7, y2: L.y}, svg);
+          ld.style.stroke = 'var(--axis)'; ld.style.strokeWidth = '1';
+        }
+        var t = el('text', {x: gx, y: L.ly, 'text-anchor': 'end', 'class': 'dlabel'}, svg);
+        t.textContent = L.s.label;
+      });
+    }
+    // hover layer: one hairline, one tooltip, every series
+    var Vs = {};
+    all.forEach(function (p) { Vs[p.V] = p.h; });
+    var order = Object.keys(Vs).map(Number).sort(function (a, b) { return a - b; }).reverse();   // finest first
+    var hair = el('line', {y1: yt, y2: yb}, svg); hair.style.stroke = 'var(--ink2)'; hair.style.strokeWidth = '1'; hair.style.display = 'none';
+    var rings = el('g', {}, svg);
+    var tip = document.createElement('div'); tip.className = 'tip'; plot.appendChild(tip);
+    var cur = -1;
+    function show(i) {
+      cur = Math.max(0, Math.min(order.length - 1, i));
+      var V = order[cur], hx = X(Vs[V]);
+      hair.setAttribute('x1', hx); hair.setAttribute('x2', hx); hair.style.display = '';
+      while (rings.firstChild) { rings.removeChild(rings.firstChild); }
+      tip.textContent = '';
+      var hd = document.createElement('div'); hd.className = 'th';
+      hd.textContent = 'V = ' + V.toLocaleString('en-US') + '  ·  h = ' + Vs[V].toFixed(4); tip.appendChild(hd);
+      cfg.series.forEach(function (s) {
+        var p = s.pts.filter(function (q) { return q.V === V; })[0];
+        if (!p) { return; }
+        var rg = el('circle', {cx: hx, cy: Y(p.y), r: 7, fill: 'none'}, rings);
+        rg.style.stroke = 'var(--ink)'; rg.style.strokeWidth = '1.25';
+        var row = document.createElement('div'); row.className = 'tr'; row.appendChild(key(s, 18));
+        var b = document.createElement('b'); b.textContent = fmt(p.y); row.appendChild(b);
+        var nm = document.createElement('span'); nm.className = 'nm';
+        nm.textContent = s.label + (p.n < 20 ? ' (' + p.n + ' spheres)' : ''); row.appendChild(nm);
+        tip.appendChild(row);
+      });
+      tip.style.display = 'block';
+      var tw = tip.offsetWidth, left = hx + 14;
+      if (left + tw > W) { left = hx - 14 - tw; }
+      tip.style.left = Math.max(0, left) + 'px'; tip.style.top = (yt + 18) + 'px';
+    }
+    function hide() { hair.style.display = 'none'; tip.style.display = 'none'; while (rings.firstChild) { rings.removeChild(rings.firstChild); } cur = -1; }
+    var hit = el('rect', {x: m.l, y: yt, width: W - m.l - m.r, height: yb - yt, fill: 'transparent'}, svg);
+    hit.addEventListener('pointermove', function (ev) {
+      var px = ev.clientX - svg.getBoundingClientRect().left, best = 0, bd = Infinity;
+      order.forEach(function (V, i) { var d = Math.abs(X(Vs[V]) - px); if (d < bd) { bd = d; best = i; } });
+      if (best !== cur) { show(best); }
+    });
+    hit.addEventListener('pointerleave', hide);
+    svg.addEventListener('keydown', function (ev) {
+      if (ev.key === 'ArrowLeft') { show(cur < 0 ? order.length - 1 : cur - 1); ev.preventDefault(); }
+      else if (ev.key === 'ArrowRight') { show(cur < 0 ? 0 : cur + 1); ev.preventDefault(); }
+      else if (ev.key === 'Escape') { hide(); }
+    });
+    svg.addEventListener('blur', hide);
+  }
+  var ids = Object.keys(DATA.charts), widths = {};
+  ids.forEach(function (id) { buildStatic(id); draw(id); widths[id] = document.getElementById(id).querySelector('.plot').clientWidth; });
+  var pending = false;
+  function redraw() {
+    pending = false;
+    ids.forEach(function (id) {
+      var w = document.getElementById(id).querySelector('.plot').clientWidth;
+      if (w !== widths[id]) { widths[id] = w; draw(id); }
+    });
+  }
+  window.addEventListener('resize', function () { if (!pending) { pending = true; window.requestAnimationFrame(redraw); } });
+})();
+</script>
+</body>
+</html>

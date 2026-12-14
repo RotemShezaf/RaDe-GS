@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accuracy below the trained range</title>
+<meta name="claude:search" content="Research report on a learned geodesic-distance solver tested on unit-sphere meshes finer than the ones it was trained on. It shows convergence charts of error against mesh size for four model variants, a single-update error test, and tables of error and order of accuracy. A reading page with interactive log-log line charts and data tables; an experiment report or convergence study.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one reading column (about 68 characters) for the argument; charts and
+   tables are full-width cards on a slightly cool grey page. Colour is spent on data only. */
+:root {
+  --bg: #f5f6f8; --surface: #ffffff; --ink: #191919; --ink2: #666666;
+  --line: rgba(11,11,11,0.10); --grid: #e7e7e7; --axis: #c2c2c2; --band: #f1f3f6;
+  --accent: #1b64be;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+  --display: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c;
+    --line: rgba(255,255,255,0.10); --grid: #303030; --axis: #474747; --band: #202327;
+    --accent: #84b9f3;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c;
+  --line: rgba(255,255,255,0.10); --grid: #303030; --axis: #474747; --band: #202327;
+  --accent: #84b9f3;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--body);
+  font-size: 16px; line-height: 1.55; }
+.rep { max-width: 980px; margin: 0 auto; padding: 40px 20px 72px; display: flex;
+  flex-direction: column; gap: 28px; }
+.rep header { display: flex; flex-direction: column; gap: 10px; }
+.rep h1 { font-family: var(--display); font-weight: 600; font-size: clamp(1.8rem, 4.5vw, 2.6rem);
+  line-height: 1.12; margin: 0; text-wrap: balance; }
+.rep h2 { font-family: var(--display); font-weight: 600; font-size: 1.45rem; line-height: 1.2;
+  margin: 12px 0 0; text-wrap: balance; }
+.rep h3 { font-size: 1rem; font-weight: 600; margin: 0; }
+.rep p, .rep ul, .rep ol { max-width: 68ch; margin: 0; }
+.rep ul, .rep ol { padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+.lede { color: var(--ink2); font-size: 1.05rem; }
+.meta { color: var(--ink2); font-size: 0.875rem; }
+section { display: flex; flex-direction: column; gap: 14px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
+.tile .lab { color: var(--ink2); font-size: 0.875rem; }
+.tile .val { font-size: 1.7rem; font-weight: 600; line-height: 1.2; }
+.tile .sub { color: var(--ink2); font-size: 0.8125rem; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  padding: 16px 16px 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.card .ctitle { font-weight: 600; }
+.card .csub { color: var(--ink2); font-size: 0.875rem; max-width: none; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 0.8125rem; color: var(--ink2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.plot { position: relative; width: 100%; }
+.plot svg { display: block; overflow: visible; }
+.plot svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.tick { fill: var(--ink2); font-size: 11px; font-family: var(--body); font-variant-numeric: tabular-nums; }
+.dlabel { fill: var(--ink); font-size: 12px; font-family: var(--body); }
+.tip { position: absolute; pointer-events: none; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 0.8125rem;
+  box-shadow: 0 4px 14px rgba(0,0,0,0.12); min-width: 190px; z-index: 2; display: none; }
+.tip .th { color: var(--ink2); margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+.tip .tr { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.tip .tr b { font-weight: 600; font-variant-numeric: tabular-nums; min-width: 62px; }
+.tip .tr .nm { color: var(--ink2); }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+details.dt { font-size: 0.875rem; }
+details.dt summary { cursor: pointer; color: var(--accent); padding: 4px 0; width: fit-content; }
+details.dt summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tablewrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 10px; }
+details.dt .tablewrap { border: 0; border-radius: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.875rem; }
+th, td { padding: 7px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+thead th { color: var(--ink2); font-weight: 500; white-space: nowrap; }
+tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
+tbody th { font-weight: 500; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.n { color: var(--ink2); font-size: 0.75rem; font-weight: 400; }
+.miss { color: var(--ink2); font-style: italic; }
+.note { color: var(--ink2); font-size: 0.875rem; }
+code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.875em; }
+@media (prefers-reduced-motion: no-preference) { .tip { transition: opacity .08s; } }
+</style>
+</head>
+<body>
+<main class="rep">
+
+<header>
+  <h1>Accuracy below the trained range</h1>
+  <p class="lede">Unit-sphere experiments on three questions raised by Eldad Haber: does the order of accuracy hold on meshes finer than the trained ones, does an embedding of the mesh size h help, and is it better to learn a correction to Fast Marching than the full solution.</p>
+  <p class="meta">State of 14 December 2026 · one training seed per model · plan and live log: <code>plans/plan_haber_h_embedding_correction_2026-12-01.md</code></p>
+</header>
+
+<div class="tiles" id="key-numbers">
+  <div class="tile"><span class="lab">Order inside the trained range</span><span class="val">3.54 ± 0.08</span><span class="sub">existing V⁴ model, 24 resolutions</span></div>
+  <div class="tile"><span class="lab">Order from h_min to h_min/16</span><span class="val">0.05 ± 0.08</span><span class="sub">same model, 5 resolutions</span></div>
+  <div class="tile"><span class="lab">Error at h_min/16</span><span class="val">1.21e-5</span><span class="sub">at h_min it is 1.41e-5</span></div>
+</div>
+
+<section id="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li><strong>The order does not hold below the trained range.</strong> The existing V⁴ model converges at order 3.54 ± 0.08 inside the range, then stays near 1e-5 on every finer mesh down to h_min/16 (1,740,800 vertices).</li>
+    <li><strong>The plateau comes from the network's single-update accuracy.</strong> Below the range the error of one update still falls, but only about linearly in h (order 0.86 ± 0.03, against 3.59 ± 0.09 inside the range). Inference in float64 arithmetic gives the same errors, and a float64 fine-tune did not lower the validation error.</li>
+    <li><strong>The h-embedding does not help.</strong> Inside the range it matches the existing model; below it the error grows (4.54e-5 at h_min/2 against 1.13e-5).</li>
+    <li><strong>The correction formulation is less accurate than the full solution.</strong> With V⁴ allocation its error at h_min is 12 times larger (1.73e-4 against 1.41e-5) and its order is 2.36 ± 0.08.</li>
+    <li><strong>Not finished:</strong> the training on a wider range of h (data prepared, not run), the propagation test of the float64 fine-tune, and a few evaluations listed at the end.</li>
+  </ul>
+</section>
+
+<section id="setup">
+  <h2>Setup</h2>
+  <ul>
+    <li><strong>Data.</strong> Isotropic meshes of the unit sphere with analytic geodesic distances. Training uses spheres 0–79 on 16 log-spaced resolutions, V = 14 to 6,800 (mean edge length h from 0.98 down to h_min = 0.0465). All errors here are on the held-out spheres 80–99.</li>
+    <li><strong>Finer meshes.</strong> h_min/2, /4, /8, /16 are V = 27,200, 108,800, 435,200 and 1,740,800. The first two use 20 spheres, the last two 5. Eight more resolutions lie between trained levels and were never seen in training.</li>
+    <li><strong>Models.</strong> A 2-layer transformer on the 4-ring neighbourhood, trained with two sample allocations: proportional to V⁴ (the paper's main model) and uniform over levels. Four arms per allocation: full solution (the existing model), full solution + h-embedding, correction u = u_FMM + h·u_C, and correction + h-embedding.</li>
+    <li><strong>Error.</strong> Mean absolute error of the propagated distance against the analytic one, averaged over spheres. Orders are least-squares slopes in log–log, ± the standard error of the slope.</li>
+  </ul>
+</section>
+
+<section id="q1">
+  <h2>1 · Does the order hold on finer meshes?</h2>
+  <p>No. Inside the trained range the V⁴ models follow a steep line, and the eight unseen in-between resolutions fall on it. Left of the range every curve leaves that line: the existing model goes flat, and the other three arms rise.</p>
+  <div class="card" id="chart-k4" data-label="Line chart: mean absolute error against mesh size for four models trained with V to the fourth allocation">
+    <div class="ctitle">V⁴ allocation: error against mesh size</div>
+    <p class="csub">Mean absolute error on held-out spheres, log–log. The shaded band is the range of h seen in training.</p>
+    <div class="legend"></div>
+    <div class="plot"></div>
+    <details class="dt"><summary>Show the data as a table</summary><div class="tablewrap"></div></details>
+  </div>
+  <div class="tablewrap"><table id="tab-fine-k4"><thead><tr><th>Model</th><th class="num">h_min<br><span class="n">V = 6,800</span></th><th class="num">h_min/2<br><span class="n">V = 27,200</span></th><th class="num">h_min/4<br><span class="n">V = 108,800</span></th><th class="num">h_min/8<br><span class="n">V = 435,200</span></th><th class="num">h_min/16<br><span class="n">V = 1,740,800</span></th></tr></thead><tbody><tr><th scope="row">Full solution (existing model)</th><td class="num">1.41e-5</td><td class="num">1.13e-5</td><td class="num">8.98e-6</td><td class="num">1.06e-5</td><td class="num">1.21e-5</td></tr><tr><th scope="row">Full solution + h-embedding</th><td class="num">1.54e-5</td><td class="num">4.54e-5</td><td class="num">2.19e-4</td><td class="num miss">not run</td><td class="num miss">not run</td></tr><tr><th scope="row">Full solution + linear-h embedding</th><td class="num">1.34e-5</td><td class="num">3.66e-5</td><td class="num">5.89e-5</td><td class="num miss">not run</td><td class="num miss">not run</td></tr><tr><th scope="row">h-embedding, 30-epoch fine-tune</th><td class="num">1.39e-5</td><td class="num">9.22e-5</td><td class="num">1.95e-4</td><td class="num">2.83e-4</td><td class="num miss">not run</td></tr><tr><th scope="row">Correction u_FMM + h·u_C</th><td class="num">1.73e-4</td><td class="num">1.88e-4</td><td class="num">2.73e-4</td><td class="num miss">not run</td><td class="num miss">not run</td></tr><tr><th scope="row">Correction + h-embedding</th><td class="num">2.38e-4</td><td class="num">1.80e-3</td><td class="num">8.91e-4</td><td class="num">3.20e-4</td><td class="num miss">not run</td></tr></tbody></table></div>
+  <p class="note">Mean absolute error at the finest trained mesh and below it, V⁴ allocation. “not run” marks evaluations that were lost when the GPU allocations ended; n is given where fewer spheres than planned finished.</p>
+  <div class="tablewrap"><table id="tab-orders"><thead><tr><th>Allocation</th><th>Model</th><th class="num">Order, all 24 resolutions</th><th class="num">Order, V ≥ 48</th><th class="num">Order, h_min and finer</th></tr></thead><tbody><tr><th scope="row">V⁴</th><td>Full solution (existing model)</td><td class="num">3.54 ± 0.08 <span class="n">(24)</span></td><td class="num">3.70 ± 0.07 <span class="n">(19)</span></td><td class="num">0.05 ± 0.08 <span class="n">(5)</span></td></tr><tr><th scope="row">V⁴</th><td>Full solution + h-embedding</td><td class="num">3.73 ± 0.12 <span class="n">(24)</span></td><td class="num">3.99 ± 0.13 <span class="n">(19)</span></td><td class="num">-1.92 ± 0.20 <span class="n">(3)</span></td></tr><tr><th scope="row">V⁴</th><td>Correction u_FMM + h·u_C</td><td class="num">2.36 ± 0.08 <span class="n">(24)</span></td><td class="num">2.69 ± 0.07 <span class="n">(19)</span></td><td class="num">-0.33 ± 0.12 <span class="n">(3)</span></td></tr><tr><th scope="row">V⁴</th><td>Correction + h-embedding</td><td class="num">2.17 ± 0.20 <span class="n">(24)</span></td><td class="num">2.47 ± 0.31 <span class="n">(19)</span></td><td class="num">-0.03 ± 0.74 <span class="n">(4)</span></td></tr><tr><th scope="row">Uniform</th><td>Full solution (existing model)</td><td class="num">0.93 ± 0.15 <span class="n">(24)</span></td><td class="num">0.69 ± 0.03 <span class="n">(19)</span></td><td class="num">0.17 ± 0.06 <span class="n">(4)</span></td></tr><tr><th scope="row">Uniform</th><td>Full solution + h-embedding</td><td class="num">0.83 ± 0.22 <span class="n">(24)</span></td><td class="num">0.72 ± 0.02 <span class="n">(19)</span></td><td class="num">-0.67 ± 0.12 <span class="n">(4)</span></td></tr><tr><th scope="row">Uniform</th><td>Correction u_FMM + h·u_C</td><td class="num">-0.29 ± 0.13 <span class="n">(24)</span></td><td class="num">-0.21 ± 0.18 <span class="n">(19)</span></td><td class="num">0.69 ± 0.13 <span class="n">(4)</span></td></tr><tr><th scope="row">Uniform</th><td>Correction + h-embedding</td><td class="num">0.76 ± 0.24 <span class="n">(24)</span></td><td class="num">0.50 ± 0.10 <span class="n">(19)</span></td><td class="num">-0.09 ± 0.67 <span class="n">(4)</span></td></tr></tbody></table></div>
+  <p class="note">Fitted orders with the number of resolutions in brackets. “All 24” is the 16 trained plus 8 in-between resolutions. “V ≥ 48” leaves out V = 14, 17, 21, 32 and 39: at V = 14, 21 and 32 the held-out spheres have the same point configuration as training spheres up to a rotation, so those levels do not test generalisation.</p>
+</section>
+
+<section id="q1b">
+  <h2>2 · Why the existing model goes flat</h2>
+  <p>The one-step test separates the network's own accuracy from what the propagation accumulates. Vertices are accepted in the exact order, and every update is given the exact distances of its already-accepted neighbours, so the result is the error of a single update.</p>
+  <div class="pair">
+    <div class="card" id="chart-onestep-e0" data-label="Line chart: existing model, error after propagation and error of a single update, against mesh size">
+      <div class="ctitle">Full solution (existing V⁴ model)</div>
+      <p class="csub">Solid: after propagation. Dashed: one update with exact inputs.</p>
+      <div class="legend"></div>
+      <div class="plot"></div>
+      <details class="dt"><summary>Show the data as a table</summary><div class="tablewrap"></div></details>
+    </div>
+    <div class="card" id="chart-onestep-e2" data-label="Line chart: correction model, error after propagation and error of a single update, against mesh size">
+      <div class="ctitle">Correction u_FMM + h·u_C (V⁴)</div>
+      <p class="csub">Same test and the same vertical scale.</p>
+      <div class="legend"></div>
+      <div class="plot"></div>
+      <details class="dt"><summary>Show the data as a table</summary><div class="tablewrap"></div></details>
+    </div>
+  </div>
+  <div class="tablewrap"><table id="tab-onestep"><thead><tr><th>Model (V⁴)</th><th class="num">V</th><th class="num">h</th><th class="num">Single update</th><th class="num">After propagation</th><th class="num">Ratio</th><th class="num">Single update / h</th></tr></thead><tbody><tr><th scope="row">Full solution</th><td class="num">865</td><td class="num">0.1304</td><td class="num">1.17e-4</td><td class="num">4.57e-4</td><td class="num">3.9</td><td class="num">8.99e-4</td></tr><tr><th scope="row"></th><td class="num">1,973</td><td class="num">0.0863</td><td class="num">2.66e-5</td><td class="num">1.05e-4</td><td class="num">3.9</td><td class="num">3.09e-4</td></tr><tr><th scope="row"></th><td class="num">2,981</td><td class="num">0.0703</td><td class="num">1.32e-5</td><td class="num">4.35e-5</td><td class="num">3.3</td><td class="num">1.88e-4</td></tr><tr><th scope="row"></th><td class="num">4,502</td><td class="num">0.0572</td><td class="num">7.44e-6</td><td class="num">2.07e-5</td><td class="num">2.8</td><td class="num">1.30e-4</td></tr><tr><th scope="row"></th><td class="num">6,800</td><td class="num">0.0465</td><td class="num">5.22e-6</td><td class="num">1.41e-5</td><td class="num">2.7</td><td class="num">1.12e-4</td></tr><tr><th scope="row"></th><td class="num">27,200</td><td class="num">0.0233</td><td class="num">2.98e-6</td><td class="num">1.13e-5</td><td class="num">3.8</td><td class="num">1.28e-4</td></tr><tr><th scope="row"></th><td class="num">108,800</td><td class="num">0.0116</td><td class="num">1.59e-6 <span class=n>n=5</span></td><td class="num">8.98e-6</td><td class="num">5.6</td><td class="num">1.37e-4</td></tr><tr><th scope="row">Correction u_FMM + h·u_C</th><td class="num">865</td><td class="num">0.1304</td><td class="num">9.41e-5</td><td class="num">1.43e-3</td><td class="num">15.2</td><td class="num">7.22e-4</td></tr><tr><th scope="row"></th><td class="num">1,973</td><td class="num">0.0863</td><td class="num">3.96e-5</td><td class="num">3.92e-4</td><td class="num">9.9</td><td class="num">4.59e-4</td></tr><tr><th scope="row"></th><td class="num">2,981</td><td class="num">0.0703</td><td class="num">3.15e-5</td><td class="num">2.50e-4</td><td class="num">8.0</td><td class="num">4.48e-4</td></tr><tr><th scope="row"></th><td class="num">4,502</td><td class="num">0.0572</td><td class="num">2.63e-5</td><td class="num">1.86e-4</td><td class="num">7.1</td><td class="num">4.60e-4</td></tr><tr><th scope="row"></th><td class="num">6,800</td><td class="num">0.0465</td><td class="num">2.21e-5</td><td class="num">1.73e-4</td><td class="num">7.8</td><td class="num">4.74e-4</td></tr><tr><th scope="row"></th><td class="num">27,200</td><td class="num">0.0233</td><td class="num">1.38e-5</td><td class="num">1.88e-4</td><td class="num">13.6</td><td class="num">5.95e-4</td></tr><tr><th scope="row"></th><td class="num">108,800</td><td class="num">0.0116</td><td class="num">1.15e-5 <span class=n>n=5</span></td><td class="num">2.73e-4</td><td class="num">23.9</td><td class="num">9.85e-4</td></tr></tbody></table></div>
+  <ul>
+    <li><strong>Inside the range</strong> the single-update error of the existing model falls at order 3.59 ± 0.09, and the propagated error stays 3 to 4 times above it from V = 865 to V = 6,800.</li>
+    <li><strong>Below the range</strong> the single-update error keeps falling, but at order 0.86 ± 0.03: 5.22e-6 at h_min, 2.98e-6 at h_min/2, 1.59e-6 at h_min/4. Divided by h it stops improving, at about 1.12e-4 to 1.37e-4.</li>
+    <li><strong>Accumulation grows</strong> at the same time: the ratio of propagated to single-update error is 2.7 at h_min, 3.8 at h_min/2 and 5.6 at h_min/4. An update error proportional to h, summed over a path whose number of steps grows like 1/h, gives a constant: this is the plateau.</li>
+    <li><strong>It is not round-off at inference.</strong> The same weights in float64 arithmetic give 1.134e-5, 8.964e-6, 1.050e-5 and 1.214e-5 at h_min/2 … /16, against 1.134e-5, 8.982e-6, 1.056e-5 and 1.215e-5 in float32.</li>
+    <li><strong>Float64 weights did not help in a short test.</strong> Ten more epochs from the existing weights at a low learning rate: best validation error 3.1e-5 with a float32 network and 3.2e-5 with a float64 network (stopped after 7 of 10 epochs when its GPU allocation ended); the existing model has 3.0e-5. The float32 run propagated gives 1.53e-5 at h_min and 1.21e-5 (n=15) at h_min/2, close to the existing model's 1.41e-5 and 1.13e-5. The float64 checkpoint has not been propagated yet.</li>
+  </ul>
+  <p>My reading: the network reaches a fixed accuracy relative to the mesh size, about 1e-4·h per update, at the two finest trained levels, and finer meshes look the same to it after normalisation. That is a limit of the fit, not of floating-point arithmetic. Whether training on finer levels moves it is the open experiment.</p>
+</section>
+
+<section id="q2">
+  <h2>3 · Does an h-embedding help?</h2>
+  <p>Not in these runs. The embedding gives the network the local edge length, as a sinusoidal encoding of log h or as a linear feature.</p>
+  <ul>
+    <li><strong>Inside the range</strong> it is equivalent to the existing model: 1.54e-5 at h_min (existing 1.41e-5), order 3.73 ± 0.12.</li>
+    <li><strong>Below the range it is worse</strong>: 4.54e-5 at h_min/2 and 2.19e-4 at h_min/4. The linear version degrades more slowly (3.66e-5, 5.89e-5). The embedding receives values of h it never saw.</li>
+    <li><strong>Freezing the embedded h at h_min</strong> below the range is not a fix. For the model trained from scratch it is worse (2.00e-4 (n=19) at h_min/2). For the 30-epoch fine-tune of the existing model it is better (4.86e-5 against 9.22e-5) but still above the existing model.</li>
+    <li><strong>Uniform allocation</strong>: the embedding improves the trained range (5.70e-5 against 7.53e-5 at h_min) and is worse below it (6.40e-5 against 5.72e-5 at h_min/2, 1.29e-4 against 5.44e-5 at h_min/4). The 30-epoch fine-tune behaves differently: it is lower than the existing uniform model at h_min/2 and h_min/4 (4.92e-5, 2.99e-5) and higher at h_min/8; see the uniform table in the next section.</li>
+  </ul>
+</section>
+
+<section id="q3">
+  <h2>4 · Correction to Fast Marching, or the full solution?</h2>
+  <p>The full solution is more accurate. In the correction arm the network outputs u_C and the prediction is u_FMM + h·u_C, with u_FMM the first-order Fast Marching solution from the same source.</p>
+  <ul>
+    <li><strong>About the Fast Marching baseline.</strong> On these meshes its error follows 0.093·h·ln(1/h) − 0.036·h to within 1% for h &lt; 0.3: first order up to a logarithm. So u_C = (u − u_FMM)/h is not bounded but grows like ln(1/h); in the training data its mean size is 0.25 at h_min and its maximum 0.52.</li>
+    <li><strong>V⁴ allocation.</strong> 1.73e-4 at h_min against 1.41e-5, order 2.36 ± 0.08 against 3.54 ± 0.08, and flat or rising below the range (1.88e-4, 2.73e-4). Its single-update error is 2.21e-5 at h_min, against 5.22e-6 for the full solution, and falls only slowly from about V = 1,300; the propagated error is 7.8 times the single-update error (full solution: 2.7).</li>
+    <li><strong>With the h-embedding added</strong> it is worse again and unstable outside the trained levels (1.80e-3 at h_min/2).</li>
+    <li><strong>Uniform allocation, start-up failure.</strong> The correction model gives 7.79e-3 at h_min. Per sphere this is a constant offset created in the first updates next to the source, where only one or two neighbours are known. With the first ring fixed at its Euclidean value the same model gives 2.61e-4; the uniform full-solution model gives 6.22e-5 under that protocol and 7.53e-5 under the standard one.</li>
+  </ul>
+  <div class="card" id="chart-uniform" data-label="Line chart: mean absolute error against mesh size for four models trained with uniform allocation">
+    <div class="ctitle">Uniform allocation: error against mesh size</div>
+    <p class="csub">Standard protocol for all four arms; the correction curve shows the start-up failure described above.</p>
+    <div class="legend"></div>
+    <div class="plot"></div>
+    <details class="dt"><summary>Show the data as a table</summary><div class="tablewrap"></div></details>
+  </div>
+  <div class="tablewrap"><table id="tab-fine-uniform"><thead><tr><th>Model</th><th class="num">h_min<br><span class="n">V = 6,800</span></th><th class="num">h_min/2<br><span class="n">V = 27,200</span></th><th class="num">h_min/4<br><span class="n">V = 108,800</span></th><th class="num">h_min/8<br><span class="n">V = 435,200</span></th><th class="num">h_min/16<br><span class="n">V = 1,740,800</span></th></tr></thead><tbody><tr><th scope="row">Full solution (existing model)</th><td class="num">7.53e-5</td><td class="num">5.72e-5</td><td class="num">5.44e-5</td><td class="num">5.17e-5</td><td class="num miss">not run</td></tr><tr><th scope="row">Full solution + h-embedding</th><td class="num">5.70e-5</td><td class="num">6.40e-5</td><td class="num">1.29e-4</td><td class="num">2.13e-4</td><td class="num miss">not run</td></tr><tr><th scope="row">h-embedding, 30-epoch fine-tune</th><td class="num">5.36e-5</td><td class="num">4.92e-5</td><td class="num">2.99e-5</td><td class="num">8.41e-5</td><td class="num miss">not run</td></tr><tr><th scope="row">Correction u_FMM + h·u_C</th><td class="num">7.79e-3</td><td class="num">4.27e-3</td><td class="num">3.81e-3</td><td class="num">1.65e-3</td><td class="num miss">not run</td></tr><tr><th scope="row">Correction + h-embedding</th><td class="num">2.37e-4</td><td class="num">1.37e-3</td><td class="num">1.01e-3</td><td class="num">3.22e-4</td><td class="num miss">not run</td></tr><tr><th scope="row">Correction, first ring seeded</th><td class="num">2.61e-4</td><td class="num">1.87e-4</td><td class="num">1.89e-4</td><td class="num miss">not run</td><td class="num miss">not run</td></tr><tr><th scope="row">Full solution, first ring seeded</th><td class="num">6.22e-5</td><td class="num">5.02e-5</td><td class="num">4.93e-5</td><td class="num miss">not run</td><td class="num miss">not run</td></tr></tbody></table></div>
+  <p class="note">Mean absolute error at the finest trained mesh and below it, uniform allocation. The last two rows use the seeded protocol.</p>
+</section>
+
+<section id="open">
+  <h2>What is not finished</h2>
+  <ul>
+    <li><strong>Wider-ladder training.</strong> Meshes at V = 9,617, 13,600, 19,233 and 27,200 are built and validated (100 spheres), and the dataset and training configurations are written. Patches are not generated and the model is not trained. This is the test of whether the plateau moves with the trained range.</li>
+    <li><strong>Float64 fine-tune.</strong> Stopped at epoch 7 of 10; its best checkpoint exists but was not propagated. The comparison above rests on validation error only.</li>
+    <li><strong>Evaluations lost with the GPU allocations (8–9 December).</strong> h_min/8 for three V⁴ arms, some frozen-h runs, and the last sets of the float32 fine-tune. All fleets resume without repeating finished runs.</li>
+    <li><strong>One seed.</strong> Every model was trained once. The differences reported are factors of 3 to 12; smaller differences should not be read into.</li>
+    <li><strong>One spike not examined.</strong> The V⁴ correction + h-embedding model gives 4.0e-3 at the unseen resolution V = 5,533, between two trained levels where it gives 2.4e-4.</li>
+  </ul>
+</section>
+
+</main>
+
+<script>
+(function () {
+  var DATA = {"charts":{"chart-k4":{"ylabel":"Mean absolute error","series":[{"key":"E0","label":"Full solution (existing model)","color":"s1","marker":"circle","dash":false,"pts":[{"V":14,"h":0.984692,"y":0.2313726940002449,"n":20,"set":"trained"},{"V":17,"h":0.901691,"y":0.22021824605397128,"n":20,"set":"between"},{"V":21,"h":0.816718,"y":0.2265503968720281,"n":20,"set":"trained"},{"V":32,"h":0.66646,"y":0.2189553871816845,"n":20,"set":"trained"},{"V":39,"h":0.605991,"y":0.21313762720759294,"n":20,"set":"between"},{"V":48,"h":0.548024,"y":0.1951813425192394,"n":20,"set":"trained"},{"V":73,"h":0.44593,"y":0.04042121658570427,"n":20,"set":"trained"},{"V":90,"h":0.402039,"y":0.02713971716693318,"n":20,"set":"between"},{"V":110,"h":0.364111,"y":0.018986584160712673,"n":20,"set":"trained"},{"V":166,"h":0.296838,"y":0.008468250617452955,"n":20,"set":"trained"},{"V":204,"h":0.267878,"y":0.0054861623469026535,"n":20,"set":"between"},{"V":251,"h":0.24174,"y":0.0035166956463496433,"n":20,"set":"trained"},{"V":379,"h":0.196805,"y":0.0017408268683328097,"n":20,"set":"trained"},{"V":466,"h":0.177564,"y":0.0012389583583318768,"n":20,"set":"between"},{"V":573,"h":0.160114,"y":0.0008989308673979386,"n":20,"set":"trained"},{"V":865,"h":0.130375,"y":0.0004573250219407062,"n":20,"set":"trained"},{"V":1063,"h":0.117604,"y":0.0003121033673230384,"n":20,"set":"between"},{"V":1306,"h":0.106125,"y":0.00021226516515650853,"n":20,"set":"trained"},{"V":1973,"h":0.086343,"y":0.00010522432064199196,"n":20,"set":"trained"},{"V":2425,"h":0.077888,"y":6.79500031111907e-05,"n":20,"set":"between"},{"V":2981,"h":0.070255,"y":4.3492041106650266e-05,"n":20,"set":"trained"},{"V":4502,"h":0.057171,"y":2.0722193099040016e-05,"n":20,"set":"trained"},{"V":5533,"h":0.051571,"y":1.584550814460488e-05,"n":20,"set":"between"},{"V":6800,"h":0.046521,"y":1.407452398753977e-05,"n":20,"set":"trained"},{"V":27200,"h":0.023262,"y":1.1344255067546242e-05,"n":20,"set":"fine"},{"V":108800,"h":0.011631,"y":8.981881855296607e-06,"n":20,"set":"fine"},{"V":435200,"h":0.005816,"y":1.0561264354919282e-05,"n":5,"set":"fine"},{"V":1740800,"h":0.002908,"y":1.2145078467182587e-05,"n":5,"set":"fine"}]},{"key":"E1","label":"Full solution + h-embedding","color":"s2","marker":"square","dash":false,"pts":[{"V":14,"h":0.984692,"y":0.23167415503663363,"n":20,"set":"trained"},{"V":17,"h":0.901691,"y":0.2226547850259318,"n":20,"set":"between"},{"V":21,"h":0.816718,"y":0.22727657516048794,"n":20,"set":"trained"},{"V":32,"h":0.66646,"y":0.22236848733723158,"n":20,"set":"trained"},{"V":39,"h":0.605991,"y":0.21347629224404735,"n":20,"set":"between"},{"V":48,"h":0.548024,"y":0.19437590661090937,"n":20,"set":"trained"},{"V":73,"h":0.44593,"y":0.04908327830190693,"n":20,"set":"trained"},{"V":90,"h":0.402039,"y":0.03350304577520973,"n":20,"set":"between"},{"V":110,"h":0.364111,"y":0.02495547036276958,"n":20,"set":"trained"},{"V":166,"h":0.296838,"y":0.012222870950258907,"n":20,"set":"trained"},{"V":204,"h":0.267878,"y":0.008045947314921751,"n":20,"set":"between"},{"V":251,"h":0.24174,"y":0.005293428806323143,"n":20,"set":"trained"},{"V":379,"h":0.196805,"y":0.0021308369792193468,"n":20,"set":"trained"},{"V":466,"h":0.177564,"y":0.001306365979678419,"n":20,"set":"between"},{"V":573,"h":0.160114,"y":0.0007308012775517817,"n":20,"set":"trained"},{"V":865,"h":0.130375,"y":0.00023874365652655814,"n":20,"set":"trained"},{"V":1063,"h":0.117604,"y":0.0001414470264816917,"n":20,"set":"between"},{"V":1306,"h":0.106125,"y":9.486015905780391e-05,"n":20,"set":"trained"},{"V":1973,"h":0.086343,"y":4.632860266293587e-05,"n":20,"set":"trained"},{"V":2425,"h":0.077888,"y":3.43657424564353e-05,"n":20,"set":"between"},{"V":2981,"h":0.070255,"y":2.6780463023321918e-05,"n":20,"set":"trained"},{"V":4502,"h":0.057171,"y":1.9598465116824956e-05,"n":20,"set":"trained"},{"V":5533,"h":0.051571,"y":1.6508349043517605e-05,"n":20,"set":"between"},{"V":6800,"h":0.046521,"y":1.5374928825824873e-05,"n":20,"set":"trained"},{"V":27200,"h":0.023262,"y":4.5425421434893215e-05,"n":20,"set":"fine"},{"V":108800,"h":0.011631,"y":0.0002193196747581262,"n":20,"set":"fine"}]},{"key":"E2","label":"Correction u_FMM + h\u00b7u_C","color":"s3","marker":"triangle","dash":false,"pts":[{"V":14,"h":0.984692,"y":0.09304562980703283,"n":20,"set":"trained"},{"V":17,"h":0.901691,"y":0.0800373280384316,"n":20,"set":"between"},{"V":21,"h":0.816718,"y":0.07157997199333754,"n":20,"set":"trained"},{"V":32,"h":0.66646,"y":0.057686100817197605,"n":20,"set":"trained"},{"V":39,"h":0.605991,"y":0.05835489690972221,"n":20,"set":"between"},{"V":48,"h":0.548024,"y":0.0545405266066625,"n":20,"set":"trained"},{"V":73,"h":0.44593,"y":0.049854553790873654,"n":20,"set":"trained"},{"V":90,"h":0.402039,"y":0.04053009459034536,"n":20,"set":"between"},{"V":110,"h":0.364111,"y":0.029857313940159908,"n":20,"set":"trained"},{"V":166,"h":0.296838,"y":0.01690028683799557,"n":20,"set":"trained"},{"V":204,"h":0.267878,"y":0.012364187882348842,"n":20,"set":"between"},{"V":251,"h":0.24174,"y":0.009090786026388919,"n":20,"set":"trained"},{"V":379,"h":0.196805,"y":0.0049242983234546595,"n":20,"set":"trained"},{"V":466,"h":0.177564,"y":0.0036383962171923473,"n":20,"set":"between"},{"V":573,"h":0.160114,"y":0.0026637624400142217,"n":20,"set":"trained"},{"V":865,"h":0.130375,"y":0.0014313938340474223,"n":20,"set":"trained"},{"V":1063,"h":0.117604,"y":0.00097896645936039,"n":20,"set":"between"},{"V":1306,"h":0.106125,"y":0.0007552518576480211,"n":20,"set":"trained"},{"V":1973,"h":0.086343,"y":0.0003920764182221699,"n":20,"set":"trained"},{"V":2425,"h":0.077888,"y":0.00028642268656165046,"n":20,"set":"between"},{"V":2981,"h":0.070255,"y":0.0002503930336528106,"n":20,"set":"trained"},{"V":4502,"h":0.057171,"y":0.00018599602221319232,"n":20,"set":"trained"},{"V":5533,"h":0.051571,"y":0.00016913032779914793,"n":20,"set":"between"},{"V":6800,"h":0.046521,"y":0.00017319906682629202,"n":20,"set":"trained"},{"V":27200,"h":0.023262,"y":0.00018791871694028153,"n":20,"set":"fine"},{"V":108800,"h":0.011631,"y":0.00027327741298099927,"n":20,"set":"fine"}]},{"key":"E3","label":"Correction + h-embedding","color":"s4","marker":"diamond","dash":false,"pts":[{"V":14,"h":0.984692,"y":0.10884105668009322,"n":20,"set":"trained"},{"V":17,"h":0.901691,"y":0.10708247907093901,"n":20,"set":"between"},{"V":21,"h":0.816718,"y":0.09833762219967072,"n":20,"set":"trained"},{"V":32,"h":0.66646,"y":0.07051511927033371,"n":20,"set":"trained"},{"V":39,"h":0.605991,"y":0.07230587070567043,"n":20,"set":"between"},{"V":48,"h":0.548024,"y":0.0669750306336674,"n":20,"set":"trained"},{"V":73,"h":0.44593,"y":0.06050989194566535,"n":20,"set":"trained"},{"V":90,"h":0.402039,"y":0.05556432334318971,"n":20,"set":"between"},{"V":110,"h":0.364111,"y":0.04819193117885821,"n":20,"set":"trained"},{"V":166,"h":0.296838,"y":0.03558034218221528,"n":20,"set":"trained"},{"V":204,"h":0.267878,"y":0.028412143069591445,"n":20,"set":"between"},{"V":251,"h":0.24174,"y":0.02230898950764375,"n":20,"set":"trained"},{"V":379,"h":0.196805,"y":0.011509126973037869,"n":20,"set":"trained"},{"V":466,"h":0.177564,"y":0.0075520500821127335,"n":20,"set":"between"},{"V":573,"h":0.160114,"y":0.004488133009269159,"n":20,"set":"trained"},{"V":865,"h":0.130375,"y":0.0007654801502372883,"n":20,"set":"trained"},{"V":1063,"h":0.117604,"y":0.00046565923027470316,"n":20,"set":"between"},{"V":1306,"h":0.106125,"y":0.0006639531290213053,"n":20,"set":"trained"},{"V":1973,"h":0.086343,"y":0.0003046146457533009,"n":20,"set":"trained"},{"V":2425,"h":0.077888,"y":0.002650001843824785,"n":20,"set":"between"},{"V":2981,"h":0.070255,"y":0.00024054407325847397,"n":20,"set":"trained"},{"V":4502,"h":0.057171,"y":0.0002514106150945705,"n":20,"set":"trained"},{"V":5533,"h":0.051571,"y":0.004021048028334924,"n":20,"set":"between"},{"V":6800,"h":0.046521,"y":0.00023814238329382002,"n":20,"set":"trained"},{"V":27200,"h":0.023262,"y":0.0018003616511719299,"n":20,"set":"fine"},{"V":108800,"h":0.011631,"y":0.0008913000080572676,"n":20,"set":"fine"},{"V":435200,"h":0.005816,"y":0.0003195817091327258,"n":5,"set":"fine"}]}]},"chart-uniform":{"ylabel":"Mean absolute error","series":[{"key":"E0","label":"Full solution (existing model)","color":"s1","marker":"circle","dash":false,"pts":[{"V":14,"h":0.984692,"y":0.00045954068706051426,"n":20,"set":"trained"},{"V":17,"h":0.901691,"y":0.014884183650627741,"n":20,"set":"between"},{"V":21,"h":0.816718,"y":0.00046116534542451764,"n":20,"set":"trained"},{"V":32,"h":0.66646,"y":0.0004705386625575715,"n":20,"set":"trained"},{"V":39,"h":0.605991,"y":0.0013748974212560998,"n":20,"set":"between"},{"V":48,"h":0.548024,"y":0.00032084353914164264,"n":20,"set":"trained"},{"V":73,"h":0.44593,"y":0.00032164614951210623,"n":20,"set":"trained"},{"V":90,"h":0.402039,"y":0.0003845067465469901,"n":20,"set":"between"},{"V":110,"h":0.364111,"y":0.000316185361205832,"n":20,"set":"trained"},{"V":166,"h":0.296838,"y":0.00030635508355250445,"n":20,"set":"trained"},{"V":204,"h":0.267878,"y":0.0002815525473502987,"n":20,"set":"between"},{"V":251,"h":0.24174,"y":0.00023655881103046392,"n":20,"set":"trained"},{"V":379,"h":0.196805,"y":0.0002213420569927592,"n":20,"set":"trained"},{"V":466,"h":0.177564,"y":0.00020595256244995537,"n":20,"set":"between"},{"V":573,"h":0.160114,"y":0.0001844067199542082,"n":20,"set":"trained"},{"V":865,"h":0.130375,"y":0.00015431262826696632,"n":20,"set":"trained"},{"V":1063,"h":0.117604,"y":0.00013425772433197893,"n":20,"set":"between"},{"V":1306,"h":0.106125,"y":0.00013370753337823286,"n":20,"set":"trained"},{"V":1973,"h":0.086343,"y":0.00010581967764343378,"n":20,"set":"trained"},{"V":2425,"h":0.077888,"y":0.00010234733313923855,"n":20,"set":"between"},{"V":2981,"h":0.070255,"y":9.571266979748948e-05,"n":20,"set":"trained"},{"V":4502,"h":0.057171,"y":8.460267556736522e-05,"n":20,"set":"trained"},{"V":5533,"h":0.051571,"y":8.252168850099128e-05,"n":20,"set":"between"},{"V":6800,"h":0.046521,"y":7.530492402243427e-05,"n":20,"set":"trained"},{"V":27200,"h":0.023262,"y":5.7159580756677855e-05,"n":20,"set":"fine"},{"V":108800,"h":0.011631,"y":5.444439341763198e-05,"n":20,"set":"fine"},{"V":435200,"h":0.005816,"y":5.1741517781486074e-05,"n":5,"set":"fine"}]},{"key":"E1","label":"Full solution + h-embedding","color":"s2","marker":"square","dash":false,"pts":[{"V":14,"h":0.984692,"y":4.4787271010187344e-05,"n":20,"set":"trained"},{"V":17,"h":0.901691,"y":0.01541258451769493,"n":20,"set":"between"},{"V":21,"h":0.816718,"y":0.0002242608292990408,"n":20,"set":"trained"},{"V":32,"h":0.66646,"y":0.00025395047373621006,"n":20,"set":"trained"},{"V":39,"h":0.605991,"y":0.0034936082868635724,"n":20,"set":"between"},{"V":48,"h":0.548024,"y":0.0003068344526483367,"n":20,"set":"trained"},{"V":73,"h":0.44593,"y":0.00028658389658435936,"n":20,"set":"trained"},{"V":90,"h":0.402039,"y":0.0003136835769016738,"n":20,"set":"between"},{"V":110,"h":0.364111,"y":0.00023831634692353227,"n":20,"set":"trained"},{"V":166,"h":0.296838,"y":0.000193900978787303,"n":20,"set":"trained"},{"V":204,"h":0.267878,"y":0.0001936720478480225,"n":20,"set":"between"},{"V":251,"h":0.24174,"y":0.00017879242198149222,"n":20,"set":"trained"},{"V":379,"h":0.196805,"y":0.00014399098473936214,"n":20,"set":"trained"},{"V":466,"h":0.177564,"y":0.00013275437157046812,"n":20,"set":"between"},{"V":573,"h":0.160114,"y":0.00012241960581284064,"n":20,"set":"trained"},{"V":865,"h":0.130375,"y":0.00010958344338359508,"n":20,"set":"trained"},{"V":1063,"h":0.117604,"y":9.993727178350965e-05,"n":20,"set":"between"},{"V":1306,"h":0.106125,"y":9.86026775516023e-05,"n":20,"set":"trained"},{"V":1973,"h":0.086343,"y":8.517306173731449e-05,"n":20,"set":"trained"},{"V":2425,"h":0.077888,"y":8.09677473963091e-05,"n":20,"set":"between"},{"V":2981,"h":0.070255,"y":7.455281092226949e-05,"n":20,"set":"trained"},{"V":4502,"h":0.057171,"y":6.443342599020825e-05,"n":20,"set":"trained"},{"V":5533,"h":0.051571,"y":6.223034269098323e-05,"n":20,"set":"between"},{"V":6800,"h":0.046521,"y":5.7035578283343125e-05,"n":20,"set":"trained"},{"V":27200,"h":0.023262,"y":6.396479040133074e-05,"n":20,"set":"fine"},{"V":108800,"h":0.011631,"y":0.0001288879224567885,"n":20,"set":"fine"},{"V":435200,"h":0.005816,"y":0.00021304863206334516,"n":5,"set":"fine"}]},{"key":"E2","label":"Correction u_FMM + h\u00b7u_C","color":"s3","marker":"triangle","dash":false,"pts":[{"V":14,"h":0.984692,"y":0.004030607343884434,"n":20,"set":"trained"},{"V":17,"h":0.901691,"y":0.01863021412984366,"n":20,"set":"between"},{"V":21,"h":0.816718,"y":0.008559167015034888,"n":20,"set":"trained"},{"V":32,"h":0.66646,"y":0.00619764529278296,"n":20,"set":"trained"},{"V":39,"h":0.605991,"y":0.006348382201856373,"n":20,"set":"between"},{"V":48,"h":0.548024,"y":0.0036504535098840925,"n":20,"set":"trained"},{"V":73,"h":0.44593,"y":0.005774014823928165,"n":20,"set":"trained"},{"V":90,"h":0.402039,"y":0.00606257127315895,"n":20,"set":"between"},{"V":110,"h":0.364111,"y":0.011319091601786735,"n":20,"set":"trained"},{"V":166,"h":0.296838,"y":0.013771960878156807,"n":20,"set":"trained"},{"V":204,"h":0.267878,"y":0.02243868284989888,"n":20,"set":"between"},{"V":251,"h":0.24174,"y":0.02034679171407063,"n":20,"set":"trained"},{"V":379,"h":0.196805,"y":0.02632178090480744,"n":20,"set":"trained"},{"V":466,"h":0.177564,"y":0.025224069729019895,"n":20,"set":"between"},{"V":573,"h":0.160114,"y":0.02961238473826743,"n":20,"set":"trained"},{"V":865,"h":0.130375,"y":0.02572891752191179,"n":20,"set":"trained"},{"V":1063,"h":0.117604,"y":0.024922108805905258,"n":20,"set":"between"},{"V":1306,"h":0.106125,"y":0.022055960894535383,"n":20,"set":"trained"},{"V":1973,"h":0.086343,"y":0.01446592147558701,"n":20,"set":"trained"},{"V":2425,"h":0.077888,"y":0.016433563395250886,"n":20,"set":"between"},{"V":2981,"h":0.070255,"y":0.014963569112062782,"n":20,"set":"trained"},{"V":4502,"h":0.057171,"y":0.009016760770915861,"n":20,"set":"trained"},{"V":5533,"h":0.051571,"y":0.012270030682582301,"n":20,"set":"between"},{"V":6800,"h":0.046521,"y":0.007789354257420974,"n":20,"set":"trained"},{"V":27200,"h":0.023262,"y":0.004273525759696936,"n":20,"set":"fine"},{"V":108800,"h":0.011631,"y":0.0038101653741187845,"n":20,"set":"fine"},{"V":435200,"h":0.005816,"y":0.001647800168495163,"n":5,"set":"fine"}]},{"key":"E3","label":"Correction + h-embedding","color":"s4","marker":"diamond","dash":false,"pts":[{"V":14,"h":0.984692,"y":4.277726198500403e-05,"n":20,"set":"trained"},{"V":17,"h":0.901691,"y":0.013490390712571035,"n":20,"set":"between"},{"V":21,"h":0.816718,"y":0.005261766090630098,"n":20,"set":"trained"},{"V":32,"h":0.66646,"y":0.006097017946373177,"n":20,"set":"trained"},{"V":39,"h":0.605991,"y":0.002451208762429157,"n":20,"set":"between"},{"V":48,"h":0.548024,"y":0.0016508433809056468,"n":20,"set":"trained"},{"V":73,"h":0.44593,"y":0.0009240362299824847,"n":20,"set":"trained"},{"V":90,"h":0.402039,"y":0.0005359213377283256,"n":20,"set":"between"},{"V":110,"h":0.364111,"y":0.0003779609475045962,"n":20,"set":"trained"},{"V":166,"h":0.296838,"y":0.00030002501756746364,"n":20,"set":"trained"},{"V":204,"h":0.267878,"y":0.0004543029904065505,"n":20,"set":"between"},{"V":251,"h":0.24174,"y":0.00035965533191335944,"n":20,"set":"trained"},{"V":379,"h":0.196805,"y":0.0002823667959050701,"n":20,"set":"trained"},{"V":466,"h":0.177564,"y":0.0002758984872325689,"n":20,"set":"between"},{"V":573,"h":0.160114,"y":0.00026970659223516584,"n":20,"set":"trained"},{"V":865,"h":0.130375,"y":0.00027981346873499484,"n":20,"set":"trained"},{"V":1063,"h":0.117604,"y":0.00029327039681771637,"n":20,"set":"between"},{"V":1306,"h":0.106125,"y":0.0002973659203000834,"n":20,"set":"trained"},{"V":1973,"h":0.086343,"y":0.00029043229153822333,"n":20,"set":"trained"},{"V":2425,"h":0.077888,"y":0.00025451221295820937,"n":20,"set":"between"},{"V":2981,"h":0.070255,"y":0.00027008097995376377,"n":20,"set":"trained"},{"V":4502,"h":0.057171,"y":0.00024348671164917552,"n":20,"set":"trained"},{"V":5533,"h":0.051571,"y":0.00023807160864734614,"n":20,"set":"between"},{"V":6800,"h":0.046521,"y":0.00023701041787745932,"n":20,"set":"trained"},{"V":27200,"h":0.023262,"y":0.0013710961000536139,"n":20,"set":"fine"},{"V":108800,"h":0.011631,"y":0.0010111325328906748,"n":20,"set":"fine"},{"V":435200,"h":0.005816,"y":0.0003222209391409739,"n":5,"set":"fine"}]}]},"chart-onestep-e0":{"ylabel":"Mean absolute error","ydomain":[1e-06,1],"series":[{"key":"prop","label":"After propagation","color":"s1","marker":"circle","dash":false,"pts":[{"V":14,"h":0.984692,"y":0.2313726940002449,"n":20,"set":"trained"},{"V":17,"h":0.901691,"y":0.22021824605397128,"n":20,"set":"between"},{"V":21,"h":0.816718,"y":0.2265503968720281,"n":20,"set":"trained"},{"V":32,"h":0.66646,"y":0.2189553871816845,"n":20,"set":"trained"},{"V":39,"h":0.605991,"y":0.21313762720759294,"n":20,"set":"between"},{"V":48,"h":0.548024,"y":0.1951813425192394,"n":20,"set":"trained"},{"V":73,"h":0.44593,"y":0.04042121658570427,"n":20,"set":"trained"},{"V":90,"h":0.402039,"y":0.02713971716693318,"n":20,"set":"between"},{"V":110,"h":0.364111,"y":0.018986584160712673,"n":20,"set":"trained"},{"V":166,"h":0.296838,"y":0.008468250617452955,"n":20,"set":"trained"},{"V":204,"h":0.267878,"y":0.0054861623469026535,"n":20,"set":"between"},{"V":251,"h":0.24174,"y":0.0035166956463496433,"n":20,"set":"trained"},{"V":379,"h":0.196805,"y":0.0017408268683328097,"n":20,"set":"trained"},{"V":466,"h":0.177564,"y":0.0012389583583318768,"n":20,"set":"between"},{"V":573,"h":0.160114,"y":0.0008989308673979386,"n":20,"set":"trained"},{"V":865,"h":0.130375,"y":0.0004573250219407062,"n":20,"set":"trained"},{"V":1063,"h":0.117604,"y":0.0003121033673230384,"n":20,"set":"between"},{"V":1306,"h":0.106125,"y":0.00021226516515650853,"n":20,"set":"trained"},{"V":1973,"h":0.086343,"y":0.00010522432064199196,"n":20,"set":"trained"},{"V":2425,"h":0.077888,"y":6.79500031111907e-05,"n":20,"set":"between"},{"V":2981,"h":0.070255,"y":4.3492041106650266e-05,"n":20,"set":"trained"},{"V":4502,"h":0.057171,"y":2.0722193099040016e-05,"n":20,"set":"trained"},{"V":5533,"h":0.051571,"y":1.584550814460488e-05,"n":20,"set":"between"},{"V":6800,"h":0.046521,"y":1.407452398753977e-05,"n":20,"set":"trained"},{"V":27200,"h":0.023262,"y":1.1344255067546242e-05,"n":20,"set":"fine"},{"V":108800,"h":0.011631,"y":8.981881855296607e-06,"n":20,"set":"fine"},{"V":435200,"h":0.005816,"y":1.0561264354919282e-05,"n":5,"set":"fine"},{"V":1740800,"h":0.002908,"y":1.2145078467182587e-05,"n":5,"set":"fine"}]},{"key":"one","label":"Single update, exact inputs","color":"s1","marker":"circle","dash":true,"pts":[{"V":14,"h":0.984692,"y":0.08628150139200189,"n":20,"set":"trained"},{"V":17,"h":0.901691,"y":0.08232129126706242,"n":20,"set":"between"},{"V":21,"h":0.816718,"y":0.08137100597681891,"n":20,"set":"trained"},{"V":32,"h":0.66646,"y":0.05408788173667641,"n":20,"set":"trained"},{"V":39,"h":0.605991,"y":0.044076505898745406,"n":20,"set":"between"},{"V":48,"h":0.548024,"y":0.039359667881321295,"n":20,"set":"trained"},{"V":73,"h":0.44593,"y":0.023251982344344547,"n":20,"set":"trained"},{"V":90,"h":0.402039,"y":0.015994843592674873,"n":20,"set":"between"},{"V":110,"h":0.364111,"y":0.010895954564717477,"n":20,"set":"trained"},{"V":166,"h":0.296838,"y":0.004341085356451532,"n":20,"set":"trained"},{"V":204,"h":0.267878,"y":0.0024999018542365263,"n":20,"set":"between"},{"V":251,"h":0.24174,"y":0.001466659188756957,"n":20,"set":"trained"},{"V":379,"h":0.196805,"y":0.0005950500444638145,"n":20,"set":"trained"},{"V":466,"h":0.177564,"y":0.0003831165693164787,"n":20,"set":"between"},{"V":573,"h":0.160114,"y":0.00026267071054038733,"n":20,"set":"trained"},{"V":865,"h":0.130375,"y":0.00011714847232924665,"n":20,"set":"trained"},{"V":1063,"h":0.117604,"y":8.036386388582373e-05,"n":20,"set":"between"},{"V":1306,"h":0.106125,"y":5.4708398906551175e-05,"n":20,"set":"trained"},{"V":1973,"h":0.086343,"y":2.6645657085879214e-05,"n":20,"set":"trained"},{"V":2425,"h":0.077888,"y":1.8518402337331438e-05,"n":20,"set":"between"},{"V":2981,"h":0.070255,"y":1.322125093315465e-05,"n":20,"set":"trained"},{"V":4502,"h":0.057171,"y":7.439313188108575e-06,"n":20,"set":"trained"},{"V":5533,"h":0.051571,"y":6.0240164808703415e-06,"n":20,"set":"between"},{"V":6800,"h":0.046521,"y":5.215085072797992e-06,"n":20,"set":"trained"},{"V":27200,"h":0.023262,"y":2.977205514436073e-06,"n":20,"set":"fine"},{"V":108800,"h":0.011631,"y":1.5897951296073887e-06,"n":5,"set":"fine"}]}]},"chart-onestep-e2":{"ylabel":"Mean absolute error","ydomain":[1e-06,1],"series":[{"key":"prop","label":"After propagation","color":"s3","marker":"triangle","dash":false,"pts":[{"V":14,"h":0.984692,"y":0.09304562980703283,"n":20,"set":"trained"},{"V":17,"h":0.901691,"y":0.0800373280384316,"n":20,"set":"between"},{"V":21,"h":0.816718,"y":0.07157997199333754,"n":20,"set":"trained"},{"V":32,"h":0.66646,"y":0.057686100817197605,"n":20,"set":"trained"},{"V":39,"h":0.605991,"y":0.05835489690972221,"n":20,"set":"between"},{"V":48,"h":0.548024,"y":0.0545405266066625,"n":20,"set":"trained"},{"V":73,"h":0.44593,"y":0.049854553790873654,"n":20,"set":"trained"},{"V":90,"h":0.402039,"y":0.04053009459034536,"n":20,"set":"between"},{"V":110,"h":0.364111,"y":0.029857313940159908,"n":20,"set":"trained"},{"V":166,"h":0.296838,"y":0.01690028683799557,"n":20,"set":"trained"},{"V":204,"h":0.267878,"y":0.012364187882348842,"n":20,"set":"between"},{"V":251,"h":0.24174,"y":0.009090786026388919,"n":20,"set":"trained"},{"V":379,"h":0.196805,"y":0.0049242983234546595,"n":20,"set":"trained"},{"V":466,"h":0.177564,"y":0.0036383962171923473,"n":20,"set":"between"},{"V":573,"h":0.160114,"y":0.0026637624400142217,"n":20,"set":"trained"},{"V":865,"h":0.130375,"y":0.0014313938340474223,"n":20,"set":"trained"},{"V":1063,"h":0.117604,"y":0.00097896645936039,"n":20,"set":"between"},{"V":1306,"h":0.106125,"y":0.0007552518576480211,"n":20,"set":"trained"},{"V":1973,"h":0.086343,"y":0.0003920764182221699,"n":20,"set":"trained"},{"V":2425,"h":0.077888,"y":0.00028642268656165046,"n":20,"set":"between"},{"V":2981,"h":0.070255,"y":0.0002503930336528106,"n":20,"set":"trained"},{"V":4502,"h":0.057171,"y":0.00018599602221319232,"n":20,"set":"trained"},{"V":5533,"h":0.051571,"y":0.00016913032779914793,"n":20,"set":"between"},{"V":6800,"h":0.046521,"y":0.00017319906682629202,"n":20,"set":"trained"},{"V":27200,"h":0.023262,"y":0.00018791871694028153,"n":20,"set":"fine"},{"V":108800,"h":0.011631,"y":0.00027327741298099927,"n":20,"set":"fine"}]},{"key":"one","label":"Single update, exact inputs","color":"s3","marker":"triangle","dash":true,"pts":[{"V":14,"h":0.984692,"y":0.04562305850877933,"n":20,"set":"trained"},{"V":17,"h":0.901691,"y":0.044763032009188644,"n":20,"set":"between"},{"V":21,"h":0.816718,"y":0.04222499324965181,"n":20,"set":"trained"},{"V":32,"h":0.66646,"y":0.02592650338679191,"n":20,"set":"trained"},{"V":39,"h":0.605991,"y":0.026084402352280676,"n":20,"set":"between"},{"V":48,"h":0.548024,"y":0.02538970456652314,"n":20,"set":"trained"},{"V":73,"h":0.44593,"y":0.017117880009179513,"n":20,"set":"trained"},{"V":90,"h":0.402039,"y":0.012719624359570594,"n":20,"set":"between"},{"V":110,"h":0.364111,"y":0.00861249029540681,"n":20,"set":"trained"},{"V":166,"h":0.296838,"y":0.0034667114318038088,"n":20,"set":"trained"},{"V":204,"h":0.267878,"y":0.00205954399867177,"n":20,"set":"between"},{"V":251,"h":0.24174,"y":0.0012041004088471296,"n":20,"set":"trained"},{"V":379,"h":0.196805,"y":0.00046500168533214394,"n":20,"set":"trained"},{"V":466,"h":0.177564,"y":0.00029534979631079886,"n":20,"set":"between"},{"V":573,"h":0.160114,"y":0.00019095825262316273,"n":20,"set":"trained"},{"V":865,"h":0.130375,"y":9.411203161451642e-05,"n":20,"set":"trained"},{"V":1063,"h":0.117604,"y":6.947958455432239e-05,"n":20,"set":"between"},{"V":1306,"h":0.106125,"y":5.49258152293487e-05,"n":20,"set":"trained"},{"V":1973,"h":0.086343,"y":3.9649705191776406e-05,"n":20,"set":"trained"},{"V":2425,"h":0.077888,"y":3.4227277167180194e-05,"n":20,"set":"between"},{"V":2981,"h":0.070255,"y":3.1487489011036856e-05,"n":20,"set":"trained"},{"V":4502,"h":0.057171,"y":2.6297422461821353e-05,"n":20,"set":"trained"},{"V":5533,"h":0.051571,"y":2.3505842930749577e-05,"n":20,"set":"between"},{"V":6800,"h":0.046521,"y":2.2071483623051548e-05,"n":20,"set":"trained"},{"V":27200,"h":0.023262,"y":1.3841894972992739e-05,"n":20,"set":"fine"},{"V":108800,"h":0.011631,"y":1.1456762829386137e-05,"n":5,"set":"fine"}]}]}},"trained":[0.04652084960374558,0.9846918515349626]};
+  var NS = 'http://www.w3.org/2000/svg';
+  var SUP = {'-': '⁻', '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴',
+             '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹'};
+  function pow10(e) { return '10' + String(e).split('').map(function (c) { return SUP[c]; }).join(''); }
+  function fmt(v) { var p = v.toExponential(2).split('e'); return p[0] + 'e' + parseInt(p[1], 10); }
+  function el(name, attrs, parent) {
+    var n = document.createElementNS(NS, name);
+    for (var k in attrs) { n.setAttribute(k, attrs[k]); }
+    if (parent) { parent.appendChild(n); }
+    return n;
+  }
+  function markerPath(shape, r) {
+    if (shape === 'square') { var s = r * 0.9; return 'M' + (-s) + ',' + (-s) + 'h' + 2 * s + 'v' + 2 * s + 'h' + (-2 * s) + 'z'; }
+    if (shape === 'triangle') { return 'M0,' + (-r * 1.2) + 'L' + r * 1.1 + ',' + r * 0.8 + 'L' + (-r * 1.1) + ',' + r * 0.8 + 'z'; }
+    if (shape === 'diamond') { return 'M0,' + (-r * 1.3) + 'L' + r * 1.1 + ',0L0,' + r * 1.3 + 'L' + (-r * 1.1) + ',0z'; }
+    return 'M' + (-r) + ',0a' + r + ',' + r + ' 0 1,0 ' + 2 * r + ',0a' + r + ',' + r + ' 0 1,0 ' + (-2 * r) + ',0';
+  }
+  function styleMark(node, s) {
+    var c = 'var(--' + s.color + ')';
+    if (s.dash) { node.style.fill = 'var(--surface)'; node.style.stroke = c; node.style.strokeWidth = '1.75'; }
+    else { node.style.fill = c; node.style.stroke = 'var(--surface)'; node.style.strokeWidth = '1.5'; }
+  }
+  function key(s, w) {
+    var svg = el('svg', {width: w, height: 12, viewBox: '0 0 ' + w + ' 12', 'aria-hidden': 'true'});
+    var ln = el('line', {x1: 0, y1: 6, x2: w, y2: 6}, svg);
+    ln.style.stroke = 'var(--' + s.color + ')'; ln.style.strokeWidth = '2';
+    if (s.dash) { ln.style.strokeDasharray = '5 3'; }
+    var mk = el('path', {d: markerPath(s.marker, 3.5), transform: 'translate(' + w / 2 + ',6)'}, svg);
+    styleMark(mk, s);
+    return svg;
+  }
+  function buildStatic(id) {
+    var cfg = DATA.charts[id], host = document.getElementById(id);
+    var lg = host.querySelector('.legend');
+    cfg.series.forEach(function (s) {
+      var sp = document.createElement('span'); sp.appendChild(key(s, 30));
+      var t = document.createElement('span'); t.textContent = s.label; sp.appendChild(t); lg.appendChild(sp);
+    });
+    var Vs = {};
+    cfg.series.forEach(function (s) { s.pts.forEach(function (p) { Vs[p.V] = p.h; }); });
+    var order = Object.keys(Vs).map(Number).sort(function (a, b) { return a - b; });
+    var tb = document.createElement('table'), th = document.createElement('thead'), tr = document.createElement('tr');
+    ['V', 'h'].concat(cfg.series.map(function (s) { return s.label; })).forEach(function (h, i) {
+      var c = document.createElement('th'); c.textContent = h; if (i > 0) { c.className = 'num'; } tr.appendChild(c);
+    });
+    th.appendChild(tr); tb.appendChild(th);
+    var body = document.createElement('tbody');
+    order.forEach(function (V) {
+      var r = document.createElement('tr');
+      var c0 = document.createElement('th'); c0.scope = 'row'; c0.textContent = V.toLocaleString('en-US'); r.appendChild(c0);
+      var c1 = document.createElement('td'); c1.className = 'num'; c1.textContent = Vs[V].toFixed(4); r.appendChild(c1);
+      cfg.series.forEach(function (s) {
+        var p = s.pts.filter(function (q) { return q.V === V; })[0];
+        var c = document.createElement('td'); c.className = 'num'; c.textContent = p ? fmt(p.y) : '–'; r.appendChild(c);
+      });
+      body.appendChild(r);
+    });
+    tb.appendChild(body); host.querySelector('.tablewrap').appendChild(tb);
+  }
+  function draw(id) {
+    var cfg = DATA.charts[id], host = document.getElementById(id), plot = host.querySelector('.plot');
+    plot.textContent = '';
+    var W = Math.max(260, Math.floor(plot.clientWidth)), narrow = W < 620;
+    var Ht = narrow ? 300 : 390, m = {t: 14, r: 14, b: 44, l: 44}, pad = narrow ? 10 : 205;
+    var all = [];
+    cfg.series.forEach(function (s) { all = all.concat(s.pts); });
+    var hs = all.map(function (p) { return p.h; }), ys = all.map(function (p) { return p.y; });
+    var lx0 = Math.log10(Math.min.apply(null, hs)), lx1 = Math.log10(Math.max.apply(null, hs));
+    var x0 = m.l + pad, x1 = W - m.r - 6;
+    function X(h) { return x0 + (Math.log10(h) - lx0) / (lx1 - lx0) * (x1 - x0); }
+    var e0, e1;
+    if (cfg.ydomain) { e0 = Math.round(Math.log10(cfg.ydomain[0])); e1 = Math.round(Math.log10(cfg.ydomain[1])); }
+    else { e0 = Math.floor(Math.log10(Math.min.apply(null, ys))); e1 = Math.ceil(Math.log10(Math.max.apply(null, ys))); }
+    var yb = Ht - m.b, yt = m.t;
+    function Y(v) { return yb + (Math.log10(v) - e0) / (e1 - e0) * (yt - yb); }
+    var svg = el('svg', {width: W, height: Ht, viewBox: '0 0 ' + W + ' ' + Ht, role: 'img', tabindex: '0',
+                         'aria-label': host.getAttribute('data-label') + '. Use the left and right arrow keys to read values.'});
+    plot.appendChild(svg);
+    // trained range
+    var bx0 = Math.max(X(DATA.trained[0]), m.l), bx1 = Math.min(X(DATA.trained[1]), x1 + 6);
+    var band = el('rect', {x: bx0, y: yt, width: Math.max(0, bx1 - bx0), height: yb - yt}, svg);
+    band.style.fill = 'var(--band)';
+    var bl = el('text', {x: (bx0 + bx1) / 2, y: yt + 13, 'text-anchor': 'middle', 'class': 'tick'}, svg);
+    bl.textContent = 'trained range';
+    // grid and axes
+    for (var e = e0; e <= e1; e++) {
+      var gy = Y(Math.pow(10, e));
+      var gl = el('line', {x1: m.l, x2: W - m.r, y1: gy, y2: gy}, svg);
+      gl.style.stroke = 'var(--grid)'; gl.style.strokeWidth = '1';
+      var gt = el('text', {x: m.l - 6, y: gy + 4, 'text-anchor': 'end', 'class': 'tick'}, svg);
+      gt.textContent = pow10(e);
+    }
+    var ax = el('line', {x1: m.l, x2: W - m.r, y1: yb, y2: yb}, svg);
+    ax.style.stroke = 'var(--axis)'; ax.style.strokeWidth = '1';
+    [0.003, 0.01, 0.03, 0.1, 0.3, 1].forEach(function (t) {
+      var lt = Math.log10(t);
+      if (lt < lx0 - 0.02 || lt > lx1 + 0.02) { return; }
+      var tx = X(t);
+      var tk = el('line', {x1: tx, x2: tx, y1: yb, y2: yb + 4}, svg); tk.style.stroke = 'var(--axis)';
+      var tt = el('text', {x: tx, y: yb + 16, 'text-anchor': 'middle', 'class': 'tick'}, svg); tt.textContent = String(t);
+    });
+    var xt = el('text', {x: (x0 + x1) / 2, y: Ht - 6, 'text-anchor': 'middle', 'class': 'tick'}, svg);
+    xt.textContent = narrow ? 'mean edge length h (finer to the left)' : 'mean edge length h  (finer meshes to the left)';
+    // series
+    var labels = [];
+    cfg.series.forEach(function (s) {
+      var pts = s.pts.slice().sort(function (a, b) { return a.h - b.h; });
+      if (!pts.length) { return; }
+      var d = pts.map(function (p, i) { return (i ? 'L' : 'M') + X(p.h).toFixed(1) + ',' + Y(p.y).toFixed(1); }).join('');
+      var path = el('path', {d: d, fill: 'none'}, svg);
+      path.style.stroke = 'var(--' + s.color + ')'; path.style.strokeWidth = '2';
+      path.style.strokeLinejoin = 'round'; path.style.strokeLinecap = 'round';
+      if (s.dash) { path.style.strokeDasharray = '6 4'; }
+      pts.forEach(function (p) {
+        var mk = el('path', {d: markerPath(s.marker, 4), transform: 'translate(' + X(p.h).toFixed(1) + ',' + Y(p.y).toFixed(1) + ')'}, svg);
+        styleMark(mk, s);
+      });
+      labels.push({s: s, x: X(pts[0].h), y: Y(pts[0].y), ly: Y(pts[0].y)});
+    });
+    if (!narrow) {   // direct labels in the gutter left of the plot, tied to each series' finest point
+      labels.sort(function (a, b) { return a.y - b.y; });
+      for (var i = 1; i < labels.length; i++) { if (labels[i].ly - labels[i - 1].ly < 16) { labels[i].ly = labels[i - 1].ly + 16; } }
+      labels.forEach(function (L) {
+        var gx = x0 - 16;
+        if (L.x - gx > 20 || Math.abs(L.ly - L.y) > 3) {
+          var ld = el('line', {x1: gx + 4, y1: L.ly - 4, x2: L.x - 7, y2: L.y}, svg);
+          ld.style.stroke = 'var(--axis)'; ld.style.strokeWidth = '1';
+        }
+        var t = el('text', {x: gx, y: L.ly, 'text-anchor': 'end', 'class': 'dlabel'}, svg);
+        t.textContent = L.s.label;
+      });
+    }
+    // hover layer: one hairline, one tooltip, every series
+    var Vs = {};
+    all.forEach(function (p) { Vs[p.V] = p.h; });
+    var order = Object.keys(Vs).map(Number).sort(function (a, b) { return a - b; }).reverse();   // finest first
+    var hair = el('line', {y1: yt, y2: yb}, svg); hair.style.stroke = 'var(--ink2)'; hair.style.strokeWidth = '1'; hair.style.display = 'none';
+    var rings = el('g', {}, svg);
+    var tip = document.createElement('div'); tip.className = 'tip'; plot.appendChild(tip);
+    var cur = -1;
+    function show(i) {
+      cur = Math.max(0, Math.min(order.length - 1, i));
+      var V = order[cur], hx = X(Vs[V]);
+      hair.setAttribute('x1', hx); hair.setAttribute('x2', hx); hair.style.display = '';
+      while (rings.firstChild) { rings.removeChild(rings.firstChild); }
+      tip.textContent = '';
+      var hd = document.createElement('div'); hd.className = 'th';
+      hd.textContent = 'V = ' + V.toLocaleString('en-US') + '  ·  h = ' + Vs[V].toFixed(4); tip.appendChild(hd);
+      cfg.series.forEach(function (s) {
+        var p = s.pts.filter(function (q) { return q.V === V; })[0];
+        if (!p) { return; }
+        var rg = el('circle', {cx: hx, cy: Y(p.y), r: 7, fill: 'none'}, rings);
+        rg.style.stroke = 'var(--ink)'; rg.style.strokeWidth = '1.25';
+        var row = document.createElement('div'); row.className = 'tr'; row.appendChild(key(s, 18));
+        var b = document.createElement('b'); b.textContent = fmt(p.y); row.appendChild(b);
+        var nm = document.createElement('span'); nm.className = 'nm';
+        nm.textContent = s.label + (p.n < 20 ? ' (' + p.n + ' spheres)' : ''); row.appendChild(nm);
+        tip.appendChild(row);
+      });
+      tip.style.display = 'block';
+      var tw = tip.offsetWidth, left = hx + 14;
+      if (left + tw > W) { left = hx - 14 - tw; }
+      tip.style.left = Math.max(0, left) + 'px'; tip.style.top = (yt + 18) + 'px';
+    }
+    function hide() { hair.style.display = 'none'; tip.style.display = 'none'; while (rings.firstChild) { rings.removeChild(rings.firstChild); } cur = -1; }
+    var hit = el('rect', {x: m.l, y: yt, width: W - m.l - m.r, height: yb - yt, fill: 'transparent'}, svg);
+    hit.addEventListener('pointermove', function (ev) {
+      var px = ev.clientX - svg.getBoundingClientRect().left, best = 0, bd = Infinity;
+      order.forEach(function (V, i) { var d = Math.abs(X(Vs[V]) - px); if (d < bd) { bd = d; best = i; } });
+      if (best !== cur) { show(best); }
+    });
+    hit.addEventListener('pointerleave', hide);
+    svg.addEventListener('keydown', function (ev) {
+      if (ev.key === 'ArrowLeft') { show(cur < 0 ? order.length - 1 : cur - 1); ev.preventDefault(); }
+      else if (ev.key === 'ArrowRight') { show(cur < 0 ? 0 : cur + 1); ev.preventDefault(); }
+      else if (ev.key === 'Escape') { hide(); }
+    });
+    svg.addEventListener('blur', hide);
+  }
+  var ids = Object.keys(DATA.charts), widths = {};
+  ids.forEach(function (id) { buildStatic(id); draw(id); widths[id] = document.getElementById(id).querySelector('.plot').clientWidth; });
+  var pending = false;
+  function redraw() {
+    pending = false;
+    ids.forEach(function (id) {
+      var w = document.getElementById(id).querySelector('.plot').clientWidth;
+      if (w !== widths[id]) { widths[id] = w; draw(id); }
+    });
+  }
+  window.addEventListener('resize', function () { if (!pending) { pending = true; window.requestAnimationFrame(redraw); } });
+})();
+</script>
+</body>
+</html>

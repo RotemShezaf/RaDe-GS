@@ -479,3 +479,44 @@ spheres. Seeded-protocol fleets launched for uniform E2 and uniform E0 (control)
   solution). The new rows carry the fmm / h columns so that h-embedding or correction arms
   could be trained on the wide ladder later without regeneration. Patch generation and
   training wait for the checks (user decision 1); dry run of the launcher OK.
+- **Float64-weights test started (2026-12-07 16:27, gipdeep9, A40 shared with evaluations):**
+  both runs loaded the E0 weights (51 tensors). Speed: `ft32` 8.5 it/s ≈ 25 min/epoch
+  (10 epochs ≈ 4 h); `ft64` 1.08 s/it ≈ 3.7 h/epoch (10 epochs ≈ 37 h; 9× slower). A
+  checkpoint is saved every epoch, so an intermediate `ft64` epoch can be evaluated
+  against the same `ft32` epoch before the run ends.
+
+### Log — 2026-12-14 (session resumed after a week; nothing was running)
+
+**State found.** All three `haber2_host_*` allocations were lost on 8–9 December (seeded
+fleets ended with "Stale file handle" on 8 December; the allocations then ended). Finished
+before that: both one-step fleets, h_min/16 for E0-V⁴ (5/5, float32 + float64 arithmetic),
+the seeded fleets on the trained levels and h_min/2, /4, the E3-V⁴ chain, the `ft32`
+training (10 epochs). Interrupted: chains of E1 / E1L / E2 (V⁴) inside their fine sets
+(h_min/8 missing), `ft32` evaluation (15 / 11 of 20 spheres at h_min/2, /4), `ft64` training
+at epoch 8 of 10 (best checkpoint = epoch 1, never propagated).
+
+**New results.**
+- E0-V⁴ at h_min/16 (V = 1,740,800, 5 spheres): 1.215e-5 float32, 1.214e-5 float64
+  arithmetic. Series h_min … h_min/16: 1.41e-5, 1.13e-5, 8.98e-6, 1.06e-5, 1.22e-5; order
+  0.05 ± 0.08.
+- One-step test, E0-V⁴: order 3.59 ± 0.09 inside the range, 0.86 ± 0.03 below it (5.22e-6,
+  2.98e-6, 1.59e-6 at h_min, /2, /4; the last on 5 spheres). Single-update error / h:
+  1.12e-4, 1.28e-4, 1.37e-4. Ratio propagated / single update: 2.7, 3.8, 5.6.
+- One-step test, E2-V⁴: 2.21e-5 at h_min, order 3.00 ± 0.12 inside the range, 0.47 ± 0.12
+  below; ratio propagated / single update 7.8 at h_min.
+- Seeded protocol (uniform): E2 2.61e-4 / 1.87e-4 / 1.89e-4 at h_min, /2, /4; E0 6.22e-5 /
+  5.02e-5 / 4.93e-5 (standard protocol: 7.53e-5 / 5.72e-5 / 5.44e-5).
+- Frozen h is not a fix: E1-V⁴ 2.00e-4 at h_min/2 (unfrozen 4.54e-5), E1L-V⁴ 2.04e-4; only
+  the fine-tune preview improves (4.86e-5 vs 9.22e-5).
+- Float64-weights test: best validation MAE 3.1e-5 (`ft32`, 10 epochs), 3.2e-5 (`ft64`,
+  7 epochs), E0 3.0e-5. `ft32` propagated: 1.53e-5 at h_min, 1.21e-5 at h_min/2 (n = 15).
+- Order fits: the collector's "24 resolutions" includes V = 14 … 39. Without V < 48
+  (19 resolutions): E0-V⁴ 3.70 ± 0.07, E2-V⁴ 2.69 ± 0.07, E0-uniform 0.69 ± 0.03.
+
+**Report (user request 2026-12-14).** `haber/build_haber_report.py` + template →
+`report_presentation/haber_report_2026-12-14/report.html` (+ `results.json`), published as
+a private artifact: https://claude.ai/artifact/8eS9drMdhuFfemSJ3ycHR9. Charts follow the
+`dataviz` skill (validated palette, hover, table views). The user said "the new skill";
+I took that as dataviz + artifact page, not `geodesic-paper-report`.
+
+**Handoff for the next session:** `plans/handoff_haber_round_2026-12-14.md`.
