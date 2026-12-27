@@ -2,6 +2,8 @@
 Trainer class for GaussianPatchTransformer with early stopping and batch training.
 """
 
+import os
+import time
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
@@ -102,8 +104,23 @@ class Trainer:
         early_stopping: Optional[EarlyStopping] = None,
         save_dir: Optional[str] = None,
         use_wandb: bool = False,
-        logger: Optional[logging.Logger] = None
+        logger: Optional[logging.Logger] = None,
+        weighted_selection: str = "weighted_mae",
+        save_last: bool = False,
     ):
+        # save_last (opt-in, 2026-12-18): also write last_model.pth after EVERY epoch,
+        # so a run killed by preemption resumes from its last finished epoch instead of
+        # from the last validation improvement. Absent/False => no extra file.
+        self.save_last = bool(save_last)
+        # Per-example loss weights (opt-in training.loss_weight_file, 2026-12-17):
+        # active only when the loaders yield a 5th batch element. The best
+        # checkpoint / early stopping then follow the WEIGHTED validation MAE
+        # (default; 'weighted_loss' = the weighted validation loss) — the value a
+        # run with the equivalent example allocation would have selected on.
+        if weighted_selection not in ("weighted_mae", "weighted_loss"):
+            raise ValueError("weighted_selection must be weighted_mae|weighted_loss, "
+                             f"got '{weighted_selection}'")
+        self.weighted_selection = weighted_selection
         self.model = model
         self.device = device or torch.device('cuda' if torch.cuda.is_available() else 'cpu')
         self.model = self.model.to(self.device)
@@ -159,7 +176,8 @@ class Trainer:
         neighborhood: torch.Tensor,
         point_features: torch.Tensor,
         targets: torch.Tensor,
-        valid_mask: torch.Tensor
+        valid_mask: torch.Tensor,
+        weights: Optional[torch.Tensor] = None,
     ) -> Dict[str, float]:
         """
         Train on a single batch.
@@ -190,7 +208,12 @@ class Trainer:
             predictions = predictions.to(targets.dtype)  # loss at DATA precision
 
         # Compute loss
-        loss = self.model.get_loss(predictions, targets, loss_type=self.loss_type, huber_delta=self.huber_delta, blended_mse_lambda=self.blended_mse_lambda)
+        if weights is None:
+            loss = self.model.get_loss(predictions, targets, loss_type=self.loss_type, huber_delta=self.huber_delta, blended_mse_lambda=self.blended_mse_lambda)
+        else:
+            from models.loss_weight_utils import weighted_loss
+            loss = weighted_loss(predictions, targets, weights.to(self.device),
+                                 loss_type=self.loss_type, huber_delta=self.huber_delta)
         
         # Backward pass
         loss.backward()
@@ -215,7 +238,8 @@ class Trainer:
         neighborhood: torch.Tensor,
         point_features: torch.Tensor,
         targets: torch.Tensor,
-        valid_mask: torch.Tensor
+        valid_mask: torch.Tensor,
+        weights: Optional[torch.Tensor] = None,
     ) -> Dict[str, float]:
         """
         Validate on a single batch.
@@ -242,16 +266,28 @@ class Trainer:
             predictions = self.model(neighborhood, point_features, valid_mask)
             if predictions.dtype != targets.dtype:
                 predictions = predictions.to(targets.dtype)
-            loss = self.model.get_loss(predictions, targets, loss_type=self.loss_type, huber_delta=self.huber_delta, blended_mse_lambda=self.blended_mse_lambda)
+            sums = None
+            if weights is None:
+                loss = self.model.get_loss(predictions, targets, loss_type=self.loss_type, huber_delta=self.huber_delta, blended_mse_lambda=self.blended_mse_lambda)
+            else:
+                from models.loss_weight_utils import weighted_loss, weighted_sums
+                _w = weights.to(self.device)
+                loss = weighted_loss(predictions, targets, _w,
+                                     loss_type=self.loss_type, huber_delta=self.huber_delta)
+                sums = weighted_sums(predictions, targets, _w,
+                                     loss_type=self.loss_type, huber_delta=self.huber_delta)
             metrics = self.model.get_metrics(predictions, targets)
         
-        return {
+        out = {
             'loss': loss.item(),
             'mae': metrics['mae'],
             'mse': metrics['mse'],
             'rmse': metrics['rmse'],
             'relative_error_pct': metrics['relative_error_pct']
         }
+        if sums is not None:
+            out['_sums'] = sums
+        return out
     
     def train_epoch(
         self,
@@ -277,10 +313,9 @@ class Trainer:
         
         iterator = tqdm(train_loader, desc="Training") if show_progress else train_loader
         self.model.train()
-        for neighborhood, point_features, targets, valid_mask in iterator:
-            batch_metrics = self.train_batch(
-                neighborhood, point_features, targets, valid_mask
-            )
+        for batch in iterator:
+            # optional 5th element = per-example loss weights (loss_weight_file)
+            batch_metrics = self.train_batch(*batch)
             
             total_loss += batch_metrics['loss']
             total_mae += batch_metrics['mae']
@@ -330,10 +365,12 @@ class Trainer:
         
         iterator = tqdm(val_loader, desc="Validation") if show_progress else val_loader
         self.model.eval()
-        for neighborhood, point_features, targets, valid_mask in iterator:
-            batch_metrics = self.validate_batch(
-                neighborhood, point_features, targets, valid_mask
-            )
+        wsum = None
+        for batch in iterator:
+            batch_metrics = self.validate_batch(*batch)
+            if '_sums' in batch_metrics:
+                _s = batch_metrics.pop('_sums')
+                wsum = _s if wsum is None else {k: wsum[k] + v for k, v in _s.items()}
             
             total_loss += batch_metrics['loss']
             total_mae += batch_metrics['mae']
@@ -349,13 +386,27 @@ class Trainer:
                     'mse': f"{batch_metrics['mse']:.4f}"
                 })
         
-        return {
+        out = {
             'loss': total_loss / num_batches,
             'mae': total_mae / num_batches,
             'mse': total_mse / num_batches,
             'rmse': total_rmse / num_batches,
             'relative_error_pct': total_rel_error / num_batches
         }
+        if wsum is not None:
+            # Exact weighted means over the whole validation set (float64 sums):
+            #   wmae  = sum(w |e|) / sum(w)      wloss = sum(w l) / N
+            out['wmae'] = wsum['w_abs_sum'] / wsum['w_sum']
+            out['wloss'] = wsum['w_loss_sum'] / wsum['n']
+        return out
+
+    def _selection_value(self, val_metrics: Dict[str, float]) -> float:
+        """Validation value that selects the best checkpoint and drives early stopping:
+        the validation MAE, or — with per-example loss weights — its weighted form."""
+        if 'wmae' in val_metrics:
+            return (val_metrics['wloss'] if self.weighted_selection == "weighted_loss"
+                    else val_metrics['wmae'])
+        return val_metrics['mae']
     
     def fit(
         self,
@@ -400,11 +451,18 @@ class Trainer:
                     print(f"[Training] Epoch {epoch + 1}/{num_epochs}")
                     print(f"{'='*60}")
             
-            # Train
+            # Train (phase wall times are measured for the training-time table of the
+            # experiments report, 2026-12-25; logged, kept in `history`, sent to W&B)
+            _t0 = time.perf_counter()
             train_metrics = self.train_epoch(train_loader, show_progress)
+            _t1 = time.perf_counter()
             
             # Validate
             val_metrics = self.validate_epoch(val_loader, show_progress)
+            _t2 = time.perf_counter()
+            train_time_s, val_time_s = _t1 - _t0, _t2 - _t1
+            self.history.setdefault('train_time_s', []).append(train_time_s)
+            self.history.setdefault('val_time_s', []).append(val_time_s)
             
             # Update learning rate
             current_lr = self.optimizer.param_groups[0]['lr']
@@ -419,14 +477,26 @@ class Trainer:
             self.history['val_mae'].append(val_metrics['mae'])
             self.history['val_mse'].append(val_metrics['mse'])
             self.history['learning_rate'].append(current_lr)
+            if 'wmae' in val_metrics:
+                self.history.setdefault('val_wmae', []).append(val_metrics['wmae'])
+                self.history.setdefault('val_wloss', []).append(val_metrics['wloss'])
+                self.history.setdefault('val_select', []).append(self._selection_value(val_metrics))
+                _msg = (f" Val (weighted) - MAE: {val_metrics['wmae']:.6f}, "
+                        f"Loss: {val_metrics['wloss']:.6e}  [selection: {self.weighted_selection}]")
+                if self.logger:
+                    self.logger.info(_msg)
+                elif verbose:
+                    print(_msg)
             
             if verbose:
                 if self.logger:
                     self.logger.info(f"\n[Training] EPOCH {epoch + 1} Train - Loss: {train_metrics['loss']:.4f}, MAE: {train_metrics['mae']:.4f}, MSE: {train_metrics['mse']:.4f}, Rel Error: {train_metrics['relative_error_pct']:.2f}%")
                     self.logger.info(f" Val   - Loss: {val_metrics['loss']:.4f}, MAE: {val_metrics['mae']:.4f}, MSE: {val_metrics['mse']:.4f}, Rel Error: {val_metrics['relative_error_pct']:.2f}%")
+                    self.logger.info(f" Time  - train: {train_time_s:.1f}s, val: {val_time_s:.1f}s, epoch: {train_time_s + val_time_s:.1f}s")
                 else:
                     print(f"\n[Training] EPOCH {epoch + 1} Train - Loss: {train_metrics['loss']:.4f}, MAE: {train_metrics['mae']:.4f}, MSE: {train_metrics['mse']:.4f}, Rel Error: {train_metrics['relative_error_pct']:.2f}%")
                     print(f"Val   - Loss: {val_metrics['loss']:.4f}, MAE: {val_metrics['mae']:.4f}, MSE: {val_metrics['mse']:.4f}, Rel Error: {val_metrics['relative_error_pct']:.2f}%")
+                    print(f"Time  - train: {train_time_s:.1f}s, val: {val_time_s:.1f}s, epoch: {train_time_s + val_time_s:.1f}s")
             
             # Learnable geodesic-PE scale (geo_pe_scale, 2026-07-25): track its value
             _geo_pe = getattr(self.model, "geo_center_pos_embed", None)
@@ -451,13 +521,21 @@ class Trainer:
                     'val/mse': val_metrics['mse'],
                     'val/relative_error_pct': val_metrics['relative_error_pct'],
                     'learning_rate': current_lr,
+                    'time/train_s': train_time_s,
+                    'time/val_s': val_time_s,
+                    'time/epoch_s': train_time_s + val_time_s,
                     **({'geo_pe_scale': _geo_pe_scale}
                        if _geo_pe_scale is not None else {}),
+                    **({'val/weighted_mae': val_metrics['wmae'],
+                        'val/weighted_loss': val_metrics['wloss']}
+                       if 'wmae' in val_metrics else {}),
                 })
             
-            # Save best model (tracked by validation MAE)
-            if val_metrics['mae'] < self.best_val_mae:
-                self.best_val_mae = val_metrics['mae']
+            # Save best model (tracked by validation MAE; with per-example loss
+            # weights by the weighted validation value, see _selection_value)
+            _sel = self._selection_value(val_metrics)
+            if _sel < self.best_val_mae:
+                self.best_val_mae = _sel
                 self.best_val_metrics = dict(val_metrics)
                 if self.save_dir:
                     self._save_checkpoint('best_model.pth', epoch, val_metrics)
@@ -466,10 +544,14 @@ class Trainer:
                             self.logger.info(f"✓ Saved best model (val MAE: {self.best_val_mae:.6f}, val MSE: {val_metrics['mse']:.6f})")
                         else:
                             print(f"✓ Saved best model (val MAE: {self.best_val_mae:.6f}, val MSE: {val_metrics['mse']:.6f})")
+
+            # Last finished epoch (opt-in save_last): the restart point after a kill
+            if self.save_last and self.save_dir:
+                self._save_checkpoint(self.LAST_CHECKPOINT, epoch, val_metrics)
             
             # Early stopping check
             if self.early_stopping:
-                should_stop = self.early_stopping(val_metrics['mae'], self.model, epoch)
+                should_stop = self.early_stopping(_sel, self.model, epoch)
                 if should_stop:
                     if verbose:
                         if self.logger:
@@ -514,7 +596,35 @@ class Trainer:
             }
             if self.scheduler is not None:
                 ckpt['scheduler_state_dict'] = self.scheduler.state_dict()
-            torch.save(ckpt, save_path)
+            # Write to a side file, then rename: a kill in the middle of the write must
+            # not leave a truncated checkpoint under the real name.
+            tmp_path = save_path.with_name(save_path.name + '.tmp')
+            torch.save(ckpt, tmp_path)
+            os.replace(tmp_path, save_path)
+
+    LAST_CHECKPOINT = 'last_model.pth'
+    BEST_CHECKPOINT = 'best_model.pth'
+
+    @classmethod
+    def resume_checkpoint_path(cls, save_dir, use_last: bool = False) -> Path:
+        """The checkpoint a resumed run starts from.
+
+        ``best_model.pth`` unless ``use_last`` (the run writes ``last_model.pth``) AND a
+        readable ``last_model.pth`` exists whose epoch is not older than the best one's.
+        A last checkpoint that cannot be read falls back to the best one.
+        """
+        save_dir = Path(save_dir)
+        best, last = save_dir / cls.BEST_CHECKPOINT, save_dir / cls.LAST_CHECKPOINT
+        if not (use_last and last.exists()):
+            return best
+        try:
+            last_epoch = torch.load(last, map_location='cpu', weights_only=False).get('epoch', -1)
+        except Exception:
+            return best
+        if not best.exists():
+            return last
+        best_epoch = torch.load(best, map_location='cpu', weights_only=False).get('epoch', -1)
+        return last if last_epoch >= best_epoch else best
     
     def load_checkpoint(self, checkpoint_path: str) -> Dict[str, Any]:
         """
@@ -563,7 +673,7 @@ class Trainer:
         iterator = tqdm(dataloader, desc="Predicting") if show_progress else dataloader
         
         with torch.no_grad():
-            for neighborhood, point_features, targets, valid_mask in iterator:
+            for neighborhood, point_features, targets, valid_mask, *_ in iterator:
                 neighborhood = neighborhood.to(self.device)
                 point_features = point_features.to(self.device)
                 valid_mask = valid_mask.to(self.device)

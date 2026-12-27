@@ -241,6 +241,33 @@ Tests: `tests/test_deep_solver_inference.py`.
 
 ---
 
+### Diagnostics: `--oracle_inputs` and `--oracle_radius` (opt-in)
+
+Two flags of `run_eval_propagation.py` that separate the error of the local update from the
+error of the propagation. Absent ⇒ unchanged.
+- `--oracle_inputs` — the one-step test: every vertex is predicted once from the EXACT
+  distances of its accepted neighbours, so nothing accumulates. Output dir suffix `_onestep`.
+- `--oracle_radius R` (2026-12-19) — exact start: a vertex whose true distance is ≤ R is
+  accepted with its exact value, the rest is propagated normally
+  (`propagate_batch(oracle_radius=, oracle_values=)`). Output dir suffix `_exact<R>`. Cannot be
+  combined with `--oracle_inputs`. **No unit test yet.**
+Used on E3b (additive factorisation, 2026-12-19): one-step MAE 1.4e-5 at h_min, but with an
+exact start to distance 1.0 the error regrows about 8-fold over five mesh steps — the update is
+accurate and the propagation unstable.
+
+`formulation: additive_factorization` at inference needs no side-car file: the Euclidean
+distances come from the vertex and source positions
+(`GaussianInputBuilder.set_src_euclid_distances`); it stops if the run has more than one source.
+
+**Gotcha — stale `knn_cuda` build lock (2026-12-19):** `knn_cuda` compiles its extension on
+import behind a lock FILE in the shared conda env
+(`…/site-packages/knn_cuda/csrc/_ext/knn/lock`). A process killed during that import (a
+preempted allocation) leaves the lock, and every later evaluation waits forever with idle
+GPUs. Remove a lock older than a few minutes; the launchers of the `geodesic-experiment-run`
+skill do it.
+
+---
+
 ## Normalization Consistency
 
 This is the most common source of bugs. The FM input builder calls `create_train_example` (Stage 1) then `GaussianPatchDataset.get_item_from_raw` (Stage 2) — exactly the same path as training. If the dataset config changes (e.g., new `mask_constant`), the model trained on the old config will mismatch.

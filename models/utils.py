@@ -29,10 +29,12 @@ ATTRIBUTE_DIMS = {
     "h_local": 1,    # local mesh size (mean incident-edge length), ABSOLUTE units
     "h_rel": 1,      # local mesh size in the units of the normalized label
     "fmm_err": 1,    # DERIVED in the model (u - u_FMM of a visited neighbour); never on disk
+    # plan_experiment_run_E1_E3_2026-12-17 (additive factorization u = |x - x0| + u1):
+    "src_euclid": 1,  # Euclidean distance to the source, RELATIVE to the target's
 }
 
 # Columns the transformer never feeds to the neighbour encoder as they are stored.
-HABER_AUX_ATTRIBUTES = ("fmm", "h_local", "h_rel")
+HABER_AUX_ATTRIBUTES = ("fmm", "h_local", "h_rel", "src_euclid")
 
 
 def get_attribute_dim(attributes: List[str]) -> int:

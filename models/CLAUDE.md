@@ -234,6 +234,34 @@ launched 2026-11-16 via `scripts/sphere_mesh/iso_log/train/train_and_eval_chain.
 
 ---
 
+### Preemption-safe training: `--save_last` (opt-in, 2026-12-18)
+
+`infrastructure.save_last: true` / `--save_last` writes `last_model.pth` after EVERY epoch
+(the best checkpoint is still written only on a validation improvement). All checkpoint
+writes are atomic (`<name>.tmp` then `os.replace`). With `--resume`, the run restarts from
+the NEWER of `last_model.pth` / `best_model.pth` (`Trainer.resume_checkpoint_path`); without
+`--save_last` it restarts from the best one, as before. **Absent ⇒ unchanged.** Why: on a
+preempted allocation a training that has stopped improving loses every epoch since its best
+one at each restart (E2a restarted three times from epoch 78, 2026-12-18). `--resume` rebuilds
+the cosine schedule over the REMAINING epochs from the checkpoint's learning rate, so a resumed
+run is not identical to an uninterrupted one. Tests: `models/tests/test_save_last.py` (5).
+
+### Keys of the experiment plan E2 / E3 (opt-in, 2026-12-17)
+
+Full table and caveats: `scripts/sphere_mesh/iso_log/plan/README.md`. Absent ⇒ unchanged.
+- `training.loss_weight_file` (+ `loss_weight_selection`): one float64 weight per dataset row,
+  loss = mean of weight × per-example loss (`models/loss_weight_utils.py`). With weights the
+  best checkpoint is selected by the WEIGHTED validation MAE, so `best_val_mae` of such a run
+  is not comparable with other runs.
+- `model.uc_bound: C` with `formulation: fmm_correction`: u_C = C·tanh(raw / C).
+- `model.formulation: additive_factorization`: u = ‖x − x₀‖ + u₁, u₁ in and u₁ out (needs the
+  `src_euclid` attribute; one source per example).
+- Dataset side: `row_subset`, `sidecar_columns` (DataSets side, same README).
+Result (2026-12-21): only the weighted loss on uniform data is worth keeping; see
+`plans/report_experiment_run_E1_E3_2026-12-17.md`.
+
+---
+
 ## Key Classes (`GaussianPatchTransformer.py`)
 
 - `GaussianPatchTransformer` — Main model (2018 lines, all variants)

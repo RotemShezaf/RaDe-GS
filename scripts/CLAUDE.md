@@ -243,6 +243,44 @@ tier, so a job in the default `all` partition can be killed at any time (gipdeep
 `sphere_mesh/iso_log/sweep/icml_watchdog.py` (replaces dead hosts, restarts the Huberman
 chains from scratch) and `sweep/run_missing_trials.py` (reruns dead sweep trials).
 
+**Experiment plan runner (2026-12-17, `plans/{plan,report}_experiment_run_E1_E3_2026-12-17.md`).**
+The experiments of `experiment_plan.tex` (E1–E6) are launched, watched and collected by the
+`geodesic-experiment-run` skill from `sphere_mesh/iso_log/experiment_plan.yaml`:
+
+```bash
+PY=~/miniconda3/envs/geo_splat/bin/python; S=~/.claude/skills/geodesic-experiment-run/scripts
+$PY $S/exp_run.py --stage status                      # what exists, what runs, what is pending
+$PY $S/exp_run.py --stage launch --only E2,E3         # opens 1-GPU hosts (tmux plan_host_<slot>) and starts the items
+$PY $S/exp_run.py --stage monitor --relaunch          # restart items whose host died (trainings resume, evaluations skip finished results)
+$PY $S/exp_run.py --stage collect                     # results.json, tables, macros, figures
+```
+
+| Script (`sphere_mesh/iso_log/plan/`) | Purpose |
+|---|---|
+| `make_floor_rowlists.py`, `make_loss_weights.py`, `build_src_euclid_sidecar.py` | data of the five E2 / E3 trainings (row lists, loss weights, side-car column); nothing is regenerated or copied |
+| `make_model_configs.py` | the five training configs from the reference config |
+| `build_caps.sh`, `check_cap_inference.py` | spherical caps for E1 (meshes finer than a full sphere allows) |
+
+Host slots A–D of the registry follow `limits.node_preference` (highest-numbered node first —
+user rule 2026-12-18) unless pinned with `node:`.
+
+**Gotchas of the E1–E3 run (2026-12-17 → 21):**
+- **A session-bound watcher is not a watchdog.** A background loop started from a Claude
+  session dies with the session; twice all hosts stayed dead for hours. Use cron or a tmux
+  session for anything that must survive.
+- **Stale `knn_cuda` lock** after a preemption blocks every evaluation (see
+  geodesic_propagation/CLAUDE.md); the skill's launchers clear it.
+- **Home quota.** When it fills, all jobs die at once with `Errno 122`; state files may be left
+  empty. Progress-bar logs are large (a training console log ≈ 300 MB, an evaluation log of a
+  435,200-vertex sphere tens of MB) and shrink to nothing when only the text after the last
+  carriage return of each line is kept. A multi-GB write test is itself counted against the
+  quota for minutes after it is deleted and made 33 jobs fail (2026-12-21) — do not do it while
+  jobs run.
+- **`srun --jobid --overlap … ps -u $USER`** lists the processes of ALL your jobs on that node,
+  not only of that job.
+- **Evaluation cost on fine spheres:** the propagation accepts 18–28 vertices per second per job
+  (8 jobs share a GPU), so V = 108,800 takes 1–1.6 h and V = 435,200 about 4.5 h per sphere.
+
 ---
 
 ## Pipeline Checklist: Adding a New Shape

@@ -576,6 +576,27 @@ class GaussianInputBuilder:
             raise ValueError("fmm_distances contains non-finite values")
         self.fmm_distances = arr
 
+    def set_src_euclid_distances(self, source_positions: Optional[np.ndarray]) -> None:
+        """Euclidean distance |x - x0| (N,) from every point to THE propagation source.
+
+        Needed only when the dataset attributes contain ``src_euclid`` (additive
+        factorization u = |x - x0| + u1, plan_experiment_run_E1_E3_2026-12-17).
+        ``source_positions`` is the (3,) or (1, 3) position of the single source;
+        the factorization has one x0, so several sources are rejected. Must be set
+        before the propagation starts and replaced when the source changes.
+        """
+        if source_positions is None:
+            self.src_euclid_distances = None
+            return
+        x0 = np.asarray(source_positions, dtype=np.float64).reshape(-1, 3)
+        if x0.shape[0] != 1:
+            raise ValueError("the 'src_euclid' attribute (additive factorization) supports "
+                             f"exactly one source, got {x0.shape[0]}")
+        e = np.linalg.norm(np.asarray(self.positions, dtype=np.float64) - x0[0], axis=1)
+        if not np.isfinite(e).all():
+            raise ValueError("src_euclid_distances contains non-finite values")
+        self.src_euclid_distances = e
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -763,6 +784,7 @@ class GaussianInputBuilder:
             return_norm_info=True,
             geo_center_nbrs=geo_center_nbrs,
             fmm_distances=getattr(self, "fmm_distances", None),
+            src_euclid_distances=getattr(self, "src_euclid_distances", None),
         )
 
         if result is None:

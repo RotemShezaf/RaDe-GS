@@ -1,0 +1,117 @@
+% Note on experiments E2 and E3 of the plan of 15 December 2026.
+% Numbers of the comparison come from numbers.tex / tab_e2_e3_models.tex, which are written by
+%   exp_run.py --stage collect     (skill geodesic-experiment-run)
+% The words "better" / "worse" next to a \...Ratio... macro are typed by hand: the macro is the
+% ratio of the two errors, always >= 1. Check the direction in tab_e2_e3_models.tex after a new collect.
+% The numbers of the two E3b diagnostics (one sphere) are typed by hand from the plan log of 19 December.
+% Compile:  conda run -n tectonic tectonic note_e2_e3.tex
+\documentclass[10pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hidelinks]{hyperref}
+\setlist{leftmargin=*,itemsep=2pt,topsep=2pt,parsep=0pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\newcommand{\head}[1]{\textbf{#1}}
+\input{numbers.tex}
+
+\begin{document}
+
+\begin{center}
+{\Large\bfseries E2 and E3: weighting, $h$ embedding and correction formulations}\\[4pt]
+Rotem Shezaf \qquad 21 December 2026 \qquad for Eldad Haber
+\end{center}
+
+\head{Answer.}
+Of the five variants, one is worth keeping: uniform data with the loss weighted by $h^{-4}$ (E2c).
+At $h_{\min}$ its error is \EtwoCMAEHmin{}, \EtwoCRatioHmin{} times the reference, and at $h_{\min}/8$ it is \EtwoCMAEEighth{} against \RefMAEEighth{}.
+Unlike the reference it also converges on the coarse levels: the order over all \EtwoCNlevelsAll{} levels with $h\ge h_{\min}$ is \EtwoCOrderAll{}, and at $h=0.130$ it is \EtwoCRatioMid{} times better than the reference.
+The other four are worse than the reference at $h_{\min}$ and below it.
+
+The question left by E1 was whether the $h$ embedding or a correction formulation removes the part of the error that is proportional to the distance.
+They do not: both make its slope larger (Table~\ref{tab:models}, last column).
+The two models with a strong weight on the fine levels, the reference and E2c, have the same slope, \RefSlopeEighth{} and \EtwoCSlopeEighth{} at $h_{\min}/8$, although their data and loss differ.
+
+\head{What was run.}
+Five trainings of the same network as the reference (2 layers, 4 rings), each evaluated on the 20 unseen spheres: the 16 levels of the log ladder, 8 levels in between, and 6 finer levels down to $V=435{,}200$ ($h=h_{\min}/8$; 5 spheres on the two finest).
+\begin{itemize}
+\item \textbf{Reference}: examples in proportion to $V^{4}$, so only the 6 finest levels, $h\in[0.0465,\,0.130]$, are trained.
+\item \textbf{E2a}: $V^{4}$, but every level receives at least 1\% of the examples.
+\item \textbf{E2b}: as E2a, with $h$ given to the network through an embedding.
+\item \textbf{E2c}: the same number of examples on every level; the loss of an example is weighted by $h^{-4}$, with the weights scaled to mean 1.
+\item \textbf{E3a}: the network predicts a correction to fast marching, $u=u_{\rm FMM}+h\,u_C$, with $u_C$ bounded smoothly at $\pm0.78$ (1.5 times its largest value in the training data). Trained on the $V^{4}$ data.
+\item \textbf{E3b}: additive factorisation, $u=|x-x_0|+u_1$; the network receives $u_1$ of the neighbours and predicts $u_1$. Trained on the $V^{4}$ data.
+\end{itemize}
+``Uniform'' in the table and in Figure~\ref{fig:etwoc} is the existing model with uniform data and no weights.
+
+\begin{table}[H]
+\centering\scriptsize\setlength{\tabcolsep}{2pt}
+\input{tab_e2_e3_models.tex}
+\caption{Mean absolute error over the unseen spheres at six resolutions ($h_{\min}=0.0465$), the order fitted over the \EtwoCNlevelsAll{} levels with $h\ge h_{\min}$ and over the levels below $h_{\min}$, and the slope $a$ of the line $c+a\,d$ fitted to prediction minus truth at $h_{\min}/8$.}
+\label{tab:models}
+\end{table}
+
+\head{E2: the weighted loss works, the floor and the embedding do not.}
+\begin{itemize}
+\item \textbf{E2c.} Below $h_{\min}$ it stays level like the reference (order \EtwoCOrderBelow{} against \RefOrderBelow{}). Above the range trained by the reference it keeps converging, where the reference loses accuracy quickly: \EtwoCRatioCoarse{} times better at $h=0.364$. Against the unweighted uniform model it is \UniRatioHmin{}$/$\EtwoCRatioHmin{} $\approx3.7$ times better at $h_{\min}$, so the gain comes from the weights. In Figure~\ref{fig:etwoc} it coincides with the existing $V^{2}$ model for $0.05\le h\le0.35$.
+\item \textbf{E2a.} The 1\% floor costs accuracy on the fine levels: \EtwoARatioHmin{} times the reference at $h_{\min}$ and \EtwoARatioEighth{} times at $h_{\min}/8$, where it levels at \EtwoAMAEEighth{}. It is close to the unweighted uniform model there (\UniMAEEighth{}).
+\item \textbf{E2b.} The embedding helps inside the trained range (\EtwoBMAEHmin{} at $h_{\min}$ against \EtwoAMAEHmin{} for E2a) and fails outside it: below $h_{\min}$ the error grows with order \EtwoBOrderBelow{}, to \EtwoBMAEEighth{} at $h_{\min}/8$. The model of the previous round with the embedding and exact $V^{4}$ data shows the same growth (Figure~\ref{fig:etwo}).
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.66\linewidth]{fig_e2c_weighted.pdf}
+\caption{E2c against the reference and the two existing models with uniform and $V^{2}$ data. The shaded band is the range trained by the reference.}
+\label{fig:etwoc}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.66\linewidth]{fig_e2_models.pdf}
+\caption{E2a and E2b against the reference and the $h$-embedding model of the previous round.}
+\label{fig:etwo}
+\end{figure}
+
+\head{E3: neither formulation helps.}
+\begin{itemize}
+\item \textbf{E3a.} The bound changes nothing: the curve lies on the unbounded correction model of the previous round (Figure~\ref{fig:ethree}). It is \EthreeARatioHmin{} times worse than the reference at $h_{\min}$ (\EthreeAMAEHmin{}) and rises below it, to \EthreeAMAEEighth{} at $h_{\min}/8$.
+\item \textbf{E3b.} A negative result as trained: the error is \EthreeBMAEHmin{} at $h_{\min}$ and \EthreeBMAEEighth{} at $h_{\min}/8$. The network itself is accurate. Given the exact values of the neighbours, one update has a mean absolute error of $1.4\times10^{-5}$ at $h_{\min}$ (one sphere). The error is made by the propagation: started from exact values up to distance 1.0, the error just beyond is $3.3\times10^{-4}$ and it is $3.4\times10^{-2}$ at distance 2.25, about 8-fold over the first five mesh steps. So an error in the neighbours' $u_1$ is amplified from step to step. I have not established why.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.66\linewidth]{fig_e3_models.pdf}
+\caption{E3a and E3b against the reference and the unbounded correction model of the previous round.}
+\label{fig:ethree}
+\end{figure}
+
+\head{Checks.}
+\begin{itemize}
+\item Float64 arithmetic with the same weights, at $h_{\min}/2$ and $h_{\min}/4$: every one of the five errors changes by less than 1\%.
+\item E3 without the floors of the propagation: E3a changes by 5\% at $h_{\min}$; E3b fails in the same way.
+\item All 610 evaluations of each E2 model and all 1{,}130 of each E3 model completed; none has a non-finite or unvisited vertex.
+\end{itemize}
+
+\head{What this does not show.}
+\begin{itemize}
+\item One training per variant, one source per sphere.
+\item The trainings are not equally clean. The cluster preempted them: E2a, E2b, E2c and E3b were resumed 6, 7, 4 and 5 times, and at each resume the cosine schedule of the learning rate was rebuilt over the remaining epochs; some resumes restarted from the best checkpoint and repeated epochs. E3a ran without interruption. E3b stopped early at epoch 104 of 150 (best at 74); the others ran 150 epochs. The size of this effect is not measured.
+\item That the reference and E2c have the same slope is an observation on two models. It suggests the slope comes from something they share and not from the allocation, but nothing here identifies it.
+\item E2 and E3 were evaluated to $h_{\min}/8$, not to $h_{\min}/16$ as the reference in E1.
+\item The cause of the instability of E3b.
+\end{itemize}
+
+\head{Next.}
+E2c is the candidate to carry forward; a second training of it without interruptions would say how much of the factor \EtwoCRatioHmin{} at $h_{\min}$ is the schedule.
+The planar-patch measurement of $\varepsilon_0$ (note B2) is still the direct test of where the slope comes from.
+
+\end{document}

@@ -351,13 +351,6 @@ def calculate_centers_sdf(
         sdf_hi_probe_final = torch.where(flip, sdf_lo_probe, sdf_hi_probe)
         n_flipped = int(flip.sum())
         print(f"  Normal orientation (sdf-consistency): flipped {n_flipped}/{normals.shape[0]}")
-        N_orient = normals.shape[0]
-        both_out = (sdf_lo_probe > 0) & (sdf_hi_probe > 0)
-        both_in  = (sdf_lo_probe < 0) & (sdf_hi_probe < 0)
-        print(f"  Orientation quality: both_outside={int(both_out.sum())}/{N_orient}  "
-              f"both_inside={int(both_in.sum())}/{N_orient}  "
-              f"(ambiguous — flip unreliable for these; both_outside=k too large, "
-              f"both_inside=k too small)")
         # Cache for Step 2 reuse
         _sdf_lo_cached = sdf_lo_probe_final
         _sdf_hi_cached = sdf_hi_probe_final
@@ -683,11 +676,6 @@ def calculate_centers_sdf(
         # • center_outside → single alpha=tau crossing if bracket has sign flip
         # =====================================================================
         floater_A = (esdf_left > 0) | (esdf_right < 0)
-        fixable_floaters = floater_A & center_inside
-        genuine_floaters = floater_A & (~center_inside)
-        print(f"  Mode A floater breakdown: "
-              f"fixable(bracket_miss)={int(fixable_floaters.sum())}  "
-              f"genuine(no_alpha_coverage)={int(genuine_floaters.sum())}")
 
         # ---- Alpha=tau binary search (sparse fork second-bracket) ----------
         #
@@ -705,70 +693,6 @@ def calculate_centers_sdf(
         sec_esdf_l = torch.full((centers.shape[0],), nan, device=bs_l.device)
         sec_esdf_r = torch.full((centers.shape[0],), nan, device=bs_l.device)
         forked_a = torch.zeros(centers.shape[0], dtype=torch.bool, device=centers.device)
-
-        # ---- Floater recovery: shifted and midpoint bracket search -----------
-        # For Gaussians where [center-r·n, center+r·n] has no sign flip, try:
-        #   up  = [center+r·n,   center+2r·n]   (surface above, reuse p_right)
-        #   dn  = [center-2r·n,  center-r·n]    (surface below, reuse p_left)
-        #   mid = [center-0.5r·n, center+0.5r·n] (half-width around center)
-        # r = k_orient × max_scale per Gaussian.  Priority: up > dn > mid.
-        # Recovered floaters update bs_l/bs_r and join the main binary search.
-        if floater_A.any():
-            f_idx = floater_A.nonzero(as_tuple=True)[0]   # (n_f,) global indices
-            r_f   = radius[f_idx]                          # (n_f,) per-Gaussian radii
-
-            # Up bracket: left = p_right (cached), right = center + 2r·n
-            esdf_up_l = esdf_right[f_idx]                  # reuse cached value
-            p_up_r_f  = centers[f_idx] + 2.0 * r_f[:, None] * normals[f_idx]
-            esdf_up_r = eff_sdf_at(p_up_r_f)
-            up_valid  = (esdf_up_l < 0) & (esdf_up_r > 0)
-
-            # Down bracket: left = center - 2r·n, right = p_left (cached)
-            esdf_dn_r = esdf_left[f_idx]                   # reuse cached value
-            p_dn_l_f  = centers[f_idx] - 2.0 * r_f[:, None] * normals[f_idx]
-            esdf_dn_l = eff_sdf_at(p_dn_l_f)
-            dn_valid  = (~up_valid) & (esdf_dn_l < 0) & (esdf_dn_r > 0)
-
-            # Mid bracket: [center - 0.5r·n, center + 0.5r·n]
-            p_mid_l_f  = centers[f_idx] - 0.5 * r_f[:, None] * normals[f_idx]
-            p_mid_r_f  = centers[f_idx] + 0.5 * r_f[:, None] * normals[f_idx]
-            esdf_mid_l = eff_sdf_at(p_mid_l_f)
-            esdf_mid_r = eff_sdf_at(p_mid_r_f)
-            mid_valid  = (~up_valid) & (~dn_valid) & (esdf_mid_l < 0) & (esdf_mid_r > 0)
-
-            recovered = up_valid | dn_valid | mid_valid
-            n_up   = int(up_valid.sum())
-            n_dn   = int(dn_valid.sum())
-            n_mid  = int(mid_valid.sum())
-            n_still = int((~recovered).sum())
-            print(f"  Floater recovery: up={n_up}  dn={n_dn}  mid={n_mid}  "
-                  f"still_floater={n_still}")
-            if n_dn > 0:
-                print(f"  WARNING: {n_dn} floaters recovered via down bracket "
-                      f"(surface in -normal direction, check orientation)")
-
-            # Update binary-search starting brackets for recovered floaters
-            if n_up > 0:
-                g = f_idx[up_valid]
-                bs_l[g]    = p_right[g]
-                bs_r[g]    = p_up_r_f[up_valid]
-                esdf_bl[g] = esdf_right[g]
-                esdf_br[g] = esdf_up_r[up_valid]
-            if n_dn > 0:
-                g = f_idx[dn_valid]
-                bs_l[g]    = p_dn_l_f[dn_valid]
-                bs_r[g]    = p_left[g]
-                esdf_bl[g] = esdf_dn_l[dn_valid]
-                esdf_br[g] = esdf_left[g]
-            if n_mid > 0:
-                g = f_idx[mid_valid]
-                bs_l[g]    = p_mid_l_f[mid_valid]
-                bs_r[g]    = p_mid_r_f[mid_valid]
-                esdf_bl[g] = esdf_mid_l[mid_valid]
-                esdf_br[g] = esdf_mid_r[mid_valid]
-
-            # Remove recovered floaters from floater mask
-            floater_A[f_idx[recovered]] = False
 
         def _step_mode_a(pL: torch.Tensor, pR: torch.Tensor,
                           eL: torch.Tensor, eR: torch.Tensor,
@@ -879,15 +803,6 @@ def calculate_centers_sdf(
         )
         print(f"  [Mode A] Fork ({fork_heuristic}): "
               f"forked={int(forked_a.sum())}  alt_chosen={int(used_alt_a.sum())}")
-        if forked_a.any():
-            t_main_fork = ((mid_main_a - centers) * normals).sum(dim=1)
-            t_alt_fork  = ((mid_alt_a  - centers) * normals).sum(dim=1)
-            far_main = t_main_fork.abs() > 3 * min_scale
-            far_alt  = t_alt_fork.abs()  > 3 * min_scale
-            n_forked = int(forked_a.sum())
-            print(f"  [Mode A Fork] far_main(>3×min_scale)={int(far_main[forked_a].sum())}/{n_forked}  "
-                  f"far_alt={int(far_alt[forked_a].sum())}/{n_forked}  "
-                  f"(large values suggest phantom crossing on opposite body wall)")
 
     else:  # resolved_mode == 'laplacian'
         # =====================================================================
@@ -1050,21 +965,6 @@ def calculate_centers_sdf(
     #
     # No extra renders needed — surface_pt already encodes the surface location.
     # =========================================================================
-    # Orientation consistency check (Mode A, free — reuses already-computed tensors).
-    # Checks if t-sign (which determines SDF sign) agrees with alpha at the center.
-    # Mismatches indicate the orientation probe produced an incorrect flip.
-    if resolved_mode == 'alpha':
-        nf_mask_check = ~floater_mask
-        if nf_mask_check.any():
-            inside_from_t    = t[nf_mask_check] > 0   # surface in +n dir → center inside
-            inside_from_alpha = center_inside[nf_mask_check]  # alpha-at-center says inside
-            n_agree = int((inside_from_t == inside_from_alpha).sum())
-            n_nf_check = int(nf_mask_check.sum())
-            pct = 100.0 * n_agree / n_nf_check if n_nf_check > 0 else 0.0
-            print(f"  [Mode A] Orientation consistency (t-sign vs alpha-at-center): "
-                  f"{n_agree}/{n_nf_check} agree ({pct:.1f}%)  "
-                  f"(low % → orientation flip error; high % → good)")
-
     sign_pred = torch.where(t > 0,
                             torch.tensor(-1.0, device=centers.device),
                             torch.tensor( 1.0, device=centers.device))

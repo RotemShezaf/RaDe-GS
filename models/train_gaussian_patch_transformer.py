@@ -76,6 +76,10 @@ def collate_fn(batch):
     point_features = torch.stack([item[1] for item in batch])
     targets = torch.stack([item[2] for item in batch])
     valid_masks = torch.stack([item[3] for item in batch])
+    if len(batch[0]) > 4:
+        # per-example loss weights (opt-in training.loss_weight_file, 2026-12-17)
+        weights = torch.stack([item[4] for item in batch])
+        return neighborhoods, point_features, targets, valid_masks, weights
     return neighborhoods, point_features, targets, valid_masks
 
 
@@ -147,6 +151,26 @@ def create_dataloaders(args, dataset_config):
         transform=transform,
         **subset_kwargs,
     )
+
+    # ── Per-example loss weights (opt-in training.loss_weight_file, 2026-12-17) ──
+    # One float64 weight per dataset row. The FULL dataset is wrapped before any
+    # subsetting / splitting, so a weight always follows its row.
+    loss_weights = None
+    _lw_file = getattr(args, "loss_weight_file", None)
+    if _lw_file:
+        if DatasetClass is GaussianPatchSubsetDataset:
+            raise ValueError("loss_weight_file is not supported with GaussianPatchSubsetDataset "
+                             "(it re-orders rows internally); use a Combined / plain dataset")
+        from models.loss_weight_utils import (PER_EXAMPLE_LOSSES, RowWeightedDataset,
+                                              load_loss_weights)
+        if args.loss_type not in PER_EXAMPLE_LOSSES:
+            raise ValueError(f"loss_weight_file needs loss_type in {PER_EXAMPLE_LOSSES}, "
+                             f"got '{args.loss_type}'")
+        loss_weights = load_loss_weights(_lw_file, len(dataset))
+        dataset = RowWeightedDataset(dataset, loss_weights)
+        print(f"loss_weight_file: {_lw_file} ({len(loss_weights):,} weights, "
+              f"mean {float(loss_weights.mean()):.6f}, min {float(loss_weights.min()):.3e}, "
+              f"max {float(loss_weights.max()):.3e})")
 
     # ── Post-creation subsetting for datasets that don't support it natively ──
     # GaussianPatchSubsetDataset handles subsetting internally.
@@ -245,6 +269,8 @@ def create_dataloaders(args, dataset_config):
             transform=val_transform,
             lazy_loading=False,
         )
+        if loss_weights is not None:
+            val_dataset = RowWeightedDataset(val_dataset, loss_weights)
         val_ds = torch.utils.data.Subset(val_dataset, val_ds.indices)
 
     loader_kwargs = dict(
@@ -392,6 +418,7 @@ def main():
         geo_center_mode=getattr(args, "geo_center_mode", "zero"),
         h_embedding=getattr(args, "h_embedding", None) or "none",
         formulation=getattr(args, "formulation", None) or "full",
+        uc_bound=getattr(args, "uc_bound", None),
         geo_pe_scale=args.geo_pe_scale,
         geo_pe_scale_learnable=args.geo_pe_scale_learnable,
         # Architecture family + DeepAccurateSolver knobs (2026-09-18,
@@ -501,12 +528,16 @@ def main():
         save_dir=args.save_dir,
         use_wandb=args.use_wandb,
         logger=logger,
+        weighted_selection=getattr(args, "loss_weight_selection", None) or "weighted_mae",
+        save_last=bool(getattr(args, "save_last", False)),
     )
 
     # ── Resume from checkpoint ────────────────────────────────────────
     start_epoch = 0
     if getattr(args, "resume", False):
-        ckpt_path = Path(args.save_dir) / "best_model.pth"
+        # best_model.pth, or (opt-in --save_last) the newer last_model.pth
+        ckpt_path = Trainer.resume_checkpoint_path(
+            args.save_dir, use_last=bool(getattr(args, "save_last", False)))
         if ckpt_path.exists():
             logger.info(f"\nResuming training from checkpoint: {ckpt_path}")
             checkpoint = trainer.load_checkpoint(str(ckpt_path))
@@ -545,7 +576,8 @@ def main():
 
             # Restore early-stopping counter from history if available
             if early_stopping is not None and trainer.history.get("val_mae"):
-                val_maes = trainer.history["val_mae"]
+                # with per-example loss weights the selection value is the weighted one
+                val_maes = trainer.history.get("val_select") or trainer.history["val_mae"]
                 best_mae = min(val_maes)
                 early_stopping.best_score = best_mae
                 early_stopping.best_epoch = val_maes.index(best_mae)

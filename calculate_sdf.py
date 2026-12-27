@@ -112,7 +112,6 @@ def calculate_sdf(
     side_override: str | None = None,
     output_suffix: str = '',
     search_mode: str | None = None,
-    floater_max_pred_over_scale: float | None = None,
 ) -> Path:
     """Compute SDF values for all Gaussian centers and save them to disk.
 
@@ -189,17 +188,6 @@ def calculate_sdf(
     sdf_np = sdf_cpu.numpy().reshape(-1)
     centers_np = centers.cpu().numpy()
 
-    if floater_max_pred_over_scale is not None:
-        max_scale_cpu = gaussians.get_scaling.max(dim=1).values.cpu().numpy()
-        outlier_pred = np.isfinite(sdf_np) & (
-            np.abs(sdf_np) > floater_max_pred_over_scale * max_scale_cpu
-        )
-        n_outlier = int(outlier_pred.sum())
-        if n_outlier > 0:
-            print(f"  Post-filter (|sdf|>{floater_max_pred_over_scale}×max_scale): "
-                  f"{n_outlier} predictions marked inf")
-            sdf_np[outlier_pred] = np.inf
-
     resolved_iter = _resolve_iteration(dataset.model_path, iteration)
     ply_name = f"centers_sdf{'_' + output_suffix if output_suffix else ''}.ply"
     out_path = (
@@ -269,10 +257,6 @@ def main() -> None:
                              "'binary' = vanilla α=τ two-interval refinement (no fork). "
                              "Omit to keep current behaviour: 'derivative' when "
                              "side_override=all_cameras, else 'alpha'.")
-    parser.add_argument("--floater_max_pred_over_scale", default=None, type=float,
-                        help="Post-filter: mark predicted SDF as inf if |pred_sdf| > K * "
-                             "max_scale. Applied at save time so downstream code sees inf, "
-                             "not spuriously large values. Recommended 5.0 for TOSCA Mode A.")
     parser.add_argument("--quiet", action="store_true")
 
     # Parse our new args directly from cmdline BEFORE get_combined_args, because
@@ -288,10 +272,9 @@ def main() -> None:
     _use_all_cameras = _pre.use_all_cameras
     _off_normal_eps  = _pre.off_normal_eps
     _hemisphere      = _pre.hemisphere
-    _side_override               = _pre.side_override
-    _output_suffix               = _pre.output_suffix
-    _search_mode                 = _pre.search_mode
-    _floater_max_pred_over_scale = _pre.floater_max_pred_over_scale
+    _side_override   = _pre.side_override
+    _output_suffix   = _pre.output_suffix
+    _search_mode     = _pre.search_mode
 
     args = get_combined_args(parser)
 
@@ -315,8 +298,7 @@ def main() -> None:
                   hemisphere=_hemisphere,
                   side_override=_side_override,
                   output_suffix=_output_suffix,
-                  search_mode=_search_mode,
-                  floater_max_pred_over_scale=_floater_max_pred_over_scale)
+                  search_mode=_search_mode)
 
 
 if __name__ == "__main__":

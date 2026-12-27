@@ -597,9 +597,18 @@ class FastMarchingPropagator:
         single_pop: bool = False,
         blocked_indices: Optional[Union[List[int], np.ndarray]] = None,
         oracle_inputs: bool = False,
+        oracle_radius: Optional[float] = None,
+        oracle_values: Optional[np.ndarray] = None,
     ) -> np.ndarray:
         """
         Run Fast Marching with batched model predictions for efficiency.
+
+        ``oracle_radius`` (diagnostic, 2026-12-19, plan_experiment_run_E1_E3): EXACT START.
+        A normal propagation (predicted order, predictions fed forward), except that a
+        point whose exact distance ``oracle_values[i]`` is <= ``oracle_radius`` is written
+        to the state with that exact value when it is accepted. Separates the error made
+        near the source from the error accumulated beyond it. Inside the radius the
+        returned distances are the exact ones. None => unchanged.
 
         ``oracle_inputs`` (diagnostic, 2026-12-07, plan_haber_h_embedding_correction):
         ONE-STEP test. Needs ``gt_distances`` (points are accepted in GT order). Every
@@ -653,6 +662,10 @@ class FastMarchingPropagator:
         self.reset()
         if oracle_inputs and gt_distances is None:
             raise ValueError("oracle_inputs=True needs gt_distances")
+        if oracle_radius is not None and oracle_values is None:
+            raise ValueError("oracle_radius needs oracle_values (the exact distances)")
+        if oracle_radius is not None and oracle_inputs:
+            raise ValueError("oracle_radius and oracle_inputs are two different tests")
         _oracle_pred = np.full(self.num_points, np.inf) if oracle_inputs else None
 
         # Register blocked points before initializing sources so that
@@ -837,6 +850,9 @@ class FastMarchingPropagator:
                     # one-step test: keep the prediction aside, propagate the GT value
                     _oracle_pred[point_idx] = distance
                     distance = float(gt_distances[point_idx])
+                elif oracle_radius is not None and float(oracle_values[point_idx]) <= oracle_radius:
+                    # exact start: inside the radius the state holds the exact value
+                    distance = float(oracle_values[point_idx])
                 self.distances[point_idx] = distance
                 self.visited_mask[point_idx] = True
                 if distance > self._max_visited_dist:

@@ -234,6 +234,10 @@ def get_data_sources(config: Dict) -> List[Dict]:
                 'name': name,
                 'iteration': source.get('iteration')
             })
+            # per-source LOAD-time keys (opt-in; added only when present)
+            for _key in PER_SOURCE_LOAD_KEYS:
+                if source.get(_key) is not None:
+                    sources[-1][_key] = source[_key]
         return sources
     else:
         # Single-source config (backward compatible)
@@ -281,6 +285,10 @@ SHARED_CONFIG_KEYS = [
     # (= SAVED per-ring cap). Load-time key (plan_sphere_iso_f64_k4 D6).
     'geo_center_norm_scale',
 ]
+
+# Per-SOURCE load-time keys of a multi-source config (opt-in; absent ⇒ unchanged).
+# They select / extend the rows of ONE data file, so they are never shared.
+PER_SOURCE_LOAD_KEYS = ('row_subset', 'sidecar_columns')
 
 # Allowed values for the dataset-config 'dtype' key.
 _ALLOWED_DTYPES = ('float32', 'float64')
@@ -341,6 +349,12 @@ def merge_source_config(master_config: Dict, source: Dict) -> Dict:
     # Per-source surface_type (used by GaussianPatchSurfacePerturb)
     if 'surface_type' in source:
         merged['surface_type'] = source['surface_type']
+    # Per-source LOAD-time keys (opt-in, plan_experiment_run_E1_E3_2026-12-17):
+    #   row_subset      .npy of int64 row indices into this source's data file
+    #   sidecar_columns {attribute: .npy} columns stored beside the data file
+    for _key in PER_SOURCE_LOAD_KEYS:
+        if source.get(_key) is not None:
+            merged[_key] = source[_key]
     
     return merged
 

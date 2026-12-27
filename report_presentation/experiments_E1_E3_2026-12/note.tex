@@ -1,0 +1,104 @@
+% Note on experiment E1 of the plan of 15 December 2026.
+% Every number of the measurement comes from numbers.tex / tab_*.tex, which are written by
+%   exp_run.py --stage collect --only E1     (skill geodesic-experiment-run)
+% Compile:  conda run -n tectonic tectonic note.tex
+\documentclass[10pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hidelinks]{hyperref}
+\setlist{leftmargin=*,itemsep=2pt,topsep=2pt,parsep=0pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\newcommand{\head}[1]{\textbf{#1}}
+\input{numbers.tex}
+
+\begin{document}
+
+\begin{center}
+{\Large\bfseries E1: the error below the trained range}\\[4pt]
+Rotem Shezaf \qquad 18 December 2026 \qquad for Eldad Haber
+\end{center}
+
+\head{Answer.}
+Below the trained range the error stops falling.
+Inside the range the order is \EoneOrderIn{}; over the \EoneNbelow{} resolutions from $h_{\min}$ to $h_{\min}/16$ it is \EoneOrderBelow{}, and the mean absolute error stays near $10^{-5}$.
+What remains is a systematic relative error: the predicted distance is short by \EoneBiasRatePPM{} parts per million of the distance, and this fraction no longer changes with $h$.
+At the finest level this part alone gives a mean absolute error of \EoneMAEofBiasLine{}; the measured value is \EoneMAEfinest{}.
+The same weights in float64 arithmetic give the same error to within \EoneFloatSixtyFourDiffPercent\%, so it is not the round-off of the update.
+This is the mechanism of note B2 of the plan; I have not yet measured $\varepsilon_0$ on planar patches, so the origin of the fraction is not shown directly.
+
+\head{What was run.}
+No training.
+The model is the reference of the plan: ours with the $V^{4}$ allocation on the log ladder (2 layers, 572k parameters), trained on $h\in[0.0465,\,0.130]$.
+It was evaluated on full unit spheres that it never saw, from $V=13{,}600$ to $V=\EoneVfinest$ ($h=\EoneHfinest=h_{\min}/16$), with the analytic distance as reference: 20 spheres per level up to $V=108{,}800$ and 5 spheres on the three finest levels, one source per sphere.
+The levels $h=0.0329$, $0.0164$ and $0.0082$ are new; the others existed from the previous round.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.70\linewidth]{fig_e1_below_range.pdf}
+\caption{Mean absolute error against the mean edge length. The shaded band is the range that received training examples. Blue and orange: all vertices, and all vertices without the 2-ring of the source (they coincide below $h\approx0.4$). Green: only the vertices closer to the source than \EoneRadiusCapThirtyTwo{}; the cross is the same region on caps cut out of the finest spheres and evaluated alone, the diamonds are caps generated directly at $h_{\min}/16$ and $h_{\min}/32$.}
+\label{fig:ladder}
+\end{figure}
+
+\head{The error is a straight line in the distance.}
+Figure~\ref{fig:profile} shows prediction minus truth against the distance $d$ from the source.
+Below the range each curve is close to a line $c+a\,d$ (Table~\ref{tab:bias}).
+The slope $a$ grows from \EoneBiasRateHmin{} at $h_{\min}$ and settles at \EoneBiasRate{} per unit of distance.
+The offset $c$ falls with order \EoneBiasOffsetOrder{}.
+So one part of the error still converges and one does not.
+The mean of $|a|\,d$ over the sphere is $|a|\,\pi/2=$ \EonePlateauFromBias{}; as $c\to0$ the error over the whole sphere tends to this value from below, which is why it rises slightly from $h=0.0116$ on.
+
+Close to the source the term $a\,d$ is small, so there the error keeps falling: restricted to $d\le\EoneRadiusCapSixteen$ it falls from \EoneSphereHminWithinSixteen{} to \EoneSphereFinestWithinSixteen{}, with order \EoneOrderWithinCapSixteen{}.
+Caps generated directly at the fine resolutions carry this one level further, to $h_{\min}/32$: on $d\le\EoneRadiusCapThirtyTwo$ the error is \EoneSphereFinestWithinThirtyTwo{} at $h_{\min}/16$ and \EoneCapGenThirtyTwo{} at $h_{\min}/32$, and the order from $h_{\min}$ down is \EoneOrderWithinCapThirtyTwo{}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.70\linewidth]{fig_e1_error_profile.pdf}
+\caption{Prediction minus truth against the distance from the source, averaged over the spheres of each level, for $h_{\min}=0.0465$ and the seven finer levels.}
+\label{fig:profile}
+\end{figure}
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\input{tab_e1_bias.tex}
+\caption{Below the trained range. Slope $a$ and offset $c$ of the line fitted to prediction minus truth on $0.5\le d\le2.9$; the mean of $|c+a\,d|$ over the sphere, to compare with the measured error; and the error restricted to two distances from the source. The last rows are the caps (five each): cut out of the finest spheres, and generated directly.}
+\label{tab:bias}
+\end{table}
+
+\head{Checks.}
+\begin{itemize}
+\item Float64 arithmetic with the same weights, at $h_{\min}/16$: the error differs by \EoneFloatSixtyFourDiffPercent\%, and the slope is \EoneBiasRateFloatSixtyFour{} against \EoneBiasRate{}.
+\item A cap with $1/16$ of the area, cut out of each of the five finest spheres and evaluated as an open mesh: \EoneCapCutSixteen{} on $d\le\EoneRadiusCapSixteen$, against \EoneSphereFinestWithinSixteen{} on the same vertices of the full spheres. An open mesh can therefore stand in for the sphere.
+\item Five caps generated directly at $h_{\min}/16$, on different meshes: \EoneCapGenSixteen{} on the same region.
+\item Below the range, leaving out the 2-ring of the source changes the error by about 0.1\% at $h_{\min}$ and by less on every finer level (Table~\ref{tab:ladder}).
+\end{itemize}
+
+\head{What this does not show.}
+\begin{itemize}
+\item One trained model, and one source per sphere.
+\item The planar-patch measurement of $\varepsilon_0$ (note B2) was not run. The data agree with a constant relative error of the local update, but they do not separate it from other causes that grow with the distance.
+\item The evaluation is not exactly repeatable. Patches with fewer neighbours than the model size are filled with randomly chosen copies, which changes the scale of the patch. Three runs of one sphere at $h_{\min}$ gave $1.46$, $1.51$ and $1.64\times10^{-5}$. The random choice is not the cause of the slope $a$: every sphere draws its own copies, and the \EoneNfinest{} finest spheres give between \EoneBiasRatePPMlow{} and \EoneBiasRatePPMhigh{} parts per million. Whether the filling as such contributes to $a$ is not tested.
+\item The level $h_{\min}/32$ exists only on caps, so nothing is known there about the error far from the source.
+\end{itemize}
+
+\head{Next.}
+The five trainings of E2 and E3 are running (about 35 hours each).
+Their evaluation on this ladder says whether the $h$ embedding or the correction formulation changes the slope $a$.
+
+\begin{table}[H]
+\centering\small
+\input{tab_e1_ladder.tex}
+\caption{The ladder from the coarse end of the trained range down. $n$ is the number of spheres. The local order is taken between consecutive rows.}
+\label{tab:ladder}
+\end{table}
+
+\end{document}

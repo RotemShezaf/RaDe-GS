@@ -276,6 +276,30 @@ class GaussianPatchDataset(Dataset):
         else:
             self.mask_constant = -10.0
         
+        # Opt-in LOAD-time keys (plan_experiment_run_E1_E3_2026-12-17; absent ⇒
+        # byte-identical):
+        #   row_subset: <.npy>   strictly increasing int64 row indices into the data
+        #       file — only these rows are loaded (dataset length = len(indices)).
+        #   sidecar_columns: {attr: <.npy>}   an attribute listed in 'attributes'
+        #       whose values are NOT in the data file but in a side-car array of
+        #       shape (file_rows, saved_cap + 1): one value per saved neighbour
+        #       slot, then the point's own value. Rows are aligned with the data
+        #       file. Raw examples built at inference (create_train_example) hold
+        #       the column in place, so get_item_from_raw is unaffected.
+        self._row_index = None
+        self._sidecar = None           # (rows, saved_cap + 1) per side-car attribute
+        self._sidecar_attrs = []
+        _sc = self.config.get('sidecar_columns') or {}
+        if _sc and not inference_only:
+            for _a in _sc:
+                if _a not in self.config_attributes:
+                    raise ValueError(f"sidecar_columns: '{_a}' is not in the config attributes")
+                if _a not in self.attributes:
+                    raise ValueError(f"sidecar_columns: '{_a}' must be a requested attribute")
+                if self._get_entry_size([_a]) != 2:
+                    raise ValueError(f"sidecar_columns: '{_a}' must be a scalar attribute")
+            self._sidecar_attrs = [a for a in self.config_attributes if a in _sc]
+
         # Load data for the specified ring (skipped in inference_only mode)
         self.inference_only = inference_only
         if inference_only:
@@ -285,6 +309,8 @@ class GaussianPatchDataset(Dataset):
             self.ring_info = {}
         else:
             self.examples, self.ring_info = self._load_data()
+            if self._sidecar_attrs:
+                self._sidecar = self._load_sidecars(_sc)
 
         # Calculate indices to extract instead of modifying data
         self._calculate_feature_indices()
@@ -345,7 +371,27 @@ class GaussianPatchDataset(Dataset):
             ring_idx = next(i for i, p in enumerate(parts) if p.startswith('ring'))
             self.ring = int(parts[ring_idx].replace('ring', ''))
         
-        if self.lazy_loading:
+        row_subset = self.config.get('row_subset')
+        if row_subset is not None:
+            mm = np.load(target_file, mmap_mode='r')
+            self._file_rows = int(mm.shape[0])
+            idx = self._load_row_subset(row_subset, self._file_rows)
+            if self.lazy_loading:
+                examples = mm
+                self._row_index = idx
+                load_mode = f'memory-mapped (dtype={examples.dtype}), row_subset'
+            else:
+                # Read only the selected rows (sorted ⇒ one forward pass over the file).
+                out = np.empty((len(idx), mm.shape[1]), dtype=self.np_dtype)
+                _chunk = 200_000
+                for _s in range(0, len(idx), _chunk):
+                    out[_s:_s + _chunk] = mm[idx[_s:_s + _chunk]]
+                del mm
+                examples = torch.from_numpy(out)
+                load_mode = f'eager (dtype={examples.dtype}), row_subset'
+            print(f"row_subset: {len(idx):,} / {self._file_rows:,} rows of "
+                  f"{target_file.name} ({Path(str(row_subset)).name})")
+        elif self.lazy_loading:
             # Memory-mapped load – data stays on disk until accessed
             examples = np.load(target_file, mmap_mode='r')
             load_mode = f'memory-mapped (dtype={examples.dtype})'
@@ -364,16 +410,88 @@ class GaussianPatchDataset(Dataset):
             examples = torch.from_numpy(examples_np)
             load_mode = f'eager (dtype={examples.dtype})'
         
+        if self._row_index is None and row_subset is None:
+            self._file_rows = int(examples.shape[0])
+        n_examples = len(self._row_index) if self._row_index is not None else len(examples)
         ring_info = {
-            'shape': tuple(examples.shape),
-            'num_examples': len(examples),
+            'shape': (n_examples, examples.shape[1]),
+            'num_examples': n_examples,
             'feature_size': examples.shape[1] - 2 if self.use_r1_min else examples.shape[1] - 1,
             'file_path': target_file
         }
         
-        print(f"Loaded ring {self.ring}: {len(examples)} examples from {target_file.name} ({load_mode})")
+        print(f"Loaded ring {self.ring}: {n_examples} examples from {target_file.name} ({load_mode})")
         
         return examples, ring_info
+
+    @staticmethod
+    def _load_row_subset(path, file_rows: int) -> np.ndarray:
+        """Load and validate a ``row_subset`` index file (strictly increasing int64)."""
+        idx = np.load(path)
+        if idx.ndim != 1 or idx.dtype.kind not in "iu":
+            raise ValueError(f"row_subset {path}: expected a 1-D integer array, got "
+                             f"{idx.dtype} {idx.shape}")
+        idx = idx.astype(np.int64, copy=False)
+        if len(idx) == 0:
+            raise ValueError(f"row_subset {path}: empty")
+        if idx[0] < 0 or idx[-1] >= file_rows:
+            raise ValueError(f"row_subset {path}: indices outside [0, {file_rows})")
+        if len(idx) > 1 and not (np.diff(idx) > 0).all():
+            raise ValueError(f"row_subset {path}: indices must be strictly increasing "
+                             "(sorted, no row twice)")
+        return idx
+
+    def _load_sidecars(self, sidecar_cfg: Dict) -> Union[torch.Tensor, np.ndarray]:
+        """Load the side-car column files, aligned with the loaded rows.
+
+        Returns an array (rows, n_sidecar_attrs, saved_cap + 1): a torch.Tensor in
+        eager mode, a list of memmaps in lazy mode.
+        """
+        mats = []
+        for a in self._sidecar_attrs:
+            mm = np.load(sidecar_cfg[a], mmap_mode='r')
+            if mm.ndim != 2 or mm.shape != (self._file_rows, self.saved_max_neighbors + 1):
+                raise ValueError(
+                    f"sidecar_columns['{a}'] {sidecar_cfg[a]}: shape {mm.shape}, expected "
+                    f"({self._file_rows}, {self.saved_max_neighbors + 1}) = "
+                    "(rows of the data file, saved neighbour cap + 1)")
+            mats.append(mm)
+        if self.lazy_loading:
+            return mats
+        out = []
+        for a, mm in zip(self._sidecar_attrs, mats):
+            if self.config.get('row_subset') is not None:
+                idx = self._load_row_subset(self.config['row_subset'], self._file_rows)
+                arr = np.empty((len(idx), mm.shape[1]), dtype=self.np_dtype)
+                for _s in range(0, len(idx), 500_000):
+                    arr[_s:_s + 500_000] = mm[idx[_s:_s + 500_000]]
+            else:
+                # plain sequential read into RAM (not through the memory map)
+                arr = np.load(sidecar_cfg[a])
+                if arr.dtype != self.np_dtype:
+                    arr = arr.astype(self.np_dtype, copy=False)
+            out.append(torch.from_numpy(np.ascontiguousarray(arr)))
+        print(f"sidecar_columns: {self._sidecar_attrs} loaded "
+              f"({len(out[0]):,} rows x {out[0].shape[1]})")
+        return torch.stack(out, dim=1)
+
+    def _sidecar_row(self, idx) -> torch.Tensor:
+        """(n_sidecar_attrs, saved_cap + 1) side-car values of example ``idx``."""
+        if isinstance(self._sidecar, list):          # lazy: list of memmaps
+            ridx = int(self._row_index[idx]) if self._row_index is not None else idx
+            return torch.stack([torch.from_numpy(np.array(m[ridx])).to(self.torch_dtype)
+                                for m in self._sidecar])
+        return self._sidecar[idx]
+
+    def _insert_sidecar(self, neighborhood, point_features, side):
+        """Insert the side-car columns at their attribute positions."""
+        for k, (a, off) in enumerate(zip(self._sidecar_attrs, self._sidecar_offsets)):
+            col = side[k]
+            neighborhood = torch.cat(
+                [neighborhood[:, :off], col[:-1].unsqueeze(1), neighborhood[:, off:]], dim=1)
+            point_features = torch.cat(
+                [point_features[:off], col[-1:], point_features[off:]], dim=0)
+        return neighborhood, point_features
     
     def _get_entry_size(self, attributes: List[str]) -> int:
         """
@@ -467,6 +585,35 @@ class GaussianPatchDataset(Dataset):
         # Store indices for point features
         self.point_indices = [point_start_idx + rel_idx for rel_idx in point_indices_to_keep]
         
+        # Side-car attributes (opt-in): the DATA FILE lacks these columns, so
+        # __getitem__ extracts with a second index set computed on the on-disk
+        # layout and inserts the side-car values afterwards. The index sets above
+        # describe the FULL layout (raw examples built at inference).
+        if self._sidecar_attrs:
+            def _dim(a):
+                return 4 if a == "rotation" else (
+                    3 if a in ("xyz", "normals", "scale", "sh", "_aug_normals") else 1)
+            disk_attrs = [a for a in self.config_attributes if a not in self._sidecar_attrs]
+            disk_entry = sum(_dim(a) for a in disk_attrs) + 1
+            keep, off = [], 0
+            for a in disk_attrs:
+                if a in self.attributes:
+                    keep.extend(range(off, off + _dim(a)))
+                off += _dim(a)
+            self._disk_neighbor_indices = [
+                n * disk_entry + r for n in range(self.saved_max_neighbors)
+                for r in keep + [disk_entry - 1]]
+            pt0 = self.saved_max_neighbors * disk_entry
+            self._disk_point_indices = [pt0 + r for r in keep]
+            self._disk_entry_size = len(keep) + 1
+            # insertion offsets inside the EXTRACTED entry, in attribute order
+            self._sidecar_offsets = []
+            off = 0
+            for a in self.attributes:
+                if a in self._sidecar_attrs:
+                    self._sidecar_offsets.append(off)
+                off += _dim(a)
+
         # Store whether to use r1_min_val
         self.has_r1_min_in_data = 'use_r1_min_val' in self.config and self.config['use_r1_min_val']
         
@@ -571,6 +718,8 @@ class GaussianPatchDataset(Dataset):
     
     def __len__(self) -> int:
         """Return the number of examples in the dataset."""
+        if self._row_index is not None:
+            return len(self._row_index)
         return len(self.examples)
 
     def _model_cap_indices(self, neighborhood, point_features, deterministic=False):
@@ -625,20 +774,30 @@ class GaussianPatchDataset(Dataset):
         # otherwise). When lazy_loading is False self.examples is already a
         # torch.Tensor in RAM so this is a simple indexing operation.
         if self.lazy_loading:
-            example = torch.from_numpy(np.array(self.examples[idx])).to(self.torch_dtype)
+            _ridx = int(self._row_index[idx]) if self._row_index is not None else idx
+            example = torch.from_numpy(np.array(self.examples[_ridx])).to(self.torch_dtype)
         else:
             example = self.examples[idx]
-        
-        # Extract neighbor features using precomputed indices
-        neighbor_features = example[self.neighbor_indices]
-        
-        # Extract point features using precomputed indices
-        point_features = example[self.point_indices]
-        
-        # Reshape neighborhood to (saved_max_neighbors, entry_size) — the on-disk width.
-        # The geo-cap below reduces it to self.max_neighbors (model cap) when they differ.
-        entry_size = self.features_entry_size
-        neighborhood = neighbor_features.view(self.saved_max_neighbors, entry_size)
+
+        if self._sidecar is not None:
+            # Side-car attributes: extract with the on-disk layout, then insert
+            # the side-car columns at their attribute positions.
+            neighborhood = example[self._disk_neighbor_indices].view(
+                self.saved_max_neighbors, self._disk_entry_size)
+            point_features = example[self._disk_point_indices]
+            neighborhood, point_features = self._insert_sidecar(
+                neighborhood, point_features, self._sidecar_row(idx))
+        else:
+            # Extract neighbor features using precomputed indices
+            neighbor_features = example[self.neighbor_indices]
+
+            # Extract point features using precomputed indices
+            point_features = example[self.point_indices]
+
+            # Reshape neighborhood to (saved_max_neighbors, entry_size) — the on-disk width.
+            # The geo-cap below reduces it to self.max_neighbors (model cap) when they differ.
+            entry_size = self.features_entry_size
+            neighborhood = neighbor_features.view(self.saved_max_neighbors, entry_size)
 
         # Extract target (p_u) and r1_min_val before normalization
         if self.has_r1_min_in_data:
@@ -990,7 +1149,10 @@ class GaussianPatchDataset(Dataset):
                 # size in label units) scale by max_dist like every distance —
                 # neighbours AND the point's own value. 'h_local' (absolute mesh
                 # size, the h-embedding input) is never normalized.
-                for _dist_attr in ("fmm", "h_rel"):
+                # 'src_euclid' (additive factorization, 2026-12-17): Euclidean
+                # distance to the source RELATIVE to the target's — a difference
+                # of distances, scaled like every distance.
+                for _dist_attr in ("fmm", "h_rel", "src_euclid"):
                     if _dist_attr in attr_offsets:
                         _off = attr_offsets[_dist_attr][0]
                         nbhd[real_mask, _off] /= max_dist
@@ -1089,7 +1251,7 @@ class GaussianPatchDataset(Dataset):
             neighborhood[real_mask, gc_off] *= max_dist
             if self.geo_center_norm_scale != 1.0:
                 neighborhood[real_mask, gc_off] /= self.geo_center_norm_scale
-        for _dist_attr in ("fmm", "h_rel"):
+        for _dist_attr in ("fmm", "h_rel", "src_euclid"):
             if _dist_attr in self.attributes:
                 _off = 0
                 for attr in self.attributes:
@@ -1277,7 +1439,7 @@ class GaussianPatchSubsetDataset(GaussianPatchDataset):
         # Build the full dataset first
         super().__init__(*args, **kwargs)
 
-        full_len = len(self.examples)
+        full_len = len(self)
 
         # Resolve target size
         if max_examples is not None:
@@ -1298,12 +1460,21 @@ class GaussianPatchSubsetDataset(GaussianPatchDataset):
 
             if self.lazy_loading:
                 # memmap → materialise the subset into a Tensor (configured dtype)
+                _file_idx = (self._row_index[indices.numpy()]
+                             if self._row_index is not None else indices.numpy())
                 self.examples = torch.from_numpy(
-                    np.array(self.examples[indices.numpy()])
+                    np.array(self.examples[_file_idx])
                 ).to(self.torch_dtype)
+                if isinstance(self._sidecar, list):
+                    self._sidecar = torch.stack([
+                        torch.from_numpy(np.array(m[_file_idx])).to(self.torch_dtype)
+                        for m in self._sidecar], dim=1)
+                self._row_index = None
                 self.lazy_loading = False  # now in-memory
             else:
                 self.examples = self.examples[indices]
+                if self._sidecar is not None:
+                    self._sidecar = self._sidecar[indices]
 
             self.ring_info["num_examples"] = len(self.examples)
             print(

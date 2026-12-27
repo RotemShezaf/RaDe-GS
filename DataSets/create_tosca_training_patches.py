@@ -814,6 +814,14 @@ def process_single_mesh_level(level_dir: Path, args: argparse.Namespace) -> Tupl
         geodesic_data["fmm_distances"] = load_or_compute_fmm_dvert(
             level_dir, positions, faces, src_loc)
 
+    # Opt-in 'src_euclid' attribute (additive factorization u = |x - x0| + u1,
+    # plan_experiment_run_E1_E3_2026-12-17): Euclidean distance from every vertex
+    # to each stored source (one row per source).
+    if "src_euclid" in args.attributes:
+        _sp = np.asarray(positions, dtype=np.float64)
+        geodesic_data["src_euclid_distances"] = np.linalg.norm(
+            _sp[None, :, :] - _sp[np.asarray(src_loc)][:, None, :], axis=2)
+
     # Stage-1 normalization scale = mean incident-edge length per vertex.
     from GenerateData.utils.data_generation_utils import mean_edge_length_per_vertex
     per_point_dist = mean_edge_length_per_vertex(positions, faces)

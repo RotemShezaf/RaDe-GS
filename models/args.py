@@ -126,6 +126,7 @@ DEFAULTS = {
     # Infrastructure
     "save_dir": "./checkpoints",
     "save_every": 10,
+    "save_last": False,   # also write last_model.pth every epoch; --resume then starts from it
     "num_workers": 4,
 
     # Logging
@@ -348,6 +349,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--resume", action="store_true", default=None,
         help="Resume training from best_model.pth found in --save_dir"
+    )
+    parser.add_argument(
+        "--save_last", action="store_true", default=None,
+        help="Also write last_model.pth after every epoch; with --resume the run then "
+             "continues from the last finished epoch (not from the last improvement)."
     )
     parser.add_argument(
         "--resume_learning_rate", type=float, default=None,

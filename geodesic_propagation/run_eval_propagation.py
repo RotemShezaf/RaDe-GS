@@ -221,6 +221,13 @@ def parse_args():
              "(2026-12-07).",
     )
     parser.add_argument(
+        "--oracle_radius", type=float, default=None,
+        help="(diagnostic) EXACT START: a normal propagation in which every point whose "
+             "exact distance to the source is <= this radius enters the state with its "
+             "exact value. Output dir gets an '_exact<radius>' suffix. "
+             "plan_experiment_run_E1_E3 (2026-12-19).",
+    )
+    parser.add_argument(
         "--h_override", type=float, default=None,
         help="Control for h-embedding models: freeze the EMBEDDED mesh size at this "
              "value (e.g. the finest trained h) instead of the local edge length. "
@@ -341,6 +348,8 @@ def main():
         output_dir = output_dir.parent / f"{output_dir.name}_hfix"
     if args.oracle_inputs:
         output_dir = output_dir.parent / f"{output_dir.name}_onestep"
+    if args.oracle_radius is not None:
+        output_dir = output_dir.parent / f"{output_dir.name}_exact{args.oracle_radius:g}"
     if args.out_suffix:
         output_dir = output_dir.parent / f"{output_dir.name}{args.out_suffix}"
 
@@ -557,6 +566,11 @@ def main():
     # See plans/plan_boost_geo_center_2026-08-01.md.
     t_geo_mmp = float(getattr(ib, "geo_center_seconds", 0.0))
     t_boost = 0.0
+    if args.boost and "src_euclid" in (ib.dataset.attributes if hasattr(ib, "dataset") else []):
+        # the boost stage runs one mini-propagation per vertex, each with its own
+        # source; the additive factorization has no Euclidean term for those
+        raise SystemExit("--boost is not supported with the 'src_euclid' attribute "
+                         "(additive factorization)")
     if args.boost:
         banner("5b. Boost: model-predicted geodesic-from-center "
                f"(lockstep mini-props, batch={args.boost_batch_size}, "
@@ -747,6 +761,15 @@ def main():
         p(f"    [fmm] global FMM from {len(source_indices)} source(s) "
           f"[{time.perf_counter() - _t:.2f}s]; FMM MAE vs GT = "
           f"{float(np.abs(_fmm[_fin] - gt_dists[_fin]).mean()):.3e}")
+    # Additive factorization (dataset attribute 'src_euclid', 2026-12-17): the
+    # Euclidean distance of every point to THE source. One x0 only.
+    if "src_euclid" in (ib.dataset.attributes if hasattr(ib, "dataset") else []):
+        if len(source_indices) != 1:
+            raise SystemExit("the 'src_euclid' attribute (additive factorization) needs "
+                             f"exactly one propagation source, got {len(source_indices)}")
+        ib.set_src_euclid_distances(positions[source_indices[0]])
+        p(f"    [src_euclid] Euclidean distance to source {source_indices[0]} set "
+          f"(max {float(ib.src_euclid_distances.max()):.4f})")
     if args.h_override is not None:
         if getattr(model_handler.model, "h_embed", None) is None:
             raise SystemExit("--h_override needs a model with an h-embedding")
@@ -764,6 +787,8 @@ def main():
         single_pop=args.single_pop,
         blocked_indices=blocked,
         oracle_inputs=args.oracle_inputs,
+        oracle_radius=args.oracle_radius,
+        oracle_values=gt_dists if args.oracle_radius is not None else None,
     )
     t_prop = time.perf_counter() - t0
 

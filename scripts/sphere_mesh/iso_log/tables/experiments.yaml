@@ -15,6 +15,9 @@ table_sets:
     # report_mesh/metrics.csv of the PRIMARY tree supplies the classical baselines and
     # the mean edge length per (shape, level).
     primary_metrics: mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_geo_ring4/report_mesh/metrics.csv
+    # Directory name of this set's meshes inside each eval tree: only results on it are read
+    # (a model tree may also hold evaluations on other meshes since the Haber round, 2026-12).
+    mesh_root: mesh_multilevel_iso_log
     baselines: {fmm: "FMM", heat: "Heat method", vtp: "Exact polyhedral (VTP)"}
     groups:
       - name: "Learned baseline"
@@ -45,6 +48,7 @@ table_sets:
     caption_name: "\\texttt{sphere\\_iso} (doubling ladder)"
     md_name: "sphere_iso doubling ladder (15 evaluated levels, V = 217600 -> 14)"
     primary_metrics: mesh_multilevel_iso_f64_k4/sphere_iso_mm_80_f64_k4_geo_ring4_f32c/report_mesh/metrics.csv
+    mesh_root: mesh_multilevel_iso
     baselines: {fmm: "FMM", heat: "Heat method", vtp: "Exact polyhedral (VTP)"}
     groups:
       - name: "Learned baseline"

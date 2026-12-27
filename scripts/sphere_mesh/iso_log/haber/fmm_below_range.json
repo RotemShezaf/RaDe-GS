@@ -1,0 +1,315 @@
+{
+ "eval_tree": "geodesic_propagation/eval_propagation_debug/sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_geo_ring4/Sphere",
+ "rows": [
+  {
+   "root": "mesh_multilevel_iso_fine",
+   "level": "level_1_v1740800",
+   "V": 1740800,
+   "n": 5,
+   "solved_here": 5,
+   "h": 0.0029078009078336567,
+   "mae": 0.0014754903639559234,
+   "mae_std": 5.417642014108362e-05
+  },
+  {
+   "root": "mesh_multilevel_iso",
+   "level": "level_1_v435200",
+   "V": 435200,
+   "n": 5,
+   "solved_here": 5,
+   "h": 0.00581558067751801,
+   "mae": 0.002563354985309576,
+   "mae_std": 7.127484425399269e-05
+  },
+  {
+   "root": "mesh_multilevel_iso",
+   "level": "level_2_v217600",
+   "V": 217600,
+   "n": 5,
+   "solved_here": 0,
+   "h": 0.008224301252813204,
+   "mae": 0.0033137142831517405,
+   "mae_std": 9.675636314946812e-05
+  },
+  {
+   "root": "mesh_multilevel_iso",
+   "level": "level_3_v108800",
+   "V": 108800,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.01163102613528953,
+   "mae": 0.004409504303586169,
+   "mae_std": 0.0001355279359696435
+  },
+  {
+   "root": "mesh_multilevel_iso",
+   "level": "level_4_v54400",
+   "V": 54400,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.01644908231947021,
+   "mae": 0.005650662937126165,
+   "mae_std": 0.00017117795308502925
+  },
+  {
+   "root": "mesh_multilevel_iso",
+   "level": "level_5_v27200",
+   "V": 27200,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.023262272075501966,
+   "mae": 0.007237537488513987,
+   "mae_std": 0.00020899243954853076
+  },
+  {
+   "root": "mesh_multilevel_iso",
+   "level": "level_6_v13600",
+   "V": 13600,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.03289650637610965,
+   "mae": 0.009161888655499498,
+   "mae_std": 0.0003415978102843645
+  },
+  {
+   "root": "mesh_multilevel_iso_log",
+   "level": "level_1_v6800",
+   "V": 6800,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.04652084960374558,
+   "mae": 0.01148903190684116,
+   "mae_std": 0.0004880614795753112
+  },
+  {
+   "root": "mesh_multilevel_iso_log_mid",
+   "level": "level_1_v5533",
+   "V": 5533,
+   "n": 20,
+   "solved_here": 20,
+   "h": 0.051571020077773845,
+   "mae": 0.012098082152595533,
+   "mae_std": 0.0008891612559578045
+  },
+  {
+   "root": "mesh_multilevel_iso_log",
+   "level": "level_2_v4502",
+   "V": 4502,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.05717133526247218,
+   "mae": 0.013263354116596146,
+   "mae_std": 0.0005451108088860732
+  },
+  {
+   "root": "mesh_multilevel_iso_log",
+   "level": "level_3_v2981",
+   "V": 2981,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.0702553073032097,
+   "mae": 0.014932357232180102,
+   "mae_std": 0.0008523362013800754
+  },
+  {
+   "root": "mesh_multilevel_iso_log_mid",
+   "level": "level_2_v2425",
+   "V": 2425,
+   "n": 20,
+   "solved_here": 20,
+   "h": 0.07788778908637797,
+   "mae": 0.015541545524401032,
+   "mae_std": 0.0010905127293210342
+  },
+  {
+   "root": "mesh_multilevel_iso_log",
+   "level": "level_4_v1973",
+   "V": 1973,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.08634348736133637,
+   "mae": 0.01666303879473745,
+   "mae_std": 0.0012421250798546972
+  },
+  {
+   "root": "mesh_multilevel_iso_log",
+   "level": "level_5_v1306",
+   "V": 1306,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.10612508324453704,
+   "mae": 0.01817600553335145,
+   "mae_std": 0.0012163632031450642
+  },
+  {
+   "root": "mesh_multilevel_iso_log_mid",
+   "level": "level_3_v1063",
+   "V": 1063,
+   "n": 20,
+   "solved_here": 20,
+   "h": 0.11760417902504687,
+   "mae": 0.019488527764987044,
+   "mae_std": 0.0010766830385500236
+  },
+  {
+   "root": "mesh_multilevel_iso_log",
+   "level": "level_6_v865",
+   "V": 865,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.1303745918698029,
+   "mae": 0.019547032013101043,
+   "mae_std": 0.0014669996083770654
+  },
+  {
+   "root": "mesh_multilevel_iso_log",
+   "level": "level_7_v573",
+   "V": 573,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.1601135588217002,
+   "mae": 0.021064437313707284,
+   "mae_std": 0.0011073637382327255
+  },
+  {
+   "root": "mesh_multilevel_iso_log_mid",
+   "level": "level_4_v466",
+   "V": 466,
+   "n": 20,
+   "solved_here": 20,
+   "h": 0.17756366079935973,
+   "mae": 0.021870340037799,
+   "mae_std": 0.002181974624984935
+  },
+  {
+   "root": "mesh_multilevel_iso_log",
+   "level": "level_8_v379",
+   "V": 379,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.196805321706925,
+   "mae": 0.022961504014331342,
+   "mae_std": 0.0022315904314154757
+  },
+  {
+   "root": "mesh_multilevel_iso_log",
+   "level": "level_9_v251",
+   "V": 251,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.24173979004924018,
+   "mae": 0.024424243060912423,
+   "mae_std": 0.0022308121034774198
+  },
+  {
+   "root": "mesh_multilevel_iso_log_mid",
+   "level": "level_5_v204",
+   "V": 204,
+   "n": 20,
+   "solved_here": 20,
+   "h": 0.2678778127426401,
+   "mae": 0.023333168873755087,
+   "mae_std": 0.0019190541022875546
+  },
+  {
+   "root": "mesh_multilevel_iso_log",
+   "level": "level_10_v166",
+   "V": 166,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.29683827930077833,
+   "mae": 0.023280860884388608,
+   "mae_std": 0.001884389437927645
+  },
+  {
+   "root": "mesh_multilevel_iso_log",
+   "level": "level_11_v110",
+   "V": 110,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.36411066367727346,
+   "mae": 0.023630789827644928,
+   "mae_std": 0.001927376133476993
+  },
+  {
+   "root": "mesh_multilevel_iso_log_mid",
+   "level": "level_6_v90",
+   "V": 90,
+   "n": 20,
+   "solved_here": 20,
+   "h": 0.40203867694725515,
+   "mae": 0.021514079951966792,
+   "mae_std": 0.0026344738728370965
+  },
+  {
+   "root": "mesh_multilevel_iso_log",
+   "level": "level_12_v73",
+   "V": 73,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.4459298977673682,
+   "mae": 0.02512184786072836,
+   "mae_std": 0.0031029471142228365
+  },
+  {
+   "root": "mesh_multilevel_iso_log",
+   "level": "level_13_v48",
+   "V": 48,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.5480244176135781,
+   "mae": 0.023099601656229,
+   "mae_std": 0.001206415070710463
+  },
+  {
+   "root": "mesh_multilevel_iso_log_mid",
+   "level": "level_7_v39",
+   "V": 39,
+   "n": 20,
+   "solved_here": 20,
+   "h": 0.6059906531404262,
+   "mae": 0.02868298862710412,
+   "mae_std": 0.003671505135935779
+  },
+  {
+   "root": "mesh_multilevel_iso_log",
+   "level": "level_14_v32",
+   "V": 32,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.6664600942720998,
+   "mae": 0.029086405554132815,
+   "mae_std": 0.004561502149107498
+  },
+  {
+   "root": "mesh_multilevel_iso_log",
+   "level": "level_15_v21",
+   "V": 21,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.8167180544342003,
+   "mae": 0.040687116504928275,
+   "mae_std": 0.0037331355121493614
+  },
+  {
+   "root": "mesh_multilevel_iso_log_mid",
+   "level": "level_8_v17",
+   "V": 17,
+   "n": 20,
+   "solved_here": 20,
+   "h": 0.9016909432895137,
+   "mae": 0.046723956056212865,
+   "mae_std": 0.005306001858320566
+  },
+  {
+   "root": "mesh_multilevel_iso_log",
+   "level": "level_16_v14",
+   "V": 14,
+   "n": 20,
+   "solved_here": 0,
+   "h": 0.9846918515349626,
+   "mae": 0.054463193639756026,
+   "mae_std": 1.3990340711572317e-08
+  }
+ ]
+}

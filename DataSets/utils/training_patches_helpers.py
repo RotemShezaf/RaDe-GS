@@ -268,6 +268,12 @@ def _generate_chunk(params: Tuple) -> List[np.ndarray]:
         _all_fmm = geodesic_data.get('fmm_distances')
         min_fmm = (_all_fmm[selected_source_idxs].min(axis=0)
                    if _all_fmm is not None else None)
+        # Euclidean distance to the selected source (opt-in 'src_euclid' attribute;
+        # one source per example — the factorization has a single x0).
+        _all_se = geodesic_data.get('src_euclid_distances')
+        if _all_se is not None and len(selected_source_idxs) != 1:
+            raise ValueError("'src_euclid' attribute requires num_sources == 1")
+        src_euclid = (_all_se[selected_source_idxs[0]] if _all_se is not None else None)
 
         source_gaussian_idxs = all_source_indices[selected_source_idxs]
         available_points = np.setdiff1d(np.arange(num_gaussians), source_gaussian_idxs)
@@ -295,6 +301,7 @@ def _generate_chunk(params: Tuple) -> List[np.ndarray]:
                 bad_gaussian_set=bad_gaussian_set,
                 geo_center_nbrs=geo_center_nbrs,
                 fmm_distances=min_fmm,
+                src_euclid_distances=src_euclid,
             )
             if example is not None:
                 examples.append(example)
@@ -478,7 +485,7 @@ def normalize_neighborhood(
                 attr_index += 4
             elif attr == "sh":
                 attr_index += sh_features.shape[1] if sh_features is not None else 0
-            elif attr in ("euclidean_distances", "geodesic_center", "h_rel"):
+            elif attr in ("euclidean_distances", "geodesic_center", "h_rel", "src_euclid"):
                 part[:, attr_index:attr_index + 1] = (
                     part[:, attr_index:attr_index + 1] / current_normalization
                 ) * nn_mean
@@ -525,7 +532,8 @@ def normalize_neighborhood(
             attr_index += 4
         elif attr == "sh":
             attr_index += sh_features.shape[1] if sh_features is not None else 0
-        elif attr in ("euclidean_distances", "geodesic_center"):
+        elif attr in ("euclidean_distances", "geodesic_center", "src_euclid"):
+            # 'src_euclid' is relative to the target, whose own value is 0
             r1_neighborhood[:, attr_index:attr_index + 1] = (
                 r1_neighborhood[:, attr_index:attr_index + 1] / current_normalization
             ) * nn_mean
@@ -635,7 +643,7 @@ def denormalize_neighborhood(
             attr_index += 4
         elif attr == "sh":
             attr_index += sh_features.shape[1] if sh_features is not None else 0
-        elif attr in ("euclidean_distances", "geodesic_center"):
+        elif attr in ("euclidean_distances", "geodesic_center", "src_euclid"):
             neighborhood[:, attr_index:attr_index + 1] *= scale
             attr_index += 1
         elif attr == "h_rel":
@@ -960,9 +968,17 @@ def create_train_example(
     bad_gaussian_set: Optional[frozenset] = None,
     geo_center_nbrs: Optional[Dict[int, np.ndarray]] = None,
     fmm_distances: Optional[np.ndarray] = None,
+    src_euclid_distances: Optional[np.ndarray] = None,
 ) -> Optional[np.ndarray]:
     """
     Create a single training example for a point.
+
+    ``src_euclid_distances`` (opt-in, plan_experiment_run_E1_E3_2026-12-17):
+    (N,) Euclidean distance |x - x0| from every point to the source of
+    ``geodesic_distances``. Required by the ``src_euclid`` attribute (additive
+    factorization u = |x - x0| + u1), which stores the value RELATIVE to the
+    target point: e(neighbour) - e(target), scaled like a distance; the
+    target's own value is 0.
 
     ``fmm_distances`` (opt-in, plan_haber_h_embedding_correction_2026-12-01):
     (N,) GLOBAL first-order FMM distance from the same source(s) as
@@ -1258,6 +1274,21 @@ def create_train_example(
             r1_nbrs_features.append(np.expand_dims(
                 np.asarray(fmm_distances[r1_nbrs], dtype=np.float64), axis=1))
             p_features.append(np.array([float(fmm_distances[point_idx])]))
+        elif attr == "src_euclid":
+            # Euclidean distance to the source, relative to the target's
+            # (additive factorization). Known for every vertex; only a
+            # difference of distances, so no shift by min_input is involved.
+            if src_euclid_distances is None:
+                raise ValueError("'src_euclid' attribute requires src_euclid_distances "
+                                 "(Euclidean distance from every point to the source)")
+            if patch_config.add_reverse_ring1_neighbors:
+                raise ValueError("'src_euclid' attribute is incompatible with "
+                                 "add_reverse_ring1_neighbors")
+            _e = np.asarray(src_euclid_distances, dtype=np.float64)
+            _e_p = float(_e[point_idx])
+            nbrs_features.append(np.expand_dims(_e[nbrs] - _e_p, axis=1))
+            r1_nbrs_features.append(np.expand_dims(_e[r1_nbrs] - _e_p, axis=1))
+            p_features.append(np.array([0.0]))
         elif attr in ("h_local", "h_rel"):
             # Local mesh size = per-vertex mean incident-edge length.
             # h_local stays in ABSOLUTE units (never normalized) — the h-embedding
@@ -1855,6 +1886,12 @@ def _generate_sequential(
         _all_fmm = geodesic_data.get('fmm_distances')
         min_fmm = (_all_fmm[selected_source_idxs].min(axis=0)
                    if _all_fmm is not None else None)
+        # Euclidean distance to the selected source (opt-in 'src_euclid' attribute;
+        # one source per example — the factorization has a single x0).
+        _all_se = geodesic_data.get('src_euclid_distances')
+        if _all_se is not None and len(selected_source_idxs) != 1:
+            raise ValueError("'src_euclid' attribute requires num_sources == 1")
+        src_euclid = (_all_se[selected_source_idxs[0]] if _all_se is not None else None)
 
         source_gaussian_idxs = all_source_indices[selected_source_idxs]
         available_points = np.setdiff1d(np.arange(num_gaussians), source_gaussian_idxs)
@@ -1882,6 +1919,7 @@ def _generate_sequential(
                 bad_gaussian_set=bad_gaussian_set,
                 geo_center_nbrs=geo_center_nbrs,
                 fmm_distances=min_fmm,
+                src_euclid_distances=src_euclid,
             )
             if example is not None:
                 examples.append(example)

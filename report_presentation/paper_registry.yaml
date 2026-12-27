@@ -20,7 +20,10 @@ branch: auto-results                              # used by overleaf_push: branc
 overleaf_extra:
   - name: experiments_report
     source: report_presentation/experiments_report_2026-11-24
-    files: [report.tex, report.pdf, analysis, gen, generated]
+    # Only the listed entries are replaced; every other file of the folder in the paper
+    # repository is left alone (2026-12-18). experiment_plan.tex is edited THERE (Overleaf),
+    # so it is no longer listed: a publish must not overwrite it with the local copy.
+    files: [report.tex, report.pdf, training_time.tex, analysis, gen, generated]   # training_time.tex: 2026-12-26
     path_fix: [report.tex]
 markers: {main: "% AUTO-RESULTS-MAIN", appendix: "% AUTO-RESULTS-APPENDIX"}
 eval_base: geodesic_propagation/eval_propagation_debug
@@ -243,3 +246,80 @@ models:
      trials_root: checkpoints/sphere/mesh_multilevel_iso_log/sweep_datasize, trials_glob: "k4_geo_ring4_n*"}
   - {key: sweep_hub, group: "Dataset-size sweep", label: "Huberman$^\\dagger$ 3-ring, $V^4$, 7 sizes",
      trials_root: checkpoints/sphere/mesh_multilevel_iso_log/sweep_datasize, trials_glob: "k4_deep_ring3_f32c_n*"}
+  # ── trainings after 2026-11-24 (must-run batch, TOSCA log ladder, below-range study). REPORT ONLY:
+  #    they appear in the experiments report (update of 2026-12-16), never in the paper output. ──
+  - {key: mr_ours_s43, group: "Robustness batch (ours, transformer)", label: "$V^4$, seed 43", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_geo_ring4_s43.yaml,
+     result: {dataset: sphere, row: ours_k4_s43}}
+  - {key: mr_ours_s44, group: "Robustness batch (ours, transformer)", label: "$V^4$, seed 44", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_geo_ring4_s44.yaml,
+     result: {dataset: sphere, row: ours_k4_s44}}
+  - {key: mr_ours_r3, group: "Robustness batch (ours, transformer)", label: "$V^4$, 3-ring", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_geo_ring3.yaml,
+     result: {dataset: sphere, row: ours_k4_r3}}
+  - {key: mr_ours_nope, group: "Robustness batch (ours, transformer)", label: "$V^4$, no positional encoding", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_none_ring4.yaml,
+     result: {dataset: sphere, row: ours_k4_nope}}
+  - {key: mr_hub_s43, group: "Robustness batch (Huberman et al.$^\\dagger$)", label: "3-ring, $V^4$, seed 43", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_deep_ring3_f32c_s43.yaml,
+     result: {dataset: sphere, row: hub_k4_r3_s43}}
+  - {key: mr_hub_s44, group: "Robustness batch (Huberman et al.$^\\dagger$)", label: "3-ring, $V^4$, seed 44", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_deep_ring3_f32c_s44.yaml,
+     result: {dataset: sphere, row: hub_k4_r3_s44}}
+  - {key: mr_hub_lr3e4, group: "Robustness batch (Huberman et al.$^\\dagger$)", label: "3-ring, $V^4$, lr $3{\\cdot}10^{-4}$", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_deep_ring3_f32c_lr3e4w10.yaml,
+     result: {dataset: sphere, row: hub_k4_r3_lr3e4w10}}
+  - {key: mr_hub_lr1e4, group: "Robustness batch (Huberman et al.$^\\dagger$)", label: "3-ring, $V^4$, lr $10^{-4}$", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_deep_ring3_f32c_lr1e4w10.yaml,
+     result: {dataset: sphere, row: hub_k4_r3_lr1e4w10}}
+  - {key: mr_hub_lr1e3, group: "Robustness batch (Huberman et al.$^\\dagger$)", label: "3-ring, $V^4$, lr $10^{-3}$ + warm-up", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_deep_ring3_f32c_lr1e3w10.yaml,
+     result: {dataset: sphere, row: hub_k4_r3_lr1e3w10}}
+  - {key: mr_hub_uni_noes, group: "Robustness batch (Huberman et al.$^\\dagger$)", label: "3-ring, uniform, no early stopping", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_uniform_deep_ring3_f32c_noes.yaml,
+     result: {dataset: sphere, row: hub_uni_r3_noes}}
+  - {key: tl_ours, group: "TOSCA$^*$ log ladder", label: "Ours, $V^4$", report_only: true, data_tex: "TOSCA$^*$ log ladder",
+     train_config: models/configs/tosca/mesh_multilevel_log_v2/combined_tosca_log_v2_k4_geo_ring4.yaml,
+     result: {dataset: tosca_log, row: ours}}
+  - {key: tl_hub, group: "TOSCA$^*$ log ladder", label: "Huberman et al.$^\\dagger$ 3-ring, $V^4$", report_only: true, data_tex: "TOSCA$^*$ log ladder",
+     train_config: models/configs/tosca/mesh_multilevel_log_v2/combined_tosca_log_v2_k4_deep_ring3_f32c.yaml,
+     result: {dataset: tosca_log, row: hub}}
+  - {key: sl_ours, group: "SMAL log ladder", label: "Ours, $V^4$", report_only: true, data_tex: "SMAL log ladder",
+     train_config: models/configs/smal_r/mesh_multilevel_log_v2/combined_smal_log_v2_k4_geo_ring4.yaml,
+     result: {dataset: smal_log, row: ours}}
+  - {key: sl_hub, group: "SMAL log ladder", label: "Huberman et al.$^\\dagger$ 3-ring, $V^4$", report_only: true, data_tex: "SMAL log ladder",
+     train_config: models/configs/smal_r/mesh_multilevel_log_v2/combined_smal_log_v2_k4_deep_ring3_f32c.yaml,
+     result: {dataset: smal_log, row: hub}}
+  - {key: hb_k4_hemb, group: "Below-range study (ours, log ladder)", label: "E1: $V^4$, $h$-embedding", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log_haber/combined_sphere_iso_log_mm_80_k4_hfmm_hemb_ring4.yaml,
+     result_eval_dir: sphere/mesh_multilevel_iso_log_haber/sphere_iso_log_mm_80_k4_hfmm_hemb_ring4, result_mesh_root: mesh_multilevel_iso_log}
+  - {key: hb_k4_hlin, group: "Below-range study (ours, log ladder)", label: "E1L: $V^4$, linear-$h$ embedding", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log_haber/combined_sphere_iso_log_mm_80_k4_hfmm_hlin_ring4.yaml,
+     result_eval_dir: sphere/mesh_multilevel_iso_log_haber/sphere_iso_log_mm_80_k4_hfmm_hlin_ring4, result_mesh_root: mesh_multilevel_iso_log}
+  - {key: hb_k4_hemb_ft, group: "Below-range study (ours, log ladder)", label: "E1ft: $V^4$, $h$-embedding, fine-tune", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log_haber/combined_sphere_iso_log_mm_80_k4_hfmm_hemb_ft_ring4.yaml,
+     result_eval_dir: sphere/mesh_multilevel_iso_log_haber/sphere_iso_log_mm_80_k4_hfmm_hemb_ft_ring4, result_mesh_root: mesh_multilevel_iso_log}
+  - {key: hb_k4_corr, group: "Below-range study (ours, log ladder)", label: "E2: $V^4$, correction", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log_haber/combined_sphere_iso_log_mm_80_k4_hfmm_corr_ring4.yaml,
+     result_eval_dir: sphere/mesh_multilevel_iso_log_haber/sphere_iso_log_mm_80_k4_hfmm_corr_ring4, result_mesh_root: mesh_multilevel_iso_log}
+  - {key: hb_k4_corr_hemb, group: "Below-range study (ours, log ladder)", label: "E3: $V^4$, correction + $h$-embedding", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log_haber/combined_sphere_iso_log_mm_80_k4_hfmm_corr_hemb_ring4.yaml,
+     result_eval_dir: sphere/mesh_multilevel_iso_log_haber/sphere_iso_log_mm_80_k4_hfmm_corr_hemb_ring4, result_mesh_root: mesh_multilevel_iso_log}
+  - {key: hb_uni_hemb, group: "Below-range study (ours, log ladder)", label: "E1: uniform, $h$-embedding", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log_haber/combined_sphere_iso_log_mm_80_uniform_hfmm_hemb_ring4.yaml,
+     result_eval_dir: sphere/mesh_multilevel_iso_log_haber/sphere_iso_log_mm_80_uniform_hfmm_hemb_ring4, result_mesh_root: mesh_multilevel_iso_log}
+  - {key: hb_uni_hemb_ft, group: "Below-range study (ours, log ladder)", label: "E1ft: uniform, $h$-embedding, fine-tune", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log_haber/combined_sphere_iso_log_mm_80_uniform_hfmm_hemb_ft_ring4.yaml,
+     result_eval_dir: sphere/mesh_multilevel_iso_log_haber/sphere_iso_log_mm_80_uniform_hfmm_hemb_ft_ring4, result_mesh_root: mesh_multilevel_iso_log}
+  - {key: hb_uni_corr, group: "Below-range study (ours, log ladder)", label: "E2: uniform, correction", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log_haber/combined_sphere_iso_log_mm_80_uniform_hfmm_corr_ring4.yaml,
+     result_eval_dir: sphere/mesh_multilevel_iso_log_haber/sphere_iso_log_mm_80_uniform_hfmm_corr_ring4, result_mesh_root: mesh_multilevel_iso_log}
+  - {key: hb_uni_corr_hemb, group: "Below-range study (ours, log ladder)", label: "E3: uniform, correction + $h$-embedding", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log_haber/combined_sphere_iso_log_mm_80_uniform_hfmm_corr_hemb_ring4.yaml,
+     result_eval_dir: sphere/mesh_multilevel_iso_log_haber/sphere_iso_log_mm_80_uniform_hfmm_corr_hemb_ring4, result_mesh_root: mesh_multilevel_iso_log}
+  - {key: hb_ft32, group: "Below-range study (ours, log ladder)", label: "$V^4$ model, 10 more epochs, float32 network", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log_haber/combined_sphere_iso_log_mm_80_k4_ft32_ring4.yaml,
+     result_eval_dir: sphere/mesh_multilevel_iso_log_haber/sphere_iso_log_mm_80_k4_ft32_ring4, result_mesh_root: mesh_multilevel_iso_log}
+  - {key: hb_ft64, group: "Below-range study (ours, log ladder)", label: "$V^4$ model, 10 more epochs, float64 network", report_only: true,
+     train_config: models/configs/sphere/mesh_multilevel_iso_log_haber/combined_sphere_iso_log_mm_80_k4_ft64_ring4.yaml,
+     result_eval_dir: sphere/mesh_multilevel_iso_log_haber/sphere_iso_log_mm_80_k4_ft64_ring4, result_mesh_root: mesh_multilevel_iso_log}

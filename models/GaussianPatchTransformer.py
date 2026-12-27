@@ -89,9 +89,23 @@ class GaussianPatchTransformer(nn.Module):
         geo_pe_scale_learnable: bool = False,
         h_embedding: str = "none",
         formulation: str = "full",
+        uc_bound: Optional[float] = None,
     ):
         """
         Initialize GaussianPatchTransformer.
+
+        ``uc_bound`` / ``formulation: additive_factorization`` (opt-in, 2026-12-17,
+        plan_experiment_run_E1_E3; absent ⇒ unchanged):
+          uc_bound: C > 0, only with ``fmm_correction`` — the correction is bounded
+              smoothly, u_C = C * tanh(raw / C), so |u_C| < C and the prediction
+              stays within C*h of u_FMM (first order guaranteed). u_C is
+              dimensionless ((u - u_FMM) / h), the same in every normalization frame.
+          formulation "additive_factorization": u = |x - x0| + u1 with x0 the
+              source. Needs the 'src_euclid' attribute (e(neighbour) - e(target), e =
+              Euclidean distance to the source). The encoder receives u1 of the
+              VISITED neighbours, shifted so that their minimum is 0 (as u is
+              shifted in the full formulation); the head predicts u1 of the target in
+              that frame (signed, no Softplus) and the Euclidean term is added back.
 
         ``h_embedding`` / ``formulation`` (opt-in, 2026-12-01,
         plan_haber_h_embedding_correction; absent ⇒ unchanged):
@@ -215,8 +229,19 @@ class GaussianPatchTransformer(nn.Module):
         # ── h-embedding / correction formulation (opt-in, 2026-12-01) ──────────
         if h_embedding not in ("none", "sinusoidal_log", "linear"):
             raise ValueError(f"h_embedding must be none|sinusoidal_log|linear, got '{h_embedding}'")
-        if formulation not in ("full", "fmm_correction"):
-            raise ValueError(f"formulation must be full|fmm_correction, got '{formulation}'")
+        if formulation not in ("full", "fmm_correction", "additive_factorization"):
+            raise ValueError("formulation must be full|fmm_correction|additive_factorization, "
+                             f"got '{formulation}'")
+        if uc_bound is not None:
+            if formulation != "fmm_correction":
+                raise ValueError("uc_bound is only defined for formulation='fmm_correction'")
+            uc_bound = float(uc_bound)
+            if not uc_bound > 0.0:
+                raise ValueError(f"uc_bound must be > 0, got {uc_bound}")
+        self.uc_bound = uc_bound
+        if formulation == "additive_factorization" and "src_euclid" not in attributes:
+            raise ValueError("formulation='additive_factorization' requires the "
+                             "'src_euclid' attribute")
         self.h_embedding = h_embedding
         self.formulation = formulation
         self.h_override = None   # inference control: freeze the embedded h (float) or None
@@ -245,6 +270,9 @@ class GaussianPatchTransformer(nn.Module):
             self._pt_h_local = _all_idx["h_local"][0] if "h_local" in _all_idx else None
             self._pt_h_rel = _all_idx["h_rel"][0] if "h_rel" in _all_idx else None
             self._pt_fmm = _all_idx["fmm"][0] if "fmm" in _all_idx else None
+            # same offset in a neighbour entry and in the point features
+            self._src_euclid_col = (_all_idx["src_euclid"][0]
+                                    if "src_euclid" in _all_idx else None)
             if formulation == "fmm_correction":
                 encoder_attributes = encoder_attributes + ["fmm", "fmm_err"]
 
@@ -412,10 +440,12 @@ class GaussianPatchTransformer(nn.Module):
             nn.Linear(128, 1),
             nn.Softplus()  # Geodesic distance is strictly non-negative; Softplus is smooth and bounded below by 0
         )
-        if self.formulation == "fmm_correction":
+        if self.formulation in ("fmm_correction", "additive_factorization"):
             # The head outputs the correction u_C, which is signed (FMM over-estimates,
             # so u_C < 0 on the spheres): no Softplus. Softplus has no parameters, so
             # the state-dict layout is the same in both formulations.
+            # additive_factorization: the head outputs u1(target) - min u1(visited),
+            # which has no sign in general: no Softplus either.
             self.prediction_head = nn.Sequential(*list(self.prediction_head.children())[:-1])
 
         self.h_embed = (MeshSizeEmbedding(embed_dim, mode=h_embedding)
@@ -613,6 +643,7 @@ class GaussianPatchTransformer(nn.Module):
         # (it informs ordering + positional encoding only — Q46). This keeps the
         # ring4 'none'-PE ablation on the same geodesic-culled data clean.
         geo_center_vals = None
+        af_offset = None
         if self._haber_cols:
             # Opt-in aux columns (fmm / h_local / h_rel): build the encoder input by
             # explicit column selection (2026-12-01, plan_haber_h_embedding_correction).
@@ -633,6 +664,20 @@ class GaussianPatchTransformer(nn.Module):
                 err = torch.where(sorted_valid_mask.unsqueeze(-1), geo - fmm_n,
                                   torch.zeros_like(geo))
                 cols += [fmm_n, err]
+            if self.formulation == "additive_factorization":
+                # u = |x - x0| + u1. 'src_euclid' holds e(neighbour) - e(target), so
+                # w = u - src_euclid = u1(neighbour) + e(target) (the label frame's
+                # shift included). Shift by the minimum over the VISITED neighbours:
+                # the encoder then sees u1 with its smallest value at 0 — the frame
+                # the full formulation uses for u — and e(target) leaves the inputs.
+                e_n = full[:, :, self._src_euclid_col:self._src_euclid_col + 1]
+                _vm = sorted_valid_mask.unsqueeze(-1)
+                w = geo - e_n
+                w_min = torch.where(_vm, w, torch.full_like(w, float("inf"))).amin(dim=1)
+                w_min = torch.where(torch.isfinite(w_min), w_min, torch.zeros_like(w_min))
+                af_offset = w_min                          # (B, 1): added back below
+                # neighbours without a value keep the mask constant (they are masked)
+                geo = torch.where(_vm, w - w_min.unsqueeze(1), geo)
             cols.append(geo)
             sorted_neighbors = torch.cat(cols, dim=2)
         elif "geodesic_center" in self.geo_center_indices:
@@ -841,13 +886,26 @@ class GaussianPatchTransformer(nn.Module):
             # u = u_FMM + h * u_C, in the normalized label frame: the point's 'fmm'
             # value is u_FMM(target) and its 'h_rel' value is h in label units.
             u_c = prediction
+            if self.uc_bound is not None:
+                # smooth bound |u_C| < C (C dimensionless: u_C = (u - u_FMM) / h)
+                u_c = self.uc_bound * torch.tanh(u_c / self.uc_bound)
             prediction = (point_features[:, self._pt_fmm:self._pt_fmm + 1]
                           + point_features[:, self._pt_h_rel:self._pt_h_rel + 1] * u_c)
+        u_1 = None
+        if self.formulation == "additive_factorization":
+            # head output = u1(target) - min u1(visited); adding the offset back
+            # restores u1(target) + e(target) in the label frame, i.e. u. The
+            # point's own 'src_euclid' value (0 by construction) is added so that
+            # the result is right for any common shift of the column.
+            u_1 = prediction
+            prediction = (u_1 + af_offset
+                          + point_features[:, self._src_euclid_col:self._src_euclid_col + 1])
         
         if return_embeddings:
             return {
                 'prediction': prediction,
                 'u_c': u_c,
+                'u_1': u_1,
                 'neighbor_tokens': neighbor_tokens,
                 'point_token': point_token.squeeze(1) if self.use_point_token else None,
                 'cls_output': cls_output,
@@ -2134,7 +2192,8 @@ def create_gaussian_patch_transformer(
         'geo_pe_scale': 1.0,        # numeric multiplier on the geodesic_center PE input
         'geo_pe_scale_learnable': False,  # softplus-positive learnable scale (init = geo_pe_scale)
         'h_embedding': 'none',            # none | sinusoidal_log | linear (needs the 'h_local' attribute)
-        'formulation': 'full',            # full | fmm_correction (needs the 'fmm' + 'h_rel' attributes)
+        'formulation': 'full',            # full | fmm_correction (needs 'fmm' + 'h_rel') | additive_factorization (needs 'src_euclid')
+        'uc_bound': None,                 # C > 0: u_C = C*tanh(raw/C) in fmm_correction (None = unbounded)
         # 'architecture': 'transformer' | 'deep_solver' (absent ⇒ transformer; routed below)
         # 'solver_*': DeepAccurateSolver knobs, ignored by the transformer family
     }

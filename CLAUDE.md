@@ -140,11 +140,87 @@ doubling, +-2%, **NOT nested**); every vertex lies on the unit sphere to <1e-12
   assumptions, common ε, joint fits, sub-ranges, forecasts for float16/float64 and planned
   ladders). Result: common ε = 6.7e-7; a shared floor term fits both ladders (s ∈ [½, 1]);
   NOT yet shown that the floor is round-off (the network was float32 in every run).
+- **Experiment plan E1–E3 — `geodesic-experiment-run` skill (2026-12-17 → 21, DONE):** the
+  experiments of `experiment_plan.tex` (edited by the user in the paper repository; never by
+  tools) are run from ONE registry, `scripts/sphere_mesh/iso_log/experiment_plan.yaml`
+  (models, evaluation sets, items, GPU host slots), by
+  `python ~/.claude/skills/geodesic-experiment-run/scripts/exp_run.py --stage status|prepare|launch|monitor|collect [--only E2,E3] [--dry_run] [--relaunch]`.
+  Results → `report_presentation/experiments_E1_E3_2026-12/` (`results.json`, figures, generated
+  tables + macros, two notes); checkpoints / eval trees under `…/mesh_multilevel_iso_log_plan/`.
+  **Findings:** below the trained range the main V⁴ model stops converging (order 0.07 ± 0.07 to
+  h_min/16); the signed error is c(h) + a·d with a → −9.2e-6. Of five new trainings only **E2c
+  (uniform data, loss weight h⁻⁴)** is worth keeping: 2.06e-5 at h_min (main 1.41e-5), 1.22e-5 at
+  h_min/8, order 2.25 ± 0.04 over all 24 levels. A 1 % floor (E2a), the h embedding (E2b), a
+  bounded FMM correction (E3a) and the additive factorisation u = |x−x₀| + u₁ (E3b: accurate per
+  update, unstable in propagation) are all worse. Four of the five trainings were resumed after
+  preemption (schedule rebuilt). Record: `plans/report_experiment_run_E1_E3_2026-12-17.md`;
+  scripts + new config keys: `scripts/sphere_mesh/iso_log/plan/README.md`; supervisor report
+  Section 6.4 (18 Dec) and 6.5 (21 Dec). **User rule (2026-12-21):** new results go into the
+  supervisor report with a dated remark of what changed (`\upd…` macros, `% [updated DD.MM]`).
+- **Why the h embedding fails below the trained range (2026-12-22, diagnosis; no training):** on
+  unit spheres the embedded `h_local` equals mesh size × curvature, so the network takes a term
+  ∝ h² (the curvature term) from the embedding instead of from the patch. Evidence: with h frozen
+  at h_min the slope of the signed error is `A·(1 − (h/h_min)²)` in five models (E1 and E1L share
+  A = 1.66e-4 = 0.077·h_min²); inside the range one update of E1 changes by
+  `0.278·(h_fed² − h²)·h`; **radius test** — E1 on the h_min spheres with
+  `--h_override 0.0658 --out_suffix _sqrt2` (= √2·h_min, a trained value) gives slope 1.68e-4
+  (predicted 1.66e-4) and an error 18× the model's own. Below h_min nothing constrains the term
+  (E1 turns round, E1ft falls ∝ ln h, E1L ends below zero). NOT the cause: the zero last layer,
+  the vector's scale, the injection point. Side defect: `GaussianPatchTransformer._init_weights`
+  re-initializes the embedding's first layer (std 0.02) and the wavelengths 12–96 exceed the span
+  of ln h, so e(h) is one direction, affine in ln h. **Consequence:** absolute h is not a variable
+  of the scale-normalized local problem — an h input in mesh units learns the training radius;
+  use dimensionless inputs (ratios to the mean edge length). Untested: the same model with the
+  embedded h multiplied by a random factor per example. Scripts:
+  `scripts/sphere_mesh/iso_log/analysis/hemb_{inspect_weights,signed_profile,fed_h_response,report_numbers}.py`
+  (the last writes `analysis/numbers_hemb.tex` + two tables of the report) and
+  `scripts/sphere_mesh/iso_log/haber/fmm_below_range.py` (FMM on the 31 resolutions of the
+  report's Figure 6, from the evaluations' source; V = 1,740,800 needs ~10 GB — run it with
+  `srun --mem=64G`, not on the login node). Supervisor report Section 6.3, point 5 (22 Dec).
 - Plan/report: `plans/{plan,report}_sphere_mesh_track_2026-07-16.md`,
   `plans/plan_sphere_patches_2026-07-17.md`,
   `plans/{plan,report}_sphere_iso_track_2026-07-25.md`,
   `plans/plan_sphere_iso_f64_k4_2026-07-31.md`,
   `plans/plan_sphere_iso_log16_2026-08-04.md`
+
+## Real-shape Mesh-Vertex Tracks: SMAL_r and FAUST_r (both DONE) — 2026-12-23 / 25
+
+Datasets "exactly like `tosca_log_v2`" for experiment E5 (Appendix F of the experiment plan): low-resolution
+meshes (SMAL_r 49 animals of 8 species, FAUST_r 100 humans; from the URSSM bundle, research licences) →
+butterfly ×4 + CGAL isotropic remesh to a ~2 M-vertex **level 0** → halving ladder (3 extra levels
+1.74 M / 870 k / 435 k, then 217,600 … 3,400) → 64 FPS sources → exact VTP distances on level 0
+(source-parallel chunks) → index transfer → **16-level log ladder 217,600 → 850** (TOSCA targets).
+Shape names `smal<species><n>` / `faust<n>`; splits SMAL_r 29 train / 20 held-out (cougar, hippo, horse),
+FAUST_r 80 / 20.
+
+- **Status:** SMAL_r **49/49 built and validated** (2026-12-23; 5 shapes carry one shortcut edge on an
+  unused extra level, recorded in `_status/<shape>.json`; 2 log ladders have one retried level off the
+  target count, as TOSCA centaur5 / michael12). FAUST_r **100/100 built and validated** (2026-12-25; 0 defect
+  levels; faust22 log level 13 = 2,500 vertices instead of 2,577, a retried level); its v2 root (147 GB) is on
+  the netapp share behind the same kind of symlink, its log ladder (19 GB) in home. Fresh `validate_l0_v2`
+  200/200 ALL PASS + integrity sweep CLEAN 100/100 (`TrainData/FAUST_r/_validation/`).
+- **Figure-5 replication on SMAL_r (2026-12-23 → 25, DONE):** dataset `smal_log_v2_k4` = the `tosca_log_v2_k4`
+  recipe on the 29 training shapes (caps 103/166 → 39/67; patches on the netapp share behind
+  `TrainData/datasets/gaussian_patches/smal_log_v2_k4`); ours (2-layer ring 4) and Huberman (ring 3) trained with
+  the TOSCA hyper-parameters, checkpoints `checkpoints/smal_r/mesh_multilevel_log_v2/smal_log_v2_k4_{geo_ring4,deep_ring3_f32c}/`
+  (kept for E5 transfer). On the 20 held-out shapes of three UNSEEN species ours is 1.35–2.3× below Huberman at all 16
+  levels and below the exact polyhedral distances on 14/16; orders 1.80 ± 0.05 vs 1.64 ± 0.05. Supervisor report
+  Section `sec:upd-smal` (`\upde`, 25 Dec), registry rows `sl_ours`/`sl_hub`. Generators, chain, watchdog:
+  `scripts/real_shapes/log_v2_experiment/` (`--dataset SMAL_r|FAUST_r`; FAUST_r not run). Record:
+  `plans/report_smal_log_v2_fig5_2026-12-23.md`.
+- **Data:** `TrainData/SMAL_r/mesh_multilevel_log_v2/<shape>/level_<1..16>_v<count>/` (home, 9 GB;
+  `level_0_v*` is a symlink into the v2 root) and
+  `TrainData/SMAL_r/mesh_multilevel_subset_cascade_ladder_rf_v2/` — a **symlink to
+  `/mnt/gipnetapp_public/rotem.shezaf/TrainData/SMAL_r/...`** (71 GB; the home quota killed the first
+  build; the netapp share is mounted on every gipdeep node, 450–600 MB/s, but has NO symlinks, so only
+  the big root lives there). Inputs `TrainData/<D>/processed/`, `shapes.txt`, `splits/`.
+- **Scripts:** `scripts/real_shapes/` (README there): `run_all.sh` (three phases in tmux,
+  `DATASETS=SMAL_r`), `run_pipeline.sh` / `run_shape.sh` (resumable, one srun per shape), `gate.py`,
+  `check_parts.py` (**run before any resume** — a quota failure leaves TRUNCATED part files and 0-byte
+  JSONs, not missing ones), `aggregate_status.py`, `revalidate_all.sh` (big-memory nodes only: the v2
+  validator holds ~13 GB and was OOM-killed on gipdeep6), `integrity_sweep.py`. Level-0 / ladder /
+  VTP / log-ladder code is the TOSCA v2 code (`scripts/tosca/subdivide_mesh/`).
+- Plan / report: `plans/plan_faust_smal_log_v2_2026-12-20.md`, `plans/report_faust_smal_log_v2_2026-12-20.md`.
 
 ## Full Pipeline (End-to-End)
 
@@ -202,6 +278,8 @@ All large data lives outside the repo:
 - **Cluster**: University HPC (`gipdeep` nodes). Check available nodes: `snode`
 - **GPU quota**: the account QOS is `fourgpu` — at most **4 GPUs allocated at once** (extra jobs pend with `QOSMaxGRESPerUser`). Share a GPU between several small jobs inside one allocation instead of one `srun` per job (see scripts/CLAUDE.md).
 - **Preemption**: jobs in the default `all` partition can be preempted by the node owners' higher-priority partitions (`preempt/partition_prio`); interactive `srun --pty` jobs are killed, not requeued. Long runs need a watchdog / restart path (see scripts/CLAUDE.md).
+- **Home quota**: the home directory has a per-user quota and no tool to read it; when it fills, every job dies with `Errno 122 Disk quota exceeded` (2026-12-20). Progress-bar logs are the cheap space to free. Do not test head-room with multi-GB files while jobs run (see scripts/CLAUDE.md).
+- **Node choice (user, 2026-12-18)**: take the free GPU on the highest-numbered gipdeep node; use the 4-GPU quota before sharing a GPU. gipdeep14 is not in partition `all`.
 - **Conda env**: `geo_splat` (activate before any Python/bash scripts)
 - **Primary GPU node for benchmarks**: `gipdeep10` / `gipdeep12`
 - **SLURM session pattern**: most scripts accept `--node`, `--gpus`, `--cpus`, `--time`, `--dry_run`
@@ -262,6 +340,8 @@ Always ask questions using clickable checkboxes/interactive options, even for si
 | `TrainData/Sphere/mesh_multilevel_iso_log` + `DataSets/configs/sphere/mesh_multilevel_iso_log_{uniform,k1,k2,k4}/` + `models/configs/sphere/mesh_multilevel_iso_log/` + `scripts/sphere_mesh/iso_log/` | **Active** - `sphere_iso_log` (2026-08-05): allocation-power study on a 16-level LOG ladder (6800→14, ratio 1.51, 100 spheres, dvert f64 at build, 1600/1600 gates PASS); caps re-derived 22/44/72 saved / 17/35/60 model; 4 datasets ∝V⁰/V¹/V²/V⁴ (8M/ring, num_sources 1, f64; validate + proportionality PASS ×4); 4 2-layer ring4 f32c trainings launched on gipdeep13. See `plans/plan_sphere_iso_log16_2026-08-04.md` |
 | `models/deep_accurate_solver.py` + `model.architecture: deep_solver` + `models/configs/sphere/mesh_multilevel_iso_log/*_deep_ring4[_f32c].yaml` + `scripts/sphere_mesh/iso_log/eval/` | **Active** — `DeepAccurateSolver` (2026-09-18): replication of the Huberman/Bracha/Kimmel local solver (arXiv:2602.22275v1 Fig. 3 — residual point-MLP → max pool → MLP head, Table-4 presets) selectable next to the transformer everywhere (trainer, ModelHandler, FM, both eval CLIs); 8 iso_log configs (f64 + f32c × 4 variants) PREPARED, not launched; `run_eval_propagation.py --no_floor` = paper Algorithm 1. See `plans/{plan,report}_deep_accurate_solver_2026-09-18.md` |
 | `scripts/sphere_mesh/iso_log/{tables,sweep,analysis,report}/` + `EXPERIMENTS.md` + `report_presentation/{icml_tables,experiments_report_2026-11-24}/` + `train/train_and_eval_chain.sh` + `eval/eval_checkpoint_fleet.py` | **Active** — sphere ICML experiments (2026-11-16 → 24, runs DONE): generated tables, Huberman baseline (ring 3/4 × allocations, floors + `--no_floor`), W&B dataset-size sweep `ugef7aja`, verified model table (`tables/collect_models.py`), precision-limit check (`analysis/precision_limit.py`), supervisor report PDF (`report/build_experiments_report.py`). Next round: `plans/handoff_sphere_next_round_2026-11-24.md` |
+| `geodesic-experiment-run` skill + `scripts/sphere_mesh/iso_log/experiment_plan.yaml` + `scripts/sphere_mesh/iso_log/plan/` + `report_presentation/experiments_E1_E3_2026-12/` | **Active** — experiment plan runner (2026-12-17): registry of E1–E6, shared 1-GPU hosts within the 4-GPU limit, launch / monitor / relaunch after preemption / collect. E1–E3 DONE 2026-12-21 (`plans/report_experiment_run_E1_E3_2026-12-17.md`); E4–E6 are in the registry, not run |
+| `scripts/real_shapes/` + `TrainData/{SMAL_r,FAUST_r}/` (log_v2 in home + v2 root on netapp) | **Active** — SMAL_r (2026-12-23, 49/49) and FAUST_r (2026-12-25, 100/100) mesh-vertex datasets like `tosca_log_v2`, validated; `log_v2_experiment/` = Figure-5 replication on SMAL_r (DONE 2026-12-25). See the "Real-shape Mesh-Vertex Tracks" section |
 | `models/configs/new_data_4_sources/` | **Active** — current primary experiment |
 | `models/configs/new_data_4_sources_uniform/` | **Active** — compared vs above |
 | `models/configs/combined_polynomial_ring3.yaml` | **Active** — main combined config |

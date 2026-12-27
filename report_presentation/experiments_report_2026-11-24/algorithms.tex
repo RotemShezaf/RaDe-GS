@@ -1,0 +1,533 @@
+% Pseudocode of the local solver, of its variant with an embedding of h, and of the
+% distance-updating scheme. Written 21 December 2026, by hand, from the code (not from the article):
+%   models/GaussianPatchTransformer.py, models/utils.py (GeodesicScalarEncoding, MeshSizeEmbedding),
+%   models/train_gaussian_patch_transformer.py, models/loss_weight_utils.py,
+%   DataSets/utils/training_patches_helpers.py (create_train_example, normalize_neighborhood),
+%   DataSets/gaussian_dataset.py (Stage-2 normalization), DataSets/data_transformation.py
+%   (GaussianPatchCanonicalRotate, SparseContextDropout), geodesic_propagation/input_builder.py,
+%   geodesic_propagation/fast_marching.py (propagate_batch), geodesic_propagation/run_eval_propagation.py,
+%   and the configs of the main model and of the h-embedding runs:
+%   models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_geo_ring4.yaml,
+%   models/configs/sphere/mesh_multilevel_iso_log_haber/*_hemb*.yaml,
+%   models/configs/sphere/mesh_multilevel_iso_log_plan/*_k4f1_hfmm_hemb_ring4.yaml.
+% [updated 22.12] Checked line by line against the code, the configurations and the launch scripts
+%   of the runs (eval_checkpoint_fleet.py, run_diagnostics.sh, make_floor_rowlists.py,
+%   compute_proportional_iters.py) and corrected. Corrected text is in violet (\fix) and every
+%   changed place carries the comment % [updated 22.12]. Changed: (P1) which tokens the network
+%   receives; (P3) the scale s; (P4) the vertices of the rotation centroid; the place of the factor
+%   72 (Eqs. patch, tokens); the head H; the building of the examples in Algorithms 1 and 3; the
+%   warm-up; E1ft; E2(a); how the E2(b) floor was built; the empty-K branch and the floors of
+%   Algorithms 2 and 4; the initialization of Algorithm 5 (the Euclidean start is overwritten
+%   before the loop); the batches; the one-step test; notes 1 and 3; the 21-December plan paragraph.
+% Stands alone: no \input. Compile with tectonic (conda env `tectonic`) or pdfLaTeX.
+% Uses the packages algorithm + algorithmic, as the ICML template does, so that an algorithm can be
+% copied into icml2027_paper.tex unchanged.
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{algorithm}
+\usepackage[noend]{algorithmic}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+\usepackage{placeins}
+\setlist{leftmargin=*,itemsep=2pt,topsep=3pt}
+
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+\renewcommand{\algorithmiccomment}[1]{\hfill{\small\color{black!60}$\triangleright$~#1}}
+% lines of Algorithms 3 and 4 that differ from Algorithms 1 and 2
+\definecolor{newline}{RGB}{0,80,170}
+\newcommand{\nw}[1]{{\color{newline}#1}}
+% [updated 22.12] text corrected after the check against the code of 22 December
+\definecolor{fixline}{RGB}{125,30,140}
+\newcommand{\fix}[1]{{\color{fixline}#1}}
+
+\newcommand{\RR}{\mathbb{R}}
+\newcommand{\Vis}{\mathcal{A}}          % Visited (accepted)
+\newcommand{\Wf}{\mathcal{W}}           % Wavefront
+\newcommand{\Nr}[1]{\mathcal{N}_{#1}}   % r-ring
+\newcommand{\Patch}{\textsc{Patch}}
+\newcommand{\Update}{\textsc{LocalUpdate}}
+\newcommand{\UpdateH}{\textsc{LocalUpdate-}h}
+\newcommand{\softplus}{\operatorname{softplus}}
+\newcommand{\LN}{\operatorname{LN}}
+
+\title{The local solver in pseudocode:\\ training, inference, the embedding of $h$,\\ and the distance-updating scheme}
+\author{Rotem Shezaf}
+\date{21 December 2026; corrected 22 December 2026}
+
+\begin{document}
+\maketitle
+
+\noindent This note gives five algorithms. Algorithms~\ref{alg:train} and~\ref{alg:infer} train
+the local solver and use it for one update. Algorithms~\ref{alg:train-h} and~\ref{alg:infer-h}
+do the same for the variant that receives the mesh size $h$ through an embedding, in the way a
+diffusion U-Net receives its time step. Algorithm~\ref{alg:marching} is the distance-updating
+scheme (Algorithm~1 of the article and of the report), which calls the local update. Every
+algorithm describes what the code does, with the settings of the runs in the report. Lines of
+Algorithms~\ref{alg:train-h} and~\ref{alg:infer-h} that differ from Algorithms~\ref{alg:train}
+and~\ref{alg:infer} are in \nw{blue}. Section~\ref{sec:notes} lists the places where the code
+and the text of the article differ.
+
+% [updated 22.12]
+\paragraph{Update, 22 December.} \fix{The note was checked line by line against the code, the
+configurations and the launch scripts of the runs, and corrected where it differed; corrected
+text is in this colour. What changed: which tokens the network receives (P1); the scale $s$
+(P3), which is not the largest distance from $p$; the rotation (P4), whose centroid uses the valid
+tokens only; where the factor $72$ is applied; the layers of the head; how the examples are built
+(a fixed number of draws per sphere and level, with sources among the stored ones, and no
+examples on levels 7--16 for $k=4$); the warm-up; the learning rate of E1ft; E2(a), which was
+missing; how the floor of E2(b) was built; the branch for an empty $K$ and the use of the floors
+in Algorithms~\ref{alg:infer} and~\ref{alg:infer-h}; the start of Algorithm~\ref{alg:marching},
+where the Euclidean values of the 1-ring are replaced by the network before the first vertex is
+accepted; the size of the batches; the one-step test; notes 1 and 3 of
+Section~\ref{sec:notes}; and the paragraph on the plan of 21 December. No number of the reports
+changes.}
+
+% ════════════════════════════════════════════════════════════════════════════
+\section{Setting and notation}
+\label{sec:notation}
+
+\paragraph{Meshes and distances.} A mesh has vertices $x_1,\dots,x_V\in\RR^{3}$ and mean edge
+length $\bar h$. The training ladder has $L=16$ levels; level $\ell$ has $V_\ell$ vertices
+($6800$ down to $14$) and mean edge length $h_\ell$ ($0.0465$ up to $0.985$). Spheres $0$--$79$
+are used for training, spheres $80$--$99$ only for evaluation. $u(x)$ is the true distance from
+the source $x_0$ (on the unit sphere, $u(x)=\arccos\langle x,x_0\rangle$), and $\hat u$ the
+computed one. $\Nr{r}(p)$ is the set of vertices at most $r$ edges from $p$, without $p$; the
+solver uses $r=4$. $d_p(q)$ is the exact polyhedral distance from $p$ to $q$ on the mesh,
+computed by MMP on the neighbourhood of $p$. $h_p$ is the mean length of the edges incident to
+$p$, in the units of the mesh.
+
+\paragraph{The patch.} For a vertex $p$, values $v$ on a set $K$ of vertices whose value is
+known, $\Patch(p;v,K)$ returns the input of the network and the two numbers that undo its
+normalization:
+\begin{enumerate}[label=(P\arabic*)]
+% [updated 22.12] (P1), (P3), (P4) and the factor 72 in (P5) corrected
+\item \fix{$q_1,\dots,q_M$, $M=60$: the vertices of $\Nr{4}(p)\cap K$, the $60$ closest to $p$ in
+  $d_p$ if there are more, followed by other rows of the stored patch, in an arbitrary order, up to
+  $60$. A stored patch holds all of $\Nr{4}(p)$ ($53$ to $69$ vertices on this ladder), padded to
+  $72$ rows with copies of randomly chosen rows whose value is masked; such copies take on average
+  about $10$ of the $60$ places.}
+\item Valid tokens: $m_j=\mathbb 1[q_j\in K]$ \fix{(a padding copy is never valid)}.
+\item Shift and scale: $u_{\min}=\min_{q\in\Nr{4}(p)\cap K}v(q)$ \fix{(taken on the stored patch,
+  before dropout and the reduction to $60$)} and
+  \fix{\[
+  s=\max\Bigl\{\max_{j:\,m_j=1}\bigl\|x_j-p-c\bigr\|,\ \|c\|\Bigr\},\qquad
+  c=\frac1M\sum_{j=1}^{M}(x_j-p),
+  \]
+  where $c$ is the mean over all $M$ tokens, valid, invalid and padding copies alike, and the inner
+  maximum is over the valid tokens after dropout. The coordinates stay centred at $p$; $c$ enters
+  only $s$. On the patches of the ladder $s$ is $0.61$ to $1.05$ times $\max_j\|x_j-p\|$.}
+\item Rotation: $R$ is the rotation that takes the centroid of \fix{the valid tokens,
+  $\{x_j-p\}_{j:\,m_j=1}$ (after dropout),} to the direction of the $y$ axis.
+\item Tokens and encoding distances:
+  \begin{equation}
+  t_j=\Bigl(\tfrac{R(x_j-p)}{s},\;\tilde u_j\Bigr)\in\RR^{4},\qquad
+  \tilde u_j=\begin{cases}(v(q_j)-u_{\min})/s,& m_j=1,\\ \kappa=-10,& m_j=0,\end{cases}\qquad
+  \tilde d_j=\fix{c_{\mathrm{geo}}}\,\frac{d_p(q_j)}{s}.
+  \label{eq:patch}
+  \end{equation}
+  \fix{The factor $c_{\mathrm{geo}}=72$, the number of rows of a stored patch, is applied to the
+  distance column in the data, in float64, not in the network.}
+\end{enumerate}
+$\Patch$ returns $(t,m,\tilde d;\,u_{\min},s)$. In the code the scale is applied in two stages,
+first by \fix{a length of the whole mesh (the mean over the vertices of the mean length of their
+edges; the shift by $u_{\min}$ is applied at the same stage, when the patch is stored)} and then
+by \fix{$s$ computed in those units; the second stage is scale-equivariant, so the product is
+$s$.} Training calls $\Patch$ with the true distance and $K$ the vertices \fix{not farther} from
+the source than $p$; inference calls it with the computed distance and $K$ the
+accepted vertices below a threshold (Algorithm~\ref{alg:infer}, line~2).
+
+\paragraph{The network.} $F_\theta(t,m,\tilde d)$ is a transformer encoder over the tokens with a
+class token $z_{\mathrm{cls}}$ that stands for $p$:
+\begin{align}
+a_j&=E(t_j)+P(\tilde d_j),\qquad
+P(\tilde d)=W_P\bigl[\sin(\omega_i\gamma\,\tilde d),\ \cos(\omega_i\gamma\,\tilde d)\bigr]_{i=1}^{32},
+\quad \omega_i=10000^{-(i-1)/32},
+\label{eq:tokens}\\
+Z&=\LN\bigl(\mathrm{Enc}_2\bigl([z_{\mathrm{cls}},a_1,\dots,a_M];\,m\bigr)\bigr),
+\label{eq:enc}\\
+F_\theta&=\softplus\Bigl(H\bigl[\,Z_0\,;\,\max_{j:\,m_j=1}Z_j\,\bigr]\Bigr).
+\label{eq:head}
+\end{align}
+$E$ is the token MLP ($4\to128\to256\to128$, layer normalization and GELU after the first two
+layers); $P$ is the geodesic positional encoding, \fix{$64$ sinusoids followed by a linear map
+$W_P$ ($64\to128$, with bias), with a learned} scale $\gamma=\softplus(\gamma_{\mathrm{raw}})$
+that starts at $1$ \fix{($0.984$ in the trained main model; the factor $72$ is already in
+$\tilde d$, Eq.~\eqref{eq:patch}); the class token receives no positional encoding};
+$\mathrm{Enc}_2$ is two
+pre-norm encoder layers of width $128$, $8$ heads and MLP ratio $4$, in which the class token and
+the valid tokens are the only keys; the maximum in~\eqref{eq:head} is per feature over the valid
+tokens; $H$ is an MLP $256\to256\to128\to1$ \fix{with layer normalization, GELU and dropout after
+the first two layers}. Invalid tokens \fix{and padding copies} keep their place in the input and
+enter \fix{$c$, and through it $s$, but not $R$,} attention or pooling. The model has 572{,}162
+parameters.
+% [updated 22.12] W_P, the place of the factor 72, the class token, the layers of H and the
+% role of invalid tokens corrected
+
+% ════════════════════════════════════════════════════════════════════════════
+\section{The algorithms}
+\label{sec:algs}
+
+\begin{algorithm}[H]
+\caption{Training the local solver}
+\label{alg:train}
+\begin{algorithmic}[1]
+\REQUIRE training meshes $M_{i,\ell}$ ($i=0,\dots,79$; $\ell=1,\dots,L$) with the true distance;
+  allocation exponent $k$ (main model: $k=4$); number of examples $N=8\cdot10^{6}$; loss weight
+  per level $w_\ell$ (default $1$); epochs $E=150$, batch $B=512$, learning rate
+  $\eta=1.5\cdot10^{-4}$ falling to $\eta_{\min}=5\cdot10^{-7}$, warm-up $E_w=10$ epochs, weight
+  decay $\lambda=5\cdot10^{-5}$, patience $P=30$, dropout probability $\pi=\tfrac12$
+\ENSURE weights $\theta^\ast$
+% [updated 22.12] lines 1-8 (building the examples), the warm-up, the dropout and the order of
+% validation and learning-rate step corrected
+\STATE $N_\ell\gets N\,V_\ell^{\,k}\big/\sum_{m}V_m^{\,k}$ for $\ell=1,\dots,L$
+  \COMMENT{examples, built once}
+\STATE \fix{$n_\ell\gets\operatorname{round}\bigl(N_\ell/(80\,T_\ell)\bigr)$, with
+  $T_\ell=\min(20,\,V_\ell-1)$}
+  \COMMENT{\fix{draws per sphere}}
+\FOR{$\ell=1$ \TO $L$}
+  \FOR{\fix{$i=0$ \TO $79$}}
+    \FOR{\fix{$n=1$ \TO $n_\ell$}}
+      \STATE \fix{draw a source $x_0$ among the $\min(128,V_\ell)$ stored sources of $M_{i,\ell}$}
+      \STATE draw $T_\ell$ target vertices $p\neq x_0$ of $M_{i,\ell}$ \fix{without replacement}
+      \STATE for each target, store $p$, \fix{all of $\Nr{4}(p)$ (padded to $72$ rows)} with their
+        positions, $u$ and $d_p$
+    \ENDFOR
+  \ENDFOR
+\ENDFOR
+\STATE split the examples at random into $\mathcal D_{\mathrm{train}}$ (80\%) and
+  $\mathcal D_{\mathrm{val}}$ (20\%)
+\STATE initialize $\theta$; AdamW$(\eta,\lambda)$; learning rate rises linearly \fix{from $\eta/10$
+  to $\eta$} for $E_w$ epochs, then follows a cosine to $\eta_{\min}$ \fix{over the other $E-E_w$}
+\FOR{epoch $=1$ \TO $E$}
+  \FOR{each minibatch $\{p_b\}_{b=1}^{B}\subset\mathcal D_{\mathrm{train}}$}
+    \FOR{$b=1$ \TO $B$}
+      \STATE $K_b\gets\{q\in\Nr{4}(p_b):\ u(q)\le u(p_b)\}$
+        \COMMENT{the vertices the front has passed}
+      \STATE with probability $\pi$: $r\gets\min_{q\in\Nr{1}(p_b)}u(q)$, draw
+        $\rho\sim\mathcal U[0,1]$, and remove from $K_b$ a random fraction $\rho$ of
+        $\{q\in K_b:\ u(q)>r\}$ \fix{(rounded down, keeping at least one; the removed vertices
+        stay in the patch as invalid tokens)}
+        \COMMENT{imitates incomplete fronts}
+      \STATE $(t_b,m_b,\tilde d_b;\,u_{\min,b},s_b)\gets\Patch(p_b;\,u,K_b)$
+        \COMMENT{Eq.~\eqref{eq:patch}}
+      \STATE $v_b\gets\bigl(u(p_b)-u_{\min,b}\bigr)/s_b$
+        \COMMENT{normalized target}
+    \ENDFOR
+    \STATE $\mathcal L(\theta)\gets\frac1B\sum_{b}w_{\ell(b)}\bigl(F_\theta(t_b,m_b,\tilde d_b)-v_b\bigr)^{2}$
+      \COMMENT{data and loss in float64, $F_\theta$ in float32}
+    \STATE $g\gets\nabla_\theta\mathcal L$; scale $g$ to $\|g\|\le1$; AdamW step
+  \ENDFOR
+  \STATE compute the validation MAE on $\mathcal D_{\mathrm{val}}$ \fix{(normalized units, no
+    dropout)}; advance the learning rate
+  \IF{the validation MAE is the lowest so far}
+    \STATE $\theta^\ast\gets\theta$
+  \ELSIF{it has not improved for $P$ epochs}
+    \STATE \textbf{break}
+  \ENDIF
+\ENDFOR
+\RETURN $\theta^\ast$
+\end{algorithmic}
+\end{algorithm}
+
+\noindent\emph{Variants in the report.} The four allocations use $k=0,1,2,4$ with $w_\ell=1$.
+% [updated 22.12]
+\fix{Because $n_\ell$ is rounded, $N_\ell$ holds only approximately (with $k=4$: 7{,}998{,}400
+examples, of which 6{,}462{,}400 on level 1), and with $k=4$ the levels 7--16 receive no examples
+($n_\ell=0$), with $k=2$ the levels 12--16.}
+The weighted-loss model E2(c) uses $k=0$ and $w_\ell=V_\ell^{2}\big/\overline{V^{2}}$, which is
+$\propto h_\ell^{-4}$ with mean weight $1$ over the examples; its best checkpoint is chosen by
+the weighted validation MAE.
+
+\begin{algorithm}[H]
+\caption{Inference of the local solver: one update, $\Update(p)$}
+\label{alg:infer}
+\begin{algorithmic}[1]
+\REQUIRE mesh; sources $S$; wavefront vertex $p$ and its tentative value $\hat u_p$
+  ($\infty$ if it has none); accepted set $\Vis$ with values $\hat u$; weights $\theta^\ast$;
+  \textit{floors} (on in the report, \fix{except in the runs without floors of the Huberman
+  baseline, its paper setting, and in the check of E3(a)--(b) without floors})
+% [updated 22.12] floors of the runs; the condition of line 3
+\ENSURE a new tentative value for $p$, or none
+\STATE $\tau\gets\hat u_p$ if $\hat u_p<\infty$, else
+  $\tau\gets\max_{q\in\Nr{4}(p)\cap\Vis}\hat u(q)+1$
+  \COMMENT{stands in for $u(p)$ of training}
+\STATE $K\gets\{q\in\Nr{4}(p)\cap\Vis:\ \hat u(q)\le\tau\}$
+\IF{\fix{$\Nr{4}(p)\cap\Vis=\emptyset$}}
+  \RETURN none
+  \COMMENT{\fix{inside Algorithm~\ref{alg:marching}, $K\neq\emptyset$}}
+\ENDIF
+\STATE $(t,m,\tilde d;\,u_{\min},s)\gets\Patch(p;\,\hat u,K)$
+  \COMMENT{same code path as training, no dropout}
+\STATE $y\gets F_{\theta^\ast}(t,m,\tilde d)$
+\STATE $\hat u_p\gets u_{\min}+s\,y$
+  \COMMENT{undo the normalization}
+\IF{\textit{floors}}
+  \STATE $\hat u_p\gets\max\bigl\{\hat u_p,\ u_{\min},\ \min_{x_0\in S}\|p-x_0\|,\
+    \max_{q\in\Vis}\hat u(q)\bigr\}$
+\ENDIF
+\RETURN $\hat u_p$
+\end{algorithmic}
+\end{algorithm}
+
+% [updated 22.12]
+\noindent\fix{The floors of line~9 are the value $u_{\min}$ of the patch, the Euclidean distance
+to the nearest source, and the largest value accepted so far on the whole mesh; all three are on
+by default and \texttt{-{}-no\_floor} turns all three off.}
+
+\paragraph{The embedding of $h$.} The mesh size enters as the time step enters a diffusion U-Net:
+features of the scalar, a two-layer MLP with SiLU, and a vector of the model width that is added
+to the hidden states. With $\xi=\ln h_p$,
+\begin{equation}
+\phi(h_p)=\Bigl(\tfrac{\xi-\mu}{\sigma},\ \bigl[\sin(\nu_k\xi),\ \cos(\nu_k\xi)\bigr]_{k=1}^{8}\Bigr)\in\RR^{17},
+\qquad \nu_k=\frac{2\pi}{\lambda_k},\quad \lambda_k=12\cdot8^{(k-1)/7},
+\label{eq:hfeat}
+\end{equation}
+with $\mu=-1.5$, $\sigma=1.5$, and
+\begin{equation}
+e(h_p)=W_2\,\mathrm{SiLU}\bigl(W_1\phi(h_p)+b_1\bigr)+b_2\in\RR^{128},\qquad W_2=0,\ b_2=0\ \text{at initialization},
+\label{eq:hemb}
+\end{equation}
+\fix{with $W_1\in\RR^{128\times17}$ and $W_2\in\RR^{128\times128}$ ($18{,}816$ parameters).}
+% [updated 22.12] width of the embedding; span of ln h with V^4 data
+The wavelengths $\lambda_k$ run from $12$ to $96$ in units of $\ln h$, longer than the span of
+$\ln h$ \fix{on the ladder} (about $3.0$\fix{; with $k=4$ the examples cover only the six finest
+levels, about $1.0$}) and its extension down to $h_{\min}/16$ (about $2.8$ more), so no
+feature repeats itself on the meshes that are evaluated. The zero last layer makes the network
+start as the network without the embedding. The vector is added once, to every token, at the
+input of the encoder; Eq.~\eqref{eq:enc} becomes
+\begin{equation}
+Z=\LN\bigl(\mathrm{Enc}_2\bigl([z_{\mathrm{cls}},a_1,\dots,a_M]+\mathbf 1\,e(h_p)^{\top};\,m\bigr)\bigr),
+\label{eq:enc-h}
+\end{equation}
+and we write $F_\theta(t,m,\tilde d,h_p)$. The check arm E1L uses $\phi(h_p)=h_p$. $h_p$ is not
+normalized with the patch: the normalized patch alone does not contain it.
+
+\begin{algorithm}[H]
+\caption{Training the local solver with an embedding of $h$ (U-Net time-embedding style)}
+\label{alg:train-h}
+\begin{algorithmic}[1]
+\REQUIRE as Algorithm~\ref{alg:train}; \nw{feature map $\phi$ (Eq.~\eqref{eq:hfeat}, or
+  $\phi(h)=h$); a floor $f$ on the share of every level ($f=0$, or $f=0.01$ for E2(b));
+  optionally initial weights $\theta_0$ (fine-tune E1ft: the weights of the model without $h$
+  \fix{of the same allocation}, $E=30$\fix{, $\eta=3\cdot10^{-5}$, $E_w=2$})}
+% [updated 22.12] E1ft recipe; lines 3-9 (building the examples) and the warm-up corrected
+\ENSURE weights $\theta^\ast$, \nw{including the embedding $(W_1,b_1,W_2,b_2)$}
+\STATE $\pi_\ell\gets V_\ell^{\,k}\big/\sum_{m}V_m^{\,k}$ for $\ell=1,\dots,L$
+  \COMMENT{examples, built once}
+\STATE \nw{$N_\ell\gets fN$ on the levels with $\pi_\ell<f$; the rest of $N$ is shared by the
+  other levels in proportion to $\pi_\ell$}
+\STATE \fix{$n_\ell\gets\operatorname{round}\bigl(N_\ell/(80\,T_\ell)\bigr)$, with
+  $T_\ell=\min(20,\,V_\ell-1)$}
+\FOR{$\ell=1$ \TO $L$}
+  \FOR{\fix{$i=0$ \TO $79$}}
+    \FOR{\fix{$n=1$ \TO $n_\ell$}}
+      \STATE \fix{draw a source $x_0$ among the $\min(128,V_\ell)$ stored sources of $M_{i,\ell}$}
+      \STATE draw $T_\ell$ target vertices $p\neq x_0$ of $M_{i,\ell}$ \fix{without replacement}
+      \STATE for each target, store $p$, \fix{all of $\Nr{4}(p)$ (padded to $72$ rows)} with their
+        positions, $u$ and $d_p$, \nw{and $h_p$, the mean length of the edges at $p$}
+    \ENDFOR
+  \ENDFOR
+\ENDFOR
+\STATE split the examples at random into $\mathcal D_{\mathrm{train}}$ (80\%) and
+  $\mathcal D_{\mathrm{val}}$ (20\%)
+\STATE initialize $\theta$ \nw{(or $\theta\gets\theta_0$ for the network without the embedding)};
+  \nw{$W_2\gets0$, $b_2\gets0$}
+\STATE AdamW$(\eta,\lambda)$; learning rate rises linearly \fix{from $\eta/10$ to $\eta$} for
+  $E_w$ epochs, then follows a cosine to $\eta_{\min}$ \fix{over the other $E-E_w$}
+\FOR{epoch $=1$ \TO $E$}
+  \FOR{each minibatch $\{p_b\}_{b=1}^{B}\subset\mathcal D_{\mathrm{train}}$}
+    \FOR{$b=1$ \TO $B$}
+      \STATE $K_b\gets\{q\in\Nr{4}(p_b):\ u(q)\le u(p_b)\}$
+      \STATE with probability $\pi$: remove from $K_b$ a random fraction
+        $\rho\sim\mathcal U[0,1]$ of $\{q\in K_b:\ u(q)>\min_{\Nr{1}(p_b)}u\}$
+      \STATE $(t_b,m_b,\tilde d_b;\,u_{\min,b},s_b)\gets\Patch(p_b;\,u,K_b)$;\quad
+        $v_b\gets\bigl(u(p_b)-u_{\min,b}\bigr)/s_b$
+      \STATE \nw{$e_b\gets W_2\,\mathrm{SiLU}\bigl(W_1\phi(h_{p_b})+b_1\bigr)+b_2$}
+        \COMMENT{\nw{Eqs.~\eqref{eq:hfeat}--\eqref{eq:hemb}}}
+      \STATE \nw{$\hat v_b\gets F_\theta(t_b,m_b,\tilde d_b,h_{p_b})$, with $e_b$ added to every
+        token (Eq.~\eqref{eq:enc-h})}
+    \ENDFOR
+    \STATE $\mathcal L(\theta)\gets\frac1B\sum_{b}w_{\ell(b)}\bigl(\hat v_b-v_b\bigr)^{2}$
+    \STATE $g\gets\nabla_\theta\mathcal L$; scale $g$ to $\|g\|\le1$; AdamW step
+      \COMMENT{\nw{the embedding is trained with the rest}}
+  \ENDFOR
+  \STATE compute the validation MAE on $\mathcal D_{\mathrm{val}}$; advance the learning rate
+  \IF{the validation MAE is the lowest so far}
+    \STATE $\theta^\ast\gets\theta$
+  \ELSIF{it has not improved for $P$ epochs}
+    \STATE \textbf{break}
+  \ENDIF
+\ENDFOR
+\RETURN $\theta^\ast$
+\end{algorithmic}
+\end{algorithm}
+
+% [updated 22.12] E1ft, E2(a), the construction of the floor and the correction models corrected
+\noindent\emph{Runs in the report.} E1: $\phi$ of Eq.~\eqref{eq:hfeat}, $f=0$, with the $V^{4}$
+and with the uniform data; E1L: $\phi(h)=h$, $V^{4}$ data; E1ft: E1 started from the
+\fix{model without $h$ of the same allocation (two runs, $V^{4}$ and uniform), $E=30$,
+$\eta=3\cdot10^{-5}$, $E_w=2$}; E2(b): $\phi$ of Eq.~\eqref{eq:hfeat}, $k=4$, $f=0.01$ (the floor
+gives levels 4--16 $80{,}000$ examples each, and levels 1--3 share the remaining $6.96$M in the
+$V^{4}$ proportions)\fix{; E2(a): the data of E2(b) and the network of Algorithm~\ref{alg:train},
+without the embedding. The floor data were not drawn anew by lines 3--9: levels 4--16 take
+$1{,}000$ examples per sphere from the uniform examples and levels 1--3 take $87{,}000$ per sphere
+from the $V^{4}$ examples, in their proportions ($5.66$M, $1.09$M, $0.21$M)}. The correction
+models are not written here: \fix{E2 and E3 of Section~6.3 of the report (E3 with this embedding)
+and E3(a)--(b) of Section~6.5 (without it).}
+
+\begin{algorithm}[H]
+\caption{Inference with the embedding of $h$: one update, $\UpdateH(p)$}
+\label{alg:infer-h}
+\begin{algorithmic}[1]
+\REQUIRE as Algorithm~\ref{alg:infer}; \nw{weights $\theta^\ast$ including the embedding;
+  optionally a fixed value $h_{\mathrm{fix}}$ (the control ``$h$ frozen at $h_{\min}$''\fix{,
+  \texttt{-{}-h\_override}, $h_{\mathrm{fix}}=h_{\min}=0.0465$})}
+% [updated 22.12] the flag of h_fix; the condition of line 3
+\ENSURE a new tentative value for $p$, or none
+\STATE $\tau\gets\hat u_p$ if $\hat u_p<\infty$, else
+  $\tau\gets\max_{q\in\Nr{4}(p)\cap\Vis}\hat u(q)+1$
+\STATE $K\gets\{q\in\Nr{4}(p)\cap\Vis:\ \hat u(q)\le\tau\}$
+\IF{\fix{$\Nr{4}(p)\cap\Vis=\emptyset$}}
+  \RETURN none
+\ENDIF
+\STATE $(t,m,\tilde d;\,u_{\min},s)\gets\Patch(p;\,\hat u,K)$
+\STATE \nw{$h_p\gets$ mean length of the edges at $p$ on the test mesh, in the units of the mesh}
+  \COMMENT{\fix{per vertex, not normalized}}
+\IF{\nw{$h_{\mathrm{fix}}$ is given}}
+  \STATE \nw{$h_p\gets h_{\mathrm{fix}}$}
+\ENDIF
+\STATE \nw{$y\gets F_{\theta^\ast}(t,m,\tilde d,h_p)$}
+  \COMMENT{\nw{below the trained range, $\ln h_p$ lies outside the values seen in training}}
+\STATE $\hat u_p\gets u_{\min}+s\,y$
+\IF{\textit{floors}}
+  \STATE $\hat u_p\gets\max\bigl\{\hat u_p,\ u_{\min},\ \min_{x_0\in S}\|p-x_0\|,\
+    \max_{q\in\Vis}\hat u(q)\bigr\}$
+\ENDIF
+\RETURN $\hat u_p$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[H]
+\caption{Distance updating with a learned local solver (Algorithm~1 of the article and of the
+report)}
+\label{alg:marching}
+\begin{algorithmic}[1]
+\REQUIRE mesh; sources $S$ (one in all runs); local update $\Update$ (Algorithm~\ref{alg:infer})
+  or $\UpdateH$ (Algorithm~\ref{alg:infer-h})
+\ENSURE $\hat u$ on all vertices
+\STATE $\hat u(x)\gets0$ for $x\in S$; $\Vis\gets S$; $\hat u(x)\gets\infty$ for every other vertex
+% [updated 22.12] lines 3-4 added (the Euclidean start is overwritten before the loop); the set
+% accepted in one step renamed B (it was A, too close to the accepted set); batches of 64
+\STATE $\Wf\gets\Nr{1}(S)\setminus S$, with tentative values
+  $\hat u_p\gets\min_{x_0\in S}\|p-x_0\|$
+  \COMMENT{Euclidean start}
+\STATE \fix{$\Wf\gets\Wf\cup\bigl(\Nr{1}(\Wf)\setminus(\Vis\cup\Wf)\bigr)$, the new vertices with
+  $\hat u_p\gets\infty$}
+\STATE \fix{$\hat u_p\gets\Update(p)$ for every $p\in\Wf$ for which it returns a value}
+  \COMMENT{\fix{replaces the Euclidean start}}
+\WHILE{$\Wf\neq\emptyset$}
+  \STATE \fix{$B$}$\gets\{p\in\Wf:\ \hat u_p=\min_{q\in\Wf}\hat u_q\}$
+    \COMMENT{all vertices that share the smallest value}
+  \STATE move \fix{$B$} from $\Wf$ to $\Vis$; $\hat u(p)\gets\hat u_p$ for $p\in$ \fix{$B$}
+    \COMMENT{final values}
+  \STATE $\mathcal C\gets\bigl(\bigcup_{p\in \fix{B}}\Nr{1}(p)\bigr)\setminus(\Vis\cup\Wf)$;\quad
+    $\Wf\gets\Wf\cup\mathcal C$ with $\hat u_p\gets\infty$ for $p\in\mathcal C$
+  \STATE $\mathcal U\gets\mathcal C\cup\{p\in\Wf:\ \Nr{4}(p)\cap \fix{B}\neq\emptyset\}$
+    \COMMENT{every vertex whose patch has changed}
+  \FORALL{$p\in\mathcal U$}
+    \STATE $t\gets\Update(p)$
+      \COMMENT{\fix{batched: forward passes of at most $64$ patches}}
+    \IF{$t$ is not none}
+      \STATE $\hat u_p\gets t$
+        \COMMENT{replaces the old value; it may be larger}
+    \ENDIF
+  \ENDFOR
+\ENDWHILE
+\RETURN $\hat u$
+\end{algorithmic}
+\end{algorithm}
+
+% [updated 22.12] paragraph rewritten: the comparison with Huberman et al., the seed modes and
+% the one-step test
+\noindent \fix{Algorithm~\ref{alg:marching} is the default of the code (\texttt{-{}-seed\_mode
+none}) and the protocol of all runs of the report except the ``seeded'' rows of Section~6.3, which
+accept the 1-ring of the source at its Euclidean distance (\texttt{-{}-seed\_mode all\_visited}). In
+lines~2--4 the Euclidean value only starts the 1-ring: line~4 replaces it by the network (with
+floors on, by the larger of the two) before any vertex is accepted. With \textit{floors} off
+(\texttt{-{}-no\_floor}) it is the setting the report uses as Algorithm~1 of the article; the
+remaining differences from the text of the article are listed in Section~\ref{sec:notes},
+item~3. The one-step test of the report (\texttt{-{}-oracle\_inputs}) accepts one vertex per step,
+the vertex of $\Wf$ with the smallest true distance, writes $u(p)$ instead of $\hat u_p$ in
+line~7, so that every update receives exact inputs, and records the tentative value $\hat u_p$
+at acceptance; it ran with floors on.}
+
+\FloatBarrier
+% ════════════════════════════════════════════════════════════════════════════
+\section{Notes}
+\label{sec:notes}
+
+\paragraph{Where the code and the text of the article differ.}
+\begin{enumerate}
+\item \emph{Rotation.} The article (Section~3.2, step~(iv)) rotates the patch to the principal
+  axes of the visited vertices. The code (\path{GaussianPatchCanonicalRotate}) takes the centroid
+  of \fix{the valid vertices of the patch (in training, those left after dropout)}, relative to
+  $p$, to the $y$ axis (step (P4) above). It uses one direction, not three axes\fix{, of the same
+  vertices as the article}.
+  % [updated 22.12] the centroid uses the valid vertices only
+\item \emph{Encoding distance.} The article computes $d_p$ with VTP; the dataset configurations
+  of the runs set \path{geodesic_method: mmp}. Both are the exact polyhedral distance, so the
+  quantity is the same; the name in the article should follow the code.
+\item \emph{Algorithm~1 of the article} accepts one vertex per step, starts from the 1-ring of
+  the source with tentative values, and has no floors. The code accepts every vertex that shares
+  the smallest value, starts the 1-ring of the source from its Euclidean distance\fix{, which the
+  network replaces before the first vertex is accepted (Algorithm~\ref{alg:marching}, line~4)},
+  re-evaluates
+  % [updated 22.12] the Euclidean start is overwritten
+  every wavefront vertex whose 4-ring contains an accepted vertex, lets a tentative value
+  increase, and applies the floors of Algorithm~\ref{alg:infer}, line~9, unless they are turned
+  off.
+\item \emph{Threshold.} In training a neighbour is valid when $u(q)\le u(p)$; in inference
+  $u(p)$ is unknown, and the tentative value of $p$ takes its place (Algorithm~\ref{alg:infer},
+  line~1). The article does not state this.
+\end{enumerate}
+
+\paragraph{The embedding and the U-Net.} In a diffusion U-Net the time embedding is added inside
+every residual block. Here the vector $e(h_p)$ is added once, to every token, before the first
+encoder layer (Eq.~\eqref{eq:enc-h}); in a two-layer encoder with residual connections it reaches
+both layers through the residual stream. This is the design that was trained and evaluated
+(report, Sections~6.3 and~6.5).
+
+\paragraph{The design agreed on 20 December is not implemented.} The experiment plan of
+21 December changes E2 \fix{(the E2 of that plan, not E2(a)--(c) of Section~6.5)}: the input
+becomes four statistics of the edge lengths (mean, maximum,
+standard deviation, minimum), the features pass through an MLP and are added once at the input,
+the initialization is to be decided (the zero last layer is one candidate), and \fix{models (a)
+and (b)} are trained on the coarse half of the ladder (levels 9--16)\fix{; (c) is the weighted
+loss and (d) the features of $h$ on the full ladder}. In Algorithm~\ref{alg:train-h} this
+changes line~\fix{9} (store the four statistics), the feature map $\phi$, and the levels the
+examples come from; Algorithm~\ref{alg:infer-h} changes in line~6 only.
+% [updated 22.12] which E2; which models use the half ladder; line 7 -> 9 after the rewrite of
+% lines 3-9 of Algorithm 3 Which edges, in which units, and
+which initialization are open points of that plan (note A3).
+
+\paragraph{What the algorithms leave out.} The sort of the tokens by $d_p$ (the network does not
+depend on the order of the tokens, since there is no index encoding); dropout rates of
+$10^{-4}$ in the encoder \fix{and the head, and stochastic depth $10^{-4}$ on the second encoder
+layer}; resuming after preemption (four of the five trainings of
+Section~6.5 of the report were resumed, with the cosine schedule rebuilt over the remaining
+epochs); the batching of the evaluation (\fix{forward passes of at most $64$ patches,
+\texttt{-{}-batch\_size}, for each set $\mathcal U$ of Algorithm~\ref{alg:marching}; every patch of
+$\mathcal U$ sees the same accepted values, so the batches do not change the result}); \fix{and
+the case $K=\emptyset$ with $\Nr{4}(p)\cap\Vis\neq\emptyset$ in Algorithm~\ref{alg:infer}, where
+the code keeps the accepted neighbour with the smallest $\hat u$ as the only valid token (never
+reached inside Algorithm~\ref{alg:marching})}.
+% [updated 22.12] dropout, batches, empty K
+
+\end{document}

@@ -470,7 +470,7 @@ class ModelHandler:
                     # them — the dataset's attribute list is authoritative.
                     _dcfg = self._dataset_config_from_yaml() or {}
                     _d_attrs = [x for x in _dcfg.get('attributes', []) if not x.startswith('_')]
-                    if any(x in _d_attrs for x in ('fmm', 'h_local', 'h_rel')):
+                    if any(x in _d_attrs for x in ('fmm', 'h_local', 'h_rel', 'src_euclid')):
                         merged['attributes'] = _d_attrs
                     self.config = merged
                 else:

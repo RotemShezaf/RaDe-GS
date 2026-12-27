@@ -1,0 +1,499 @@
+% Experiment plan, 21 December 2026.
+% It replaces the plan of 15-18 December 2026, which is kept as experiment_plan_old.tex.
+% Written by hand. Numbers are copied from the report of 18 December 2026 (report.tex, gen/, generated/).
+% This file has no \input: it compiles on its own with pdfLaTeX.
+% Pages 1-2 are the plan; the appendices start on page 3.
+%
+% Changes against the old plan:
+%   - old E5 (real shapes: trainings on TOSCA, FAUST and SMAL) and old E6 (level-set positional
+%     encoding) are cancelled; the old Appendix E (the level-set proposal) is removed with them;
+%   - new E5: transferability between datasets and between ranges of h;
+%   - old E7 (random mesh size) is now E6 and is optional;
+%   - from the meeting of 20 December 2026 (Rotem, Eldad): the four core questions, the status of
+%     E1, the new design of E2 (features of h, training on half of the range), and fast marching
+%     in the figure of the error below the range.
+\documentclass[10pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+\setlist{leftmargin=*,itemsep=2pt,topsep=2pt,parsep=0pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\newcommand{\head}[1]{\textbf{#1}}
+\newcommand{\tocheck}{\textcolor{red!70!black}{\emph{To check.}}}
+\newcommand{\proposal}{\textcolor{blue!60!black}{\emph{Proposal.}}}
+\newcommand{\RL}{\raggedright\arraybackslash}
+
+\newcommand{\rs}[1]{\textcolor{purple}{\textbf{RS: #1}}} % Rotem
+\newcommand{\rk}[1]{\textcolor{red}{RK: #1}}    % Ron Kimmel
+\newcommand{\az}[1]{\textcolor{blue}{AZ: #1}}   % Alon
+
+\begin{document}
+
+\begin{center}
+{\Large\bfseries Experiment plan for the ICML 2027 submission}\\[3pt]
+{\large A transformer-based local solver for the geodesic problem on triangle meshes}\\[4pt]
+Rotem Shezaf \qquad 21 December 2026 \qquad after the meeting of 20 December with Eldad Haber
+\end{center}
+
+Pages 1--2 are the plan.
+The appendices hold the notes: what is still open (A), points for Eldad and for the meeting of 23 December (B), existing runs that are reused (C), the GPU estimate (D), the datasets of E5 (E), the parameter table to be filled (F), the random-$h$ training set of E6 (G).
+
+\head{What changed.}
+This plan replaces the one of 15--18 December (\texttt{experiment\_plan\_old.tex}).
+Old E5 (trainings on TOSCA, FAUST and SMAL) and old E6 (level-set positional encoding) are cancelled.
+The new E5 asks whether the solver transfers between datasets and between ranges of $h$.
+Old E7 (random mesh size) is now E6 and runs only if time allows.
+E1 is finished, and E2 has the design that was agreed in the meeting of 20 December.
+
+\head{Claim.}
+The main strength of the paper is the bridge between machine learning and numerical analysis (meeting of 20 December); that part is theory and is not in this plan.
+The experiments answer four questions:
+(Q1) what happens for $h$ below the training range (expected: the solver does not generalize there);
+(Q2) how the error scales with the number of training examples (our solver is better than the baseline of Huberman et al.);
+(Q3) how it scales with the number of parameters (our solver is better);
+(Q4) how well the solver transfers (expected: well).
+The strongest empirical result is the error against the number of training examples, and the allocation figure supports it (note A1).
+The order of accuracy is reported with its standard error, not as the headline. \rs{it should still be the headline i belive.}
+Today, on spheres: 572k parameters against 1.68M; trained on 100k examples our solver matches the baseline trained on all 6.4M; on the full data the finest-level error is $1.41\times10^{-5}$ against $4.05\times10^{-5}$.
+One network everywhere: 2 layers, 572k parameters.
+
+\head{Dates.}
+ICML 2027: abstract 14 January, full paper 22 January 2027 (\url{https://icml.cc/Conferences/2027/CallForPapers}).
+All runs end by 10 January.
+The next meeting is on 23 December.
+
+\begin{center}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}l>{\RL}p{5.0cm}>{\RL}p{5.6cm}ccl@{}}
+\toprule
+ & Question & What is run & Trainings & GPU-hours & When \\
+\midrule
+E1 & Q1: does the error keep falling for $h$ below the trained range? & finished: the existing models on meshes up to 16 times finer; open: fast marching in the figure (CPU time) & 0 & 0 & done \\
+E2 & Q1: do features of $h$ repair it? & four features of $h$ through an MLP, added before the positional encoding; training on half of the range & 4 & 76 & to 28 Dec \\
+E3 & Correction or full solution? & the additive factorization (the correction to fast marching is done) & 1 & 14 & to 4 Jan \\
+E4 & Q2, Q3: how few examples and parameters are enough? & parameters $\times$ examples grid, seeds, encoding ablations, one graph baseline & 27 & 223 & to 4 Jan \\
+E5 & Q4: does the solver transfer between datasets and between ranges of $h$? & transfer matrix over spheres, TOSCA, FAUST and SMAL with no training; fine-tuning on few examples where it is needed & 15 & 143 & to 4 Jan \\
+E6 & Optional (old E7): do the answers change when $h$ is drawn at random, not taken from 16 levels? & 100 spheres with log-uniform $h$ & (7) & (166) & if time \\
+\midrule
+ & & Planned total (E1--E5) & 47 & 456 & \\
+ & & With the optional runs and a 40\% margin & & 920 & \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\head{E1. $h\to0$ beyond the trained range. Finished; no training.}
+Result (report of 18 December).
+Inside the range the order holds, also on 8 resolutions between the levels that were not trained: $3.54\pm0.08$ over 24 resolutions.
+Below the range it does not: the error is $1.41\times10^{-5}$ at $h_{\min}=0.0465$ and stays between $0.90\times10^{-5}$ and $1.21\times10^{-5}$ down to $h_{\min}/16$ ($V=1{,}740{,}800$); the order over these 8 resolutions is $0.07\pm0.07$.
+What remains there is a systematic relative error: every distance is short by 9.2 parts per million.
+It is not the round-off of the inference: the same weights in float64 arithmetic change the error by 0.04\%.
+The single update, tested with exact inputs, has order $3.59\pm0.09$ inside the range and $0.86\pm0.03$ below it.
+So Q1 has the expected answer for the present model.
+Open, from the meeting: fast marching is added to the figure of the error inside and below the range (Figure~6 of the report), so that the plateau is read next to a classical method.
+This needs CPU time only.
+Not measured: the error of the network on planar patches, which are the $h\to0$ limit of its input (note B2).
+
+\head{E2. Features of $h$, and training on half of the range. Four trainings.}
+First round (report of 16 December): a sinusoidal embedding of $\log h$, added to every token, left the error unchanged inside the range ($1.54\times10^{-5}$ at $h_{\min}$) and made it 4 and 24 times larger at $h_{\min}/2$ and $h_{\min}/4$.
+New design, from the meeting of 20 December:
+(i) the input is four features of $h$: the mean, the maximum, the standard deviation and the minimum of the edge lengths;
+(ii) the features pass through an MLP and are added before the positional encoding, as one more encoding, in the way a U-Net receives its time embedding;
+(iii) the weights are initialized properly;
+(iv) the model is trained on half of the range, so that the test below its range does not reach the numerical limit near $10^{-5}$ (Figures~4 and~6 of the report).
+Half of the range is read here as the coarse half of the ladder, levels 9--16 ($h\ge0.242$, $V\le251$).
+Levels 1--8 ($h=0.197$ down to $0.0465$) are then below the range, and on them the full-range model goes from $1.7\times10^{-3}$ to $1.4\times10^{-5}$ (note A4).
+Trainings:
+(a) the present model on the half range, as the control;
+(b) the same with the features of $h$;
+(c) uniform sampling with the loss weight $h^{-4}$ of Eldad's write-up, to show that it reproduces the existing $V^{2}$ model (unchanged from the old plan, note B1);
+(d) the features of $h$ on the full range, to see that nothing is lost inside it and to repeat the test at $h_{\min}/2$ and $h_{\min}/4$.
+Read-out: the order of (a) and of (b) on levels 1--8, next to their order inside the range and next to the full-range model; (b) against (a) answers the question.
+What the meeting left open is in note A3.
+
+\head{E3. Correction instead of the full solution. One training.}
+First round: $\hat u=u_{\mathrm{FMM}}+h\,u_C$ is 12 times less accurate than the full solution at $h_{\min}$ ($1.73\times10^{-4}$), with order $2.36\pm0.08$ inside the range and no convergence below it (note B3).
+Remaining: (b) the additive factorization of Ron's article, $\hat u=\|x-x_0\|+u_1$, where $x_0$ is the source and the network predicts the smooth part $u_1$.
+If time is left: (a) the correction with $u_C$ clamped, so that first order is guaranteed, and (c) $\hat u=u_{\mathrm{poly}}+h^{2}u_C$.
+E3 is not one of the four questions.
+\proposal{} It gives way whenever E2, E4 or E5 need the GPU.
+
+\head{E4. Efficiency (Q2 and Q3). 27 trainings, 19 of them short.}
+The error against the number of training examples is the strongest empirical result (meeting of 20 December).
+What it lacks is the spread over seeds and the same comparison in the number of parameters.
+\emph{Examples.} The sweep exists (7 sizes, both architectures, the data-size figure of the report); two more seeds at the headline point (ours, 100k examples).
+\emph{Parameters.} Ours and the baseline at about 50k, 150k and 572k parameters $\times$ 10k, 100k and 1M examples; the middle column is the parameter slice; ours also at 20k parameters.
+No model larger than the existing baseline (1.68M); the table to be filled is Appendix~F.
+In the existing sweep every size used the same number of optimizer steps, so fewer examples alone do not shorten a run: these 19 runs use a quarter of the steps, and the three existing full-length points of the 572k model check that the ranking does not change.
+\emph{Metrics.} Finest-level MAE and the mean over levels 1--12, both as in the data-size figure; three seeds at the headline points, one elsewhere.
+\emph{Ablations, full length.} Euclidean encoding, fast-marching-distance encoding, and the baseline with the geodesic distance as a fifth input (no encoding and 3-ring exist).
+\emph{Graph baseline.} One network at 572k parameters (note B5).
+
+\head{E5. Transferability (Q4). 15 trainings, 14 of them short.}
+Two kinds of transfer are tested.
+Each is tested first with no training, and then with fine-tuning where the transferred model is not accurate enough.
+
+\emph{Between datasets.}
+Models: ours and the baseline, each trained on spheres and each trained on TOSCA.
+All four exist, with one network and one recipe.
+Test sets: the held-out spheres, the 18 held-out TOSCA shapes, and the test shapes of the remeshed FAUST and SMAL, which enter as test sets only (Appendix~E).
+The transfer matrix gives every model on every test set.
+It is read as ratios of errors, not as orders (note B4): the transferred model against the model trained on the target data, against the baseline under the same transfer, and against exact polyhedral distances on the same mesh.
+Fine-tuning, where the matrix shows a gap: the sphere model is fine-tuned on 10k and on 100k TOSCA examples and compared with the same network trained from scratch on the same examples; the same for the baseline (8 short runs).
+
+\emph{Between ranges of $h$.}
+With no training this is the read-out of E2: a model trained on the coarse half of the range and tested on the fine half.
+Fine-tuning: models (a) and (b) of E2 are fine-tuned on 10k and on 100k examples of the fine half, drawn with the $V^{4}$ rule.
+They are compared with the full-range model trained from scratch on the same number of examples, which exists in the data sweep ($1.47\times10^{-4}$ and $2.81\times10^{-5}$ at the finest level).
+The baseline is trained once on the half range and fine-tuned in the same way (1 full and 6 short runs in all).
+The question: do few fine examples bring a model trained on coarse meshes to the accuracy of a model trained on fine ones?
+Optional: the main model fine-tuned on the wider ladder (to $V=27{,}200$, prepared), which asks the same below $h_{\min}$, where the numerical limit acts.
+
+\emph{Read-out.}
+For every transfer: whether ours stays more accurate than the baseline under the same transfer and than exact polyhedral distances on the same mesh, and how many target examples fine-tuning needs to reach the model trained on the target.
+
+\head{E6 (old E7). Random mesh size. Optional; seven trainings.}
+It runs only if time allows (meeting of 20 December).
+The ladder shows the network 16 mesh sizes; here every training mesh has its own.
+Data: 100 new unit spheres, each with $\ln h$ drawn uniformly on $[\ln h_{\min},\ln h_{\max}]$, the range of the log ladder ($h=0.0465$ to $0.985$, $V=6800$ to $14$); analytic distances; the $V^{k}$ rule is applied with the $V$ of each mesh (Appendix~G).
+E1--E3 are repeated on this set: the full solution with the $V^{4}$ and with the uniform allocation, the same two with the features of $h$ of E2, the correction $u_{\mathrm{FMM}}+h\,u_C$, the additive factorization, and the Huberman baseline on the same examples.
+The test meshes do not change: the held-out ladder spheres, the resolutions between the levels, and the finer meshes below the range.
+\proposal{} If only a part runs, the two full-solution models come first (28 GPU-hours): they say whether the results inside the range depend on the 16 levels, which is the third meaning of generalization in note A1.
+
+\head{Schedule.}
+To 23 Dec (meeting): fast marching in the below-range figure; the features of $h$ and the half-range training set implemented; the open points of notes A3, A4 and A6 decided.
+To 28 Dec: the E2 trainings and their evaluation; the short runs and the seeds of E4; the transfer matrix between spheres and TOSCA (evaluation only); the FAUST and SMAL test meshes and their references (CPU).
+To 4 Jan: the fine-tuning runs of E5 and the full transfer matrix; the ablations and the graph baseline of E4; E3(b).
+To 10 Jan: reruns; E6 if time is left; figures frozen.
+11--22 Jan: writing; the abstract is due on 14 January.
+
+\head{Compute.}
+456 GPU-hours are planned; about 920 with the optional runs and a 40\% margin (Appendix~D).
+From 22 December to 10 January one dedicated GPU gives about 480 GPU-hours, two give 960 and four give 1{,}920.
+Two GPUs are enough on paper for everything (960 against 920) if no run waits; with one GPU the planned runs fit only without a margin, and the order of priority of Appendix~D applies.
+
+\clearpage
+% ════════════════════════════════════════════════════════════════════════════
+\section*{Appendix A. Notes in progress}
+
+Points that are open or that I can only verify on the server.
+
+\begin{enumerate}[label=\textbf{A\arabic*.}]
+\item \textbf{Headline and the word ``generalization''.}
+  The meeting of 20 December names the bridge between machine learning and numerical analysis as the main strength of the paper, and the error against the number of training examples as its strongest empirical result.
+  The allocation figure supports it: with a larger exponent $k$ our solver gains in order ($0.82$, $1.86$, $2.68$, $3.63$ for $k=0,1,2,4$) and in the finest-level error ($7.5$, $3.0$, $1.7$ and $1.4\times10^{-5}$).
+  The summary of the meeting calls these two figures Figure~2 and Figure~3 of the report.
+  In the report of 18 December the allocation figure is Figure~2 and the data-size figure is Figure~3, so here they are named by what they show.
+  \rs{ generalization mean 3 things :
+  1. MAE as function of number of training samples samples
+  2. MAE as function of parameters numbers
+  3. generalization to unseen data within the range sea E7 }
+  E7 is now E6 and optional, so the third meaning rests on the 8 resolutions between the levels, which exist.
+  Transfer (E5) is a fourth property; whether the paper calls it generalization is open.
+\item \textbf{E1, what was not done.}
+  The other models of the first round were not evaluated on the new levels, and three of their evaluations at $h_{\min}/8$ were interrupted.
+  \proposal{} They are not completed: E2 replaces these models.
+  The level $h_{\min}/32$ exists only on caps.
+
+   \rs{"For fine-grained spheres, Algorithm 1 is computationally expensive and needs to be parallelized.}
+\item \textbf{E2, what the meeting left open.}
+  \tocheck{} Three points, to decide on 23 December.
+  (i) Which edges and which units.
+  I read the four features as statistics of the edge lengths of the patch.
+  The patch itself is normalized, so the features need a scale that is not the patch: in the first round it was the local mean edge at the target vertex, in the units of the mesh, in log scale.
+  On the unit sphere the units of the mesh are fixed.
+  On TOSCA they are not ($\bar h$ between $0.36$ and $5.8$ in the units of the meshes), so for E5 the features need a scale relative to the shape, for example its diameter, as in the old plan.
+  (ii) The initialization.
+  In the first round the last layer of the embedding started at zero, so that training started from the model without $h$.
+  Which initialization is meant now is to be fixed.
+  (iii) ``Before the positional encoding''.
+  The features and the positional encoding are both added to the embedded tokens, and a sum does not depend on the order of its terms.
+  I read the sentence as: once, at the input, and not inside every layer.
+\item \textbf{Half of the range.}
+  Cutting the ladder in the middle of $\ln h$ gives levels 9--16 ($V=251$ to $14$) for training.
+  With the $V^{4}$ rule 81\% of the examples then come from level 9, 16\% from level 10 and 3\% from level 11.
+  \tocheck{} How many different examples these levels can supply: level 9 has $80\times251\approx20{,}000$ training vertices, so 5M examples there need every vertex as a source.
+  \proposal{} The half-range models are trained on 1M examples; the full-range reference at 1M exists ($1.89\times10^{-5}$ at the finest level).
+  How far below the cut the test says something is an estimate.
+  If the half-range model reaches about $10^{-4}$ at its finest level (the uniform model has $2.4\times10^{-4}$ there) and keeps an order of $3.5$, it meets $10^{-5}$ after a factor $10^{1/3.5}\approx1.9$ in $h$, that is, three levels below the cut.
+  So the first three or four levels below the cut carry the answer, and a cut at a coarser level widens this window.
+  Another reading: half of the range that the $V^{4}$ rule fills today, $h\in[0.0465,0.13]$.
+  The cut would then be at level 4 ($h\ge0.086$), and only levels 1--3 would lie below it, next to the limit.
+  To confirm on 23 December.
+\item \textbf{Radius.}
+  The solver normalizes every patch, so it is invariant to the radius: a larger sphere with the same mesh gives the same relative error.
+  What changes the input is curvature $\times$ $h$, that is, the number of vertices on the sphere.
+  A larger radius is therefore not a substitute for refinement.
+\item \textbf{E5, datasets.}
+  \tocheck{} FAUST and SMAL enter in their remeshed versions (Appendix~E): the files have to be downloaded and the references of the test shapes computed.
+  The report lists the SMAL and SMPL model files as licence-gated and not on the cluster; the remeshed collections are other files.
+  I read the decision as: test shapes only, no training on them.
+  The ``compare all four'' of the old plan is this matrix.
+  \proposal{} Transfer between datasets must not be confused with transfer between ranges of $h$.
+  The solver sees a normalized patch, so what it can tell apart is curvature $\times$ $h$, not $h$.
+  For every level of every test set the matrix therefore also reports one statistic of the patches (for example their deviation from a plane), next to the same statistic of the training set.
+\item \textbf{Precision-floor theory.}
+  The float64-arithmetic check is done and shows no effect.
+  The float16, controlled-precision and new-ladder runs of the report (its plan A) are not scheduled.
+\item \textbf{Compute.}
+  \tocheck{} On which GPU type the 14 and 22 hours were measured, and how many GPUs can run at once. \rs{I’m having some issues with the GPU—the connection to gipdeep is slow, and I’m currently working on purchasing a new one.}
+\end{enumerate}
+
+% ════════════════════════════════════════════════════════════════════════════
+\section*{Appendix B. Notes for Eldad and for the meeting of 23 December}
+
+\begin{enumerate}[label=\textbf{B\arabic*.},start=0]
+\item \textbf{What I took from the meeting of 20 December.}
+  The four questions Q1--Q4 of page 1.
+  Old E5 and E6 are cancelled, and old E7 runs only if time allows.
+  For Q1: four features of $h$ through an MLP, added before the positional encoding; proper initialization; training on half of the range; fast marching in Figure~6 of the report.
+  For Q4: a transfer experiment for small $h$ or between datasets, with fine-tuning if it is needed.
+  To decide on 23 December: the three points of note A3, the cut of note A4, the datasets of note A6, and whether E3(b) stays.
+\item \textbf{The weighted loss is already there, as an allocation.}
+  Allocating the training examples per level in proportion to $V^{k}$ is importance sampling for the loss of your write-up with weight $h^{-2(p-1)}$: since $V\propto h^{-2}$, $k=p-1$.
+  Measured asymptotic orders for $k=0,1,2,4$: $0.82$, $1.86$, $2.68$, $3.63$, that is, close to $k+1$ up to $k=2$ and below it at $k=4$.
+  E2(c) checks the equivalence directly at $k=2$.
+  At $k=4$ the weights span $(6800/14)^{4}\approx5.6\times10^{10}$ over the ladder ($2.4\times10^{5}$ at $k=2$), too much for a float32 loss with uniform sampling; the allocation is the stable way to implement the same loss.
+\item \textbf{What the plateau means.}
+  E1 answered the two meanings of ``numerical'' that the old plan separated.
+  The plateau is not the round-off of the update: float64 arithmetic with the same weights changes the error by 0.04\%.
+  It is the accuracy of the trained network outside its range: the single update keeps a relative error that no longer shrinks with $h$, and its systematic part, 9.2 parts per million, adds up over a path of length $d$ to about $9.2\times10^{-6}\,d$, independent of $h$.
+  A plateau at the same height also exists for a network trained on finer meshes: the one trained on the doubling ladder (examples down to $h=0.0082$) stays at $1.0$--$1.3\times10^{-5}$ for $h\le0.0164$.
+  This is why the new E2 trains on half of the range: the test below the range then starts well above this level (note A4).
+  Still not measured: the error of the network on planar patches, where the exact update is known in closed form.
+\item \textbf{Base of the correction.}
+  The first round used fast marching, as you wrote, computed before the propagation.
+  It is 12 times less accurate than the full solution.
+  One reason was found: on our spheres the error of fast marching follows $h\ln(1/h)$, so the quantity to learn, $u_C=(u-u_{\mathrm{FMM}})/h$, is not bounded as $h\to0$.
+  With exact polyhedral distances as the base (error $3.5\times10^{-4}$ at the finest level), $\hat u=u_{\mathrm{poly}}+h^{2}u_C$ needs a relative accuracy of only $4\times10^{-2}$ in $u_C$.
+  The positional encoding already holds the exact polyhedral distance $d_i$ from the centre to every vertex of the patch, so such a base can be formed inside the patch from the visited vertices, for example $\min_i(u_i+d_i)$, with no solve beforehand.
+  This is E3(c), now optional.
+\item \textbf{Order on real shapes.}
+  On TOSCA the reference is the exact polyhedral distance on a mesh of about 2M vertices, which is itself only second-order accurate.
+  With the sphere recipe our order on TOSCA is $2.05$, and the reference cannot certify an order above about $2.6$.
+  E5 therefore states ratios of errors (ours against the baseline, ours against exact polyhedral distances), and the order claim stays on spheres, where the reference is analytic.
+\item \textbf{Graph baseline.}
+  In the proposal you pointed to two papers: arXiv 2406.10871 (Eliasof, Haber and Treister, ``Graph neural reaction diffusion models'') and OpenReview \texttt{zoQZxGHO6WF}.
+  The plan has one of them as the encoder over the patch graph, at about 572k parameters, with our data and read-out.
+  Which one do you recommend, and is there code I can start from?
+\end{enumerate}
+
+% ════════════════════════════════════════════════════════════════════════════
+\section*{Appendix C. Existing runs that the plan reuses}
+
+All from the report of 18 December; none of them is retrained.
+
+\begin{center}
+\small
+\begin{tabular}{@{}>{\RL}p{4.1cm}>{\RL}p{7.8cm}>{\RL}p{3.8cm}@{}}
+\toprule
+Group & Runs & Used in \\
+\midrule
+Ours, log ladder (2 layers, 572k) & allocation uniform, $V^{1}$, $V^{2}$, $V^{4}$; $V^{4}$ with seeds 43 and 44; $V^{4}$ with a 3-ring support; $V^{4}$ without positional encoding & reference of E2 and E3, ablation table of E4, source model of E5 \\
+Huberman baseline (1.68M) & 3-ring $V^{4}$ with seeds 43 and 44 and three learning-rate variants; 3-ring uniform (also without early stopping); 4-ring uniform, $V^{1}$, $V^{2}$, $V^{4}$ & the baseline everywhere \\
+Dataset-size sweep & both architectures at 10k, 30k, 100k, 300k, 1M, 3M and 6.4M examples, equal number of optimizer steps & example slice of E4; from-scratch reference of E5 \\
+Below the range & the two main models on 8 resolutions between the levels and on meshes down to $h_{\min}/16$; caps at $h_{\min}/16$ and $h_{\min}/32$; float64 arithmetic; one-step test & E1 (finished); test meshes of E2(d) and of E6 \\
+First round of the $h$ embedding and of the correction & seven trainings and two fine-tunes, both allocations & what E2 and E3 are compared with \\
+TOSCA, sphere recipe (preliminary) & 84 shapes, 16 log-spaced levels ($V=217{,}600$ to $850$), 66 for training and 18 held out; ours and the baseline & models and test set of E5 \\
+Wider ladder & 100 spheres on 4 new levels ($V=9{,}617$ to $27{,}200$); prepared, not trained & optional part of E5 \\
+Doubling ladder & ours with 4 layers (969k), $V=217{,}600$ down to 14 & plateau of note B2 \\
+Classical methods & fast marching, heat method, exact polyhedral, on every level of the spheres and of TOSCA & all tables \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% ════════════════════════════════════════════════════════════════════════════
+\section*{Appendix D. GPU estimate}
+
+Unit costs from the report: one training of our model takes about 14 hours and one of the baseline about 22 hours on a dedicated GPU.
+A short run (a quarter of the optimizer steps) is counted as 3.5 and 5.5 hours, and a fine-tuning run is counted as a short run.
+The evaluation costs are estimates.
+
+\begin{center}
+\small
+\begin{tabular}{@{}l>{\RL}p{9.6cm}>{\RL}p{3.6cm}r@{}}
+\toprule
+ & Item & Count $\times$ hours & GPU-hours \\
+\midrule
+E1 & finished; fast marching on the fine meshes is CPU time & -- & 0 \\
+E2 & (a), (b), (c), (d) & $4\times14$ & 56 \\
+E2 & evaluation: 24 resolutions for (a) and (b); $h_{\min}/2$ and $h_{\min}/4$ for (d) & estimate & 20 \\
+E3 & (b) & $1\times14$ & 14 \\
+E4 & parameters $\times$ examples grid, short runs & $10\times3.5+9\times5.5$ & 85 \\
+E4 & two more seeds at the headline point & $2\times14$ & 28 \\
+E4 & encoding ablations & $2\times14+22$ & 50 \\
+E4 & graph baseline, with a small search & $3\times20$ & 60 \\
+E5 & datasets: fine-tuning and from scratch on TOSCA, ours and the baseline, short runs & $4\times3.5+4\times5.5$ & 36 \\
+E5 & ranges: fine-tuning of the half-range models, short runs; the baseline on the half range & $4\times3.5+22+2\times5.5$ & 47 \\
+E5 & evaluation: the transfer matrix and the fine-tuned models & estimate & 60 \\
+\midrule
+ & Planned total & & 456 \\
+ & Optional: E6 (old E7), seven trainings and their evaluation & $6\times14+22+60$ & 166 \\
+ & Optional: E3(a), E3(c); fine-tuning on the wider ladder & $2\times14+2\times3.5$ & 35 \\
+ & Margin of 40\% for failed and repeated runs & & 263 \\
+\midrule
+ & Total to reserve & & about 920 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{What is available.}
+From 22 December to 10 January there are 20 days: one dedicated GPU gives about 480 GPU-hours, two give 960 and four give 1{,}920.
+The networks have between 20k and 1.7M parameters, so GPU memory is not a constraint: a card of the A40 or L40S class is enough.
+What matters is how many runs go in parallel.
+With one GPU the planned runs (456) fit only if nothing fails or is repeated.
+The order of priority is then: E2(a) and E2(b); the short runs and the two seeds of E4; the transfer matrix of E5, which is evaluation only; the fine-tuning runs of E5; the rest.
+
+\textbf{Not counted.}
+CPU time: fast marching on the fine spheres (E1), the half-range training set (E2), the references of the FAUST and SMAL test shapes (E5), and the 100 spheres of E6 with their examples.
+
+% ════════════════════════════════════════════════════════════════════════════
+\section*{Appendix E. Datasets of E5}
+
+\begin{itemize}
+\item \textbf{Spheres.} 100 unit spheres on 16 log-spaced levels ($V=6800$ to $14$); spheres 80--99 are held out; the reference is analytic.
+\item \textbf{TOSCA.} 84 shapes on 16 log-spaced levels ($V=217{,}600$ to $850$), made by decimation of the finest mesh; 66 shapes for training and 18 held out.
+  The held-out shapes are unseen poses of subjects that are in the training set.
+  The reference is the exact polyhedral distance on a mesh of about 2M vertices.
+\item \textbf{FAUST\_r.} The remeshed FAUST: 100 human shapes (10 subjects, 10 poses each), about 5k vertices per mesh; the usual split is 80 for training and 20 for testing.
+  Here: the 20 test shapes.
+\item \textbf{SMAL\_r.} The remeshed SMAL: 49 animal shapes of 8 species; the usual split is 29 for training (5 species) and 20 for testing (3 species).
+  Here: the test shapes.
+  \tocheck{} The split: Donati et al.\ (2022) use 32 and 17.
+\item \textbf{Where to download.}
+  \begin{itemize}
+  \item \url{https://github.com/dongliangcao/Unsupervised-Learning-of-Robust-Spectral-Shape-Matching}: the ``Dataset'' section of the README links one bundle that contains FAUST\_r, SCAPE\_r, SMAL\_r, DT4D\_r and others.
+  \item \url{https://github.com/LIX-shape-analysis/GeomFmaps}: the original remeshed FAUST and SCAPE, as OFF files (the same files are used by \url{https://github.com/nmwsharp/diffusion-net}).
+  \end{itemize}
+\item \textbf{Terms.} The remeshed files keep the terms of the original datasets (\url{https://faust.is.tue.mpg.de}, \url{https://smal.is.tue.mpg.de}): research use.
+  To check before any derived mesh is published with the paper.
+\item \textbf{Pipeline.} The remeshed meshes are the coarse end of a ladder.
+  As on TOSCA, the reference is the exact polyhedral distance on a refined mesh; for a transfer test two or three levels are enough.
+  \tocheck{} Which refinement is used, and what it does to the reference: the TOSCA levels were made by decimation of a fine mesh, and here the fine mesh has to be built.
+\end{itemize}
+
+% ════════════════════════════════════════════════════════════════════════════
+\section*{Appendix F. Table to be completed: parameters $\times$ examples}
+
+Finest-level MAE on the 20 held-out spheres, by number of parameters (rows) and of training examples (columns).
+The filled entries are the existing full-length runs of the dataset-size sweep; ``--'' is a run of E4.
+The same table is made for the mean over levels 1--12.
+
+\begin{center}
+\small
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{Ours} & \multicolumn{3}{c}{Huberman baseline} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Parameters & 10k & 100k & 1M & 10k & 100k & 1M \\
+\midrule
+20k & & -- & & & & \\
+50k & -- & -- & -- & -- & -- & -- \\
+150k & -- & -- & -- & -- & -- & -- \\
+572k & $1.47\times10^{-4}$ & $2.81\times10^{-5}$ & $1.89\times10^{-5}$ & -- & -- & -- \\
+1.68M & & & & $2.33\times10^{-4}$ & $1.27\times10^{-4}$ & $1.07\times10^{-4}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% ════════════════════════════════════════════════════════════════════════════
+\section*{Appendix G. E6 (old E7): the random-$h$ training set}
+
+Optional since the meeting of 20 December.
+The text is that of the old plan (18 December), with the experiment renumbered and the embedding replaced by the features of $h$ of E2.
+The first-round numbers are copied from the report of 16 December (section ``Below the trained range, an embedding of the mesh size, and a correction to fast marching'').
+That report calls its \emph{models} E0--E3; these are not the experiment numbers of this plan, so the models are named here by what they are.
+
+\textbf{Why.}
+On the log ladder the mesh size takes 16 values, each on 100 spheres.
+The first round on this ladder gave, with the $V^{4}$ allocation:
+\begin{itemize}
+\item inside the range the order holds, also on 8 resolutions between the levels that were not trained: $3.54\pm0.08$ over 24 resolutions;
+\item below the range the error is flat: $1.41\times10^{-5}$ at $h_{\min}$, and between $0.90\times10^{-5}$ and $1.21\times10^{-5}$ from $h_{\min}/2$ to $h_{\min}/16$;
+\item the $h$ embedding equals the main model at $h_{\min}$ within the seed variation ($1.54\times10^{-5}$) and is worse below the range: $4.54\times10^{-5}$ at $h_{\min}/2$ and $2.19\times10^{-4}$ at $h_{\min}/4$, that is, 4 and 24 times the main model;
+\item the correction to fast marching has $1.73\times10^{-4}$ at $h_{\min}$, 12 times the main model.
+\end{itemize}
+For the embedding the report names two possible reasons and tests neither: the embedding receives values of $h$ that it never saw, and on a unit sphere $h$ is already visible in the patch.
+E6 changes one thing: inside the range the network and the features of $h$ see a continuum of $h$, not 16 values.
+
+\textbf{The draw.}
+For mesh $j=1,\dots,100$: $\ln h_j$ is uniform on $[\ln 0.0465,\ln 0.985]$ and $V_j=\mathrm{round}(14.7/h_j^{2})$, kept between 14 and 6800; on the ladder $V\bar h^{2}\approx14.7$.
+This is the same as drawing $\ln V$ uniformly between $\ln 14$ and $\ln 6800$.
+The mesh is built by the generator of the ladder and its mean edge is measured afterwards, as on the ladder.
+The seed of the draw is stored with the data.
+\tocheck{} That the generator accepts any $V$; the 8 in-between resolutions of the first round ($V=17$ to $5{,}533$) suggest that it does.
+On average about 7 of the 100 meshes fall between two neighbouring levels of the ladder, where the ladder has 100 spheres on each level: 100 meshes in all, against 1{,}600.
+
+\proposal{} A stratified draw: divide $[\ln h_{\min},\ln h_{\max}]$ into 100 equal intervals and draw one $h$ uniformly in each.
+Every $h$ is still random and the density is still uniform in $\ln h$, but no part of the range is left empty by chance.
+This matters at the fine end, as the next paragraph shows.
+
+\textbf{Allocation of the examples.}
+The rule of the ladder is kept: the number of examples from mesh $j$ is proportional to $V_j^{k}$.
+For $k=0$ the examples are uniform in $\ln h$, as with the uniform allocation on the ladder.
+For $k=4$ the weight is $h^{-8}$: 81\% of the examples come from meshes with $h<1.23\,h_{\min}$, the same share that level 1 holds on the ladder.
+On the ladder this share is spread over the 80 training spheres of level 1, about 65k examples each.
+Here it falls on about 7 meshes; with evenly spaced values of $\ln h$ the finest mesh alone supplies about 22\% of the examples, about 1.4M of 6.4M.
+\tocheck{} That the data generator can take this many examples from one mesh of about 6{,}800 vertices (more sources per mesh).
+If it cannot, the number of meshes grows, at a cost in CPU time only: with 300 meshes the finest one supplies about 8\%.
+
+\textbf{Split and test meshes.}
+The 100 meshes are used for training and validation; none of them is a test mesh.
+\tocheck{} Whether the present recipe splits training and validation by sphere or by example: with one mesh per value of $h$, a split by mesh takes values of $h$ out of training.
+The test meshes are those of the first round, unchanged: the 20 held-out spheres on the 16 ladder levels and on the 8 resolutions between them; $V=27{,}200$ and $108{,}800$ ($h_{\min}/2$ and $h_{\min}/4$, 20 spheres) for every model; $V=435{,}200$ ($h_{\min}/8$, 5 spheres) for the two full-solution models.
+The one-step test of the first round is repeated for the full-solution models and for those with the features of $h$.
+Orders are fitted as in the report: inside the range (24 resolutions), for $V\ge48$ (19 resolutions), and below the range.
+
+\textbf{Models.}
+\begin{center}
+\small
+\begin{tabular}{@{}l>{\RL}p{5.6cm}l>{\RL}p{6.6cm}@{}}
+\toprule
+ & Trained on the random-$h$ set & Allocation & Compared with, on the ladder \\
+\midrule
+1 & full solution & $V^{4}$ & the main model \\
+2 & full solution & uniform & the uniform model \\
+3 & full solution with the features of $h$ & $V^{4}$ & E2(d) of this plan \\
+4 & full solution with the features of $h$ & uniform & $h$ embedding, uniform (first round) \\
+5 & correction $u_{\mathrm{FMM}}+h\,u_C$ & $V^{4}$ & correction, $V^{4}$ (first round) \\
+6 & additive factorization $\|x-x_0\|+u_1$ & $V^{4}$ & E3(b) of this plan \\
+7 & Huberman baseline, 3-ring & $V^{4}$ & the main baseline \\
+\bottomrule
+\end{tabular}
+\end{center}
+Models 1--6 are ours: 2 layers, 572k parameters, 4-ring, with the recipe and the number of examples of the ladder models.
+E2(c), the weighted loss, is not repeated: it checks that weighting and allocation are equivalent, which does not depend on how $h$ is drawn.
+One seed per model, as in the first round.
+
+\textbf{Reading.}
+\begin{itemize}
+\item Models 1 and 2 against the ladder models.
+  If the errors agree inside the range and the plateau is at the same level, the results do not depend on the 16 levels, and the training set can be described without a ladder.
+\item Models 3 and 4.
+  If the features of $h$ do not lose accuracy below $h_{\min}$, the failure of the first round came from the 16 isolated values of $h$ or from the old form of the embedding; E2(d) tells these two apart.
+  If they still lose it, the cause is that $h<h_{\min}$ was never seen, and no sampling inside the range repairs it.
+\item Models 5 and 6: the same two questions for the correction forms.
+\item Model 7: whether the comparison with the baseline is the same on the new set.
+  It is trained last.
+\end{itemize}
+
+\textbf{What E6 does not change.}
+The range: no training mesh has $h<h_{\min}$.
+E6 separates ``16 values'' from ``values outside the range''; it does not move the range.
+Moving the range is the subject of E2 (half of the range) and of the optional part of E5 (the wider ladder).
+
+\textbf{Cost.}
+Seven trainings, $6\times14+22=106$ GPU-hours, and about 60 GPU-hours of evaluation.
+The evaluation figure is an estimate.
+The 100 meshes and their examples cost CPU time only.
+
+\end{document}

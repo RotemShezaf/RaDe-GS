@@ -81,3 +81,5 @@ report_presentation/**/*.pptx
 report_presentation/**/*.docx
 report_presentation/**/*.pdf
 report_presentation/**/*.m4a
+# Rebuildable metric caches of the experiment-run collector (14+ MB)
+report_presentation/**/cache/

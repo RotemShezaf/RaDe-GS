@@ -1,5 +1,42 @@
-% Experiments report, 2026-11-24. Prose by hand; every number is a macro or a table written by
+% UPDATED 25.12 (2026-12-25): experiment 5 of the plan (Appendix F), first dataset: SMAL_r, 49 animals of
+%   eight species built with the TOSCA pipeline (TrainData/SMAL_r/mesh_multilevel_log_v2, 16 log levels
+%   217,600 -> 850), and the TOSCA recipe rerun on it unchanged (two trainings: ours 2-layer 4-ring, Huberman
+%   3-ring; 29 training shapes, 20 held-out shapes of three species absent from training). New Subsection
+%   "SMAL with the same recipe: unseen species" (sec:upd-smal, Tables tab:upd_sl_mae and tab:upd_sl_order,
+%   Figure fig:upd_smal); notes marked \upde in the opening remarks, Summary item 15 (new), the SMAL/SMPL item
+%   of the plan (Section sec:plan), the list "Where everything is", date line; the two trainings appear in the
+%   model tables of Appendix app:models (rows "SMAL log ladder", measured on the checkpoints). FAUST_r (100
+%   human bodies) is built and validated, not yet trained on.
+%   Every place changed on that day carries a source comment "% [updated 25.12]".
+%   Material: gen/numbers_update.tex (macros \USl...), gen/tab_upd_sl_mae.tex, gen/tab_upd_sl_order.tex,
+%   gen/fig_upd_smal_log.pdf (report_update.py, smal_log()); checkpoints/smal_r/mesh_multilevel_log_v2/;
+%   dataset pipeline scripts/real_shapes/; record plans/report_smal_log_v2_fig5_2026-12-23.md.
+% UPDATED 22.12 (2026-12-22): why the embedding of h fails below the trained range (a diagnosis on the existing
+%   checkpoints and evaluations, plus one new evaluation: E1 with the embedded h frozen at sqrt(2) h_min on the
+%   h_min spheres), and fast marching added to Figure fig:upd_below. Notes marked \updd in the opening remarks,
+%   in the caption of Figure fig:upd_below and in point 5 of Section sec:upd-below (with the new Tables
+%   tab:upd_hemb_frozen and tab:upd_hemb_pred); date line. No training was run.
+%   Every place changed on that day carries a source comment "% [updated 22.12]".
+%   Material: analysis/numbers_hemb.tex, analysis/tab_hemb_frozen.tex, analysis/tab_hemb_pred.tex
+%   (scripts/sphere_mesh/iso_log/analysis/hemb_*.py; hemb_report_numbers.py writes the three files);
+%   gen/fig_upd_below (scripts/sphere_mesh/iso_log/haber/fmm_below_range.py, drawn by report_update.py).
+% UPDATED 21.12 (2026-12-21): experiments 2 and 3 of the experiment plan of 15 December (five trainings):
+%   new Subsection "A weighted loss, a floor in the allocation, and two correction formulations"
+%   (sec:upd-e23); notes marked \updc in the opening remarks, Summary items 13 and 14 (14 is new), points 5
+%   and 6 of Section sec:upd-below, Appendix D (one new item), the list "Where everything is", date line.
+%   Every place changed on that day carries a source comment "% [updated 21.12]".
+%   Material: gen/numbers_e1.tex (macros \Etwo..., \Ethree..., \Ref..., \Uni...), gen/tab_e23_models.tex,
+%   gen/fig_e23_*.pdf (copied by the build script from report_presentation/experiments_E1_E3_2026-12/).
+% UPDATED 18.12 (2026-12-18): the complete ladder below the trained range (E1 of the experiment plan of
+%   15 December): new Subsection "Below the trained range: the complete ladder" (sec:upd-e1), notes marked
+%   \updb in Summary item 12, in point 2 and in the limits of Section sec:upd-below, date line.
+%   Every place changed on that day carries a source comment "% [updated 18.12]".
+%   Material: gen/numbers_e1.tex, gen/tab_e1_bias.tex, gen/fig_e1_*.pdf (copied by the build script from
+%   report_presentation/experiments_E1_E3_2026-12/, written by the geodesic-experiment-run skill).
+% Experiments report, 2026-11-24; UPDATED 2026-12-16 (Section "Experiments completed after 24 November",
+% notes marked \upd in the older sections, plan status, new model tables). Prose by hand; every number is a macro or a table written by
 %   scripts/sphere_mesh/iso_log/report/build_experiments_report.py   (gen/, analysis/)
+%   scripts/sphere_mesh/iso_log/report/report_update.py              (gen/numbers_update, gen/tab_upd_*, gen/fig_upd_*)
 %   the geodesic-paper-report skill                                    (generated/ -> ../paper_generated/generated)
 % Rebuild:  python scripts/sphere_mesh/iso_log/report/build_experiments_report.py
 \documentclass[11pt,a4paper]{article}
@@ -22,24 +59,91 @@
 \renewcommand{\floatpagefraction}{0.9}
 \setlist{leftmargin=*,itemsep=2pt,topsep=3pt}
 \newcommand{\todoexp}[1]{\textbf{#1}}
+% a statement added on 2026-12-16 inside the text of 2026-11-24
+\newcommand{\upd}[1]{{\color{blue!55!black}\textbf{Update, 16 December.} #1}}
+% [updated 18.12] a statement added on 2026-12-18
+\newcommand{\updb}[1]{{\color{teal!60!black}\textbf{Update, 18 December.} #1}}
+% [updated 21.12] a statement added on 2026-12-21
+\newcommand{\updc}[1]{{\color{orange!55!black}\textbf{Update, 21 December.} #1}}
+% [updated 22.12] a statement added on 2026-12-22
+\newcommand{\updd}[1]{{\color{violet!75!black}\textbf{Update, 22 December.} #1}}
+% [updated 25.12] a statement added on 2026-12-25
+\newcommand{\upde}[1]{{\color{red!60!black}\textbf{Update, 25 December.} #1}}
 
 \input{generated/numbers}
 \input{analysis/numbers_pl}
+\input{analysis/numbers_pl_appB}
 \input{gen/numbers_report}
+\input{gen/numbers_update}
+\input{gen/numbers_e1}   % [updated 18.12] macros \Eone... of the complete ladder below the range
+\input{analysis/numbers_hemb}   % [updated 22.12] macros \Hemb... of the diagnosis of the embedding of h
 
 \title{A transformer local solver for geodesics on meshes:\\ experiments completed on spheres, what they show,\\ and the plan to an ICML submission}
 \author{Rotem Shezaf}
-\date{24 November 2026}
+\date{24 November 2026\\[3pt]{\normalsize updated 16, 18, 21, 22 and 25 December 2026}}   % [updated 18.12] [updated 21.12] [updated 22.12] [updated 25.12]
+\newcommand{\rs}[1]{\textcolor{purple}{\textbf{RS: #1}}} % Rotem
+\newcommand{\rk}[1]{\textcolor{red}{RK: #1}}    % Ron Kimmel    
+\newcommand{\az}[1]{\textcolor{blue}{AZ: #1}}   % Alon
 
 \begin{document}
 \maketitle
 
-\noindent\textbf{How to read this document.} Sections 1--6 are the report: what was run, what it
+\noindent\textbf{How to read this document.} Sections 1--7 are the report: what was run, what it
 shows, what it does not show yet, and the plan. The appendices hold the detail: every trained
 model with its verified parameters (A), the exact definition of the fitted orders and of the
 asymptotic range (B), the full calculation behind the attainable-order check (C), an unfiltered
 list of weak points (D), and the complete tables (E). TOSCA results are marked $^*$: they are
 preliminary.
+
+\medskip
+\noindent\upd{Three rounds of experiments were run after the first version: robustness runs on
+the spheres, TOSCA rebuilt with the sphere recipe, and a study of the behaviour on meshes finer
+than the trained ones, with the two modifications proposed by Eldad Haber (UBC). They are
+reported in the new Section~\ref{sec:update} and summarized in items 8--13 of the Summary.
+Sections~\ref{sec:results}--\ref{sec:tosca} are the text of 24 November; where a new result
+changes one of its statements, a note in this colour says so at that place. The plan
+(Section~\ref{sec:plan}) opens with the status of every item, Appendix~\ref{app:models} lists the
+\UNewModels{} new trainings, and Appendix~\ref{app:weak} the weak points as they stand now.}
+
+% [updated 18.12]
+\medskip
+\noindent\updb{The ladder below the trained range is now complete for the main model: eight
+resolutions from $h_{\min}$ to $h_{\min}/16$, and spherical caps down to $h_{\min}/32$. It is
+reported in the new Section~\ref{sec:upd-e1}; notes in this colour mark the places it touches.}
+
+% [updated 21.12]
+\medskip
+\noindent\updc{What changed on 21 December. Experiments 2 and 3 of the plan of 15 December are
+finished: five new trainings (a floor in the $V^{4}$ allocation; the same with the embedding of
+$h$; a loss weighted by $h^{-4}$ on uniform data; a bounded correction to fast marching; an
+additive factorisation), each evaluated down to $h_{\min}/8$. They are reported in the new
+Section~\ref{sec:upd-e23} and in the new item~14 of the Summary. Notes in this colour were added
+to item~13 of the Summary, to points~5 and~6 of Section~\ref{sec:upd-below}, to
+Appendix~\ref{app:weak} (one item) and to the list of sources at the end. Nothing else was
+changed; the plan (Section~\ref{sec:plan}) and the model tables of Appendix~\ref{app:models} are
+as on 16 December and do not yet contain the five new trainings.}
+
+% [updated 22.12]
+\medskip
+\noindent\updd{What changed on 22 December. The failure of the embedding of $h$ below the trained
+range is explained: on spheres of radius one the embedded $h$ tells the network the curvature,
+the network takes a term proportional to $h^{2}$ from it, and that term is not fixed by anything
+below the range. This is in point~5 of Section~\ref{sec:upd-below}, with two new tables; it
+rests on the existing models and evaluations and on one new evaluation, and no model was
+trained. Fast marching was added to Figure~\ref{fig:upd_below}. Notes in this colour mark the
+two places; nothing else was changed.}
+
+% [updated 25.12]
+\medskip
+\noindent\upde{What changed on 25 December. The first real-shape dataset of experiment~5 of the
+plan (Appendix~F) is done: SMAL\_r, 49 animals of eight species, built with the TOSCA pipeline,
+and the TOSCA recipe rerun on it unchanged (our 4-ring model and the 3-ring baseline, trained on
+29 shapes and evaluated on 20 held-out shapes of three species absent from training, at 16
+resolutions). It is reported in the new Section~\ref{sec:upd-smal} and in the new item~15 of the
+Summary; the two trainings were added to the model tables of Appendix~\ref{app:models}, and the
+SMAL/SMPL item of the plan (Section~\ref{sec:plan}) records that FAUST\_r (100 human bodies) is
+built and validated but not yet trained on. Notes in this colour mark the places; nothing else
+was changed.}
 
 % ════════════════════════════════════════════════════════════════════════════
 \section{Summary}
@@ -67,15 +171,18 @@ preliminary.
   \OrdDiff$\,\pm\,$\OrdDiffSE, is \OrdDiffSigma{} standard errors: \emph{the orders alone do not
   separate the two methods; the errors do}. Section~\ref{sec:order} explains why the order is a
   weak headline here, and what we propose instead.
-\item \textbf{The attainable-order formula.} With $\epsilon=10^{-6}$ it gives
-  $p_{\max}=\PLLogPmaxArticle$ for the log ladder (measured \PLLogPls$\,\pm\,$\PLLogPlsErr) and
-  \PLDblPmaxArticle{} for the wide doubling ladder (measured \PLDblPls$\,\pm\,$\PLDblPlsErr). One
-  common $\epsilon=\PLepsCommon$ reproduces both within 0.2. The two assumptions behind the simple
-  formula do not hold individually, so it must not be used on short ranges; the full error model of
-  Appendix~B of the article, with \emph{one} round-off term shared by the two ladders, fits both
-  curves to within 10\% and gives the order on all \PLwindowsN{} sub-ranges to \PLmodelRMSone{} (root mean
-  square). This supports a precision floor, but does not yet prove its origin: the
-  network ran in float32 in every experiment (Section~\ref{sec:formula}).
+\item \textbf{The attainable-order formula.} We use the general expression of Appendix~B of the
+  article (Proposition ``observed order''), with $\alpha$ and $p$ fitted per network and \emph{one}
+  round-off term $\beta h^{-1}$ shared by the two ladders ($\beta=\PLBbetaOne$). On the range the
+  model describes it gives $p_{\mathrm{obs}}=\PLBLogFitPobsOne\,\pm\,\PLBLogFitPobsErrOne$ for the log
+  ladder (measured between the same two levels: \PLBLogFitTwoPt$\,\pm\,$\PLBLogFitTwoPtErr) and
+  \PLBDblFitPobsOne$\,\pm\,$\PLBDblFitPobsErrOne{} for the wide doubling ladder (measured
+  \PLBDblFitTwoPt$\,\pm\,$\PLBDblFitTwoPtErr). The same fit reproduces both curves to within 10\% and
+  the order on all \PLwindowsN{} sub-ranges to \PLmodelRMSone{} (root mean square). The simple
+  formula of Appendix~A of the article ($p=2$, unit constants, $\epsilon=10^{-6}$) gives
+  \PLBLogFitSimple{} and \PLBDblFitSimple{} on the same two ranges and is no longer used for these
+  numbers: its two assumptions do not hold. This supports a precision floor, but does not yet prove
+  its origin: the network ran in float32 in every experiment (Section~\ref{sec:formula}).
 \item \textbf{TOSCA$^*$ is not ready for the paper.} Our error is \TosRatioMin--\TosRatioMax$\times$
   below exact polyhedral distances at every resolution, but the measured order is
   \TosOrdOurs$\,\pm\,$\TosOrdOursErr. With the present ground truth an order above about \TosPcert{}
@@ -87,6 +194,84 @@ preliminary.
   (iii) close the robustness gaps a reviewer will ask about (seeds, baseline tuning, ring
   ablation). Section~\ref{sec:plan} gives the order of work against an assumed deadline of late
   January 2027.
+\end{enumerate}
+
+\noindent\upd{What the experiments of 25 November to 14 December add
+(Section~\ref{sec:update}).}
+\begin{enumerate}
+\setcounter{enumi}{7}
+\item \textbf{The comparison on spheres holds across seeds at the fine and the middle levels, but
+  not at levels 3--5.} Three seeds per method: at the finest level ours gives
+  \USeedOursMin--\USeedOursMax{} (a factor \USeedOursSpread), the 3-ring baseline
+  \USeedHubMin--\USeedHubMax{} (a factor \USeedHubSpread). Comparing geometric means over the
+  seeds, ours is the more accurate on \UGmeanWins{} of 16 levels. Comparing the \emph{worst} seed
+  of ours with the \emph{best} seed of the baseline, ours is still the more accurate on levels
+  \USepWinLevels{} (\USepFinest$\times$ at the finest), but on levels 3--5 that baseline seed is
+  better by up to \USepFineWorst$\times$. Item~2 above was written for one seed per method; its
+  sentence ``on the twelve finest it is lower'' must be weakened accordingly.
+\item \textbf{The ablations a reviewer will ask for are done.} With a 3-ring support (equal to the
+  baseline's) our solver gives \URingThreeOurs{} at the finest level, \URingThreeFinest$\times$
+  below the baseline, and is the more accurate on \URingThreeWins{} of 16 levels (not on levels
+  \URingThreeLostLevels). Without the geodesic positional encoding it is worse at all 16 levels,
+  by \UNoPeRatioFinest$\times$ at the finest and up to \UNoPeRatioMax$\times$.
+\item \textbf{The baseline was not held back by its recipe.} None of three learning-rate and
+  warm-up settings improves its finest-level error (the best reaches \UTuneBestRatio$\times$ the
+  original). The paper-style baseline (uniform examples, no floors), rerun without early
+  stopping, improves \UNoesGain$\times$ to \UNoesFinestNf; its order,
+  \UOrdNoesNf$\,\pm\,$\UOrdNoesNfErr, is still far from the 3.02 of the original paper.
+\item \textbf{TOSCA$^*$ with the sphere recipe: lower error, a baseline and held-out shapes, but
+  still an order of 2.} One network for spheres and TOSCA (572{,}162 parameters), \UTlLevels{}
+  log-spaced resolutions, \UTlShapes{} held-out shapes. Our error is below the baseline's at all
+  16 levels (\UTlHubRatMin--\UTlHubRatMax$\times$) and below exact polyhedral distances on levels
+  \UTlVtpWinLevels{} (\UTlVtpRatFinest$\times$ at the finest). The order is
+  \UTlOrdOurs$\,\pm\,$\UTlOrdOursErr{} (baseline \UTlOrdHub$\,\pm\,$\UTlOrdHubErr, polyhedral
+  \UTlOrdVtp$\,\pm\,$\UTlOrdVtpErr): the recipe that gives 3.5 on spheres gives 2 on TOSCA, as the
+  ground-truth argument of item~6 predicted (largest certifiable order about \UTlPcert).
+\item \textbf{No model keeps its order on meshes finer than those it was trained on.} Inside the
+  trained range, including \UBetweenN{} resolutions that were not in the training set, the main
+  model has order \UOrdEzeroIn$\,\pm\,$\UOrdEzeroInErr. From twice to sixteen times finer its
+  error stays between \UEzeroFineMin{} and \UEzeroFineMax{} (order
+  \UOrdEzeroBelow$\,\pm\,$\UOrdEzeroBelowErr). The cause is located: the error of a \emph{single}
+  update, measured with exact inputs, stops falling faster than $\bar h$ below the range (order
+  \UOsOrdBelow$\,\pm\,$\UOsOrdBelowErr{} against \UOsOrdIn$\,\pm\,$\UOsOrdInErr{} inside), and
+  an error $\propto\bar h$ repeated over $\sim1/\bar h$ updates is a constant. It is not round-off
+  of the inference: the same weights in float64 arithmetic agree with float32 to within
+  \UFsfMaxDiff\%. This bears on item~5: for this network the floor is a limit of what was
+  fitted, not of float32 arithmetic in the inference.
+  % [updated 18.12]
+  \updb{With the ladder complete (\EoneNbelow{} resolutions, $h_{\min}$ to $h_{\min}/16$) the
+  order below the range is \EoneOrderBelow. What remains there is a systematic relative error:
+  the predicted distance is short by \EoneBiasRatePPM{} parts per million of the distance, a
+  fraction that no longer changes with $\bar h$ and that alone accounts for the error at
+  $h_{\min}/16$. Close to the source the error keeps falling, down to $h_{\min}/32$
+  (Section~\ref{sec:upd-e1}).}
+\item \textbf{Neither an embedding of the mesh size nor learning a correction to fast marching
+  helps.} With an $h$-embedding the error is unchanged inside the range and
+  \UEoneWorseHalf--\UEoneWorseQuarter$\times$ larger below it. Learning $u_C$ in
+  $u=u_{\mathrm{FMM}}+h\,u_C$ is \UEtwoOverEzero$\times$ less accurate than learning $u$ at the
+  finest trained level, with order \UOrdEtwoIn$\,\pm\,$\UOrdEtwoInErr.
+  % [updated 21.12]
+  \updc{Both were trained again in a changed form, and the conclusion stands. With the embedding
+  and examples on every level the error still grows below the range, to \EtwoBMAEEighth{} at
+  $h_{\min}/8$. With $u_C$ bounded the error at $h_{\min}$ is \EthreeAMAEHmin, the same as
+  unbounded. A third formulation, $u=|x-x_0|+u_1$, is accurate in a single update and unstable
+  when propagated (Section~\ref{sec:upd-e23}).}
+% [updated 21.12] item 14 is new
+\item \updc{\textbf{Weighting the loss instead of the data keeps the fine-level accuracy and
+  trains every level.} With the same number of examples on every level and the loss of an example
+  weighted by $h^{-4}$, the error is \EtwoCMAEHmin{} at $h_{\min}$ (main model: \RefMAEHmin) and
+  \EtwoCMAEEighth{} at $h_{\min}/8$ (main model: \RefMAEEighth). Unlike the main model, which
+  received examples on its six finest levels only, it converges over all \EtwoCNlevelsAll{}
+  resolutions with $h\ge h_{\min}$, with order \EtwoCOrderAll; at $\bar h=0.130$ its error is
+  \EtwoCRatioMid{} times lower. One training, interrupted and resumed four times
+  (Section~\ref{sec:upd-e23}).}
+% [updated 25.12] item 15 is new
+\item \upde{\textbf{Unseen species (SMAL).} The TOSCA recipe, rerun unchanged on 49 SMAL
+  animals with 20 held-out shapes of three species absent from training, gives the same picture:
+  ours is more accurate than the baseline at \USlHubWins{} of \USlLevels{} levels
+  (\USlHubRatMin--\USlHubRatMax$\times$) and than the exact polyhedral distances on
+  \USlVtpWins{} of \USlLevels{} levels; orders \USlOrdOurs$\,\pm\,$\USlOrdOursErr{} against
+  \USlOrdHub$\,\pm\,$\USlOrdHubErr{} (Section~\ref{sec:upd-smal}).}
 \end{enumerate}
 
 % ════════════════════════════════════════════════════════════════════════════
@@ -107,10 +292,18 @@ Dataset-size sweep & both architectures, 7 nested training sets (10k to 6.4M), o
 Float precision of the pipeline & float64 against float32 data path (network float32 in both), doubling ladder ($V=217{,}600\to14$) & partly: float32 run evaluated on $V\le1700$ only \\
 TOSCA$^*$ & 70 shapes $\times$ 8 resolutions, our solver and the classical methods & preliminary \\
 Paper output & tables, figures and number macros generated from the results; compiled preview & done \\
+\midrule
+\multicolumn{3}{l}{\emph{Added between 25 November and 14 December (Section~\ref{sec:update})}} \\
+Robustness runs, spheres & two more seeds of ours and of the main baseline; ours with a 3-ring support; ours without positional encoding; the baseline with three learning-rate and warm-up settings; the paper-style baseline without early stopping & done, 10 trainings, 320/320 evaluations each \\
+TOSCA$^*$, sphere recipe & 84 shapes $\times$ 16 log-spaced resolutions ($V=217{,}600\to850$), 66 for training and 18 held out; examples $\propto V^{4}$; the sphere network; ours, the baseline, the classical methods & done, 288/288 evaluations each; preliminary \\
+Below the trained range & the two main models on 8 in-between resolutions and on meshes 2 to 16 times finer than the trained ones; the same in float64 arithmetic; one-step test & done; the two finest on 5 spheres \\
+$h$-embedding, correction to fast marching & seven trainings and two fine-tunes, both allocations & trained and evaluated; $h_{\min}/8$ open for three models \\
+Float64 network weights & 10-epoch fine-tune of the main model in float64, with a float32 control & partly: float64 run ended in epoch 8, not propagated \\
+Wider training ladder & 100 spheres $\times$ 4 new levels ($V=9617$ to $27{,}200$), validated; configurations & prepared, not trained \\
 \bottomrule
 \end{tabular}
 \end{small}
-\caption{Experiments of this round. Appendix~\ref{app:models} lists every trained model.}
+\caption{Experiments of the first round and, below the rule, those added since. Appendix~\ref{app:models} lists every trained model.}
 \end{table}
 
 \noindent\textbf{Evaluation protocol (all rows of all tables).} Each solver computes distances
@@ -122,6 +315,7 @@ the mean edge length $\bar h$.
 
 % ════════════════════════════════════════════════════════════════════════════
 \section{Results on spheres}
+\label{sec:results}
 
 \subsection{Accuracy at each resolution}
 
@@ -143,9 +337,13 @@ is \FinOurs{} against \FinHubThree{} and against \FinVtp{} for exact polyhedral 
 way: these meshes are outside what the $V^{4}$ allocation trains on (it places no example on
 levels 7--16), and the error jumps to about $0.2$.
 
+\upd{With three seeds per method (Section~\ref{sec:upd-robust}) ``lower at every level'' holds
+for levels \USepWinLevels{} whichever seeds are compared; on levels 3--5 the two methods are
+within their seed variation.}
+
 \input{gen/tab_ratios}
 
-\subsection{Order of accuracy, and why it should not be the headline}
+\subsection{Order of accuracy, and why it should not be the headline} \rs{I believe the right parameter is generalization measured by accuracy as a function of the number of samples and the number of parameters.}
 \label{sec:order}
 
 \input{generated/tables/tab_sphere_order}
@@ -157,7 +355,7 @@ decide how to use them.
 \item \textbf{The orders of ours and of the baseline overlap.} \OrdOurs$\,\pm\,$\OrdOursErr{} against
   \OrdHubThree$\,\pm\,$\OrdHubThreeErr{} (3-ring) and \OrdHubFour$\,\pm\,$\OrdHubFourErr{} (4-ring). A
   claim ``higher order than Huberman et al.'' is not supported at this level of evidence; ``lower
-  error at every resolution in the trained range'' is.
+  error at every resolution in the trained range'' is. 
 \item \textbf{The order depends on how the training examples are distributed.} The same
   architecture gives \OrdOursUni{} with a uniform allocation and \OrdOurs{} with $V^{4}$. Yet the
   $V^{4}$ model is the more accurate of the two on \emph{only \RatUniOverKfourWins{} of the 16
@@ -203,7 +401,10 @@ fair:
   reproduce the order 3.02 reported in the paper. Two reasons are possible and not yet separated:
   the paper trains on a different sphere dataset and resolution range, and \emph{this particular
   run was cut by early stopping at epoch 95 of 200} (Appendix~\ref{app:weak}). It must be rerun
-  before it is shown.
+  before it is shown. \upd{Rerun without early stopping: finest-level error \UNoesFinestNf{}
+  (\UNoesGain$\times$ lower), order \UOrdNoesNf$\,\pm\,$\UOrdNoesNfErr. Early stopping was
+  therefore not the reason; the order 3.02 is still not reproduced
+  (Section~\ref{sec:upd-robust}).}
 \end{itemize}
 Removing the safety floors of our propagation (Euclidean lower bound, monotonicity) changes the
 errors of the $V^{4}$ baselines by less than 3\% at every level, and those of the uniform baselines by
@@ -228,6 +429,9 @@ are not monotone at the large end: the full-data trial of our solver is \SeedOur
 the main run although it repeats it with another train/validation split. That factor is our only
 estimate of the run-to-run variation so far (every experiment uses one seed), and it is the
 uncertainty to keep in mind for every ratio in this report.
+\upd{Three seeds now exist for our $V^{4}$ model and for the main baseline
+(Section~\ref{sec:upd-robust}): at the finest level ours varies by a factor \USeedOursSpread, the
+baseline by \USeedHubSpread.}
 
 \subsection{Float precision of the data path}
 
@@ -245,43 +449,75 @@ float32 in both runs, so the precision of the network itself has never been vari
 \section{Do the convergence ranges suit the attainable-order formula?}
 \label{sec:formula}
 
-The article estimates the largest order that can be measured on a range of resolutions
-$[h_{\min},h_{\max}]$ at numerical precision $\epsilon$,
-\begin{equation}
-p_{\max}\;\approx\;\frac{\ln\!\big(h_{\max}^{2}\,h_{\min}/\epsilon\big)}{\ln\!\big(h_{\max}/h_{\min}\big)},
-\label{eq:pmax}
-\end{equation}
-from two assumptions: the coarsest level is limited by the polyhedral approximation,
-$E(h_{\max})\sim h_{\max}^{2}$, and the finest by accumulated round-off, $E(h_{\min})\sim\epsilon/h_{\min}$.
-It is the special case of the error model of its Appendix~B,
+The article estimates the order that can be measured on a range of resolutions
+$[h_{\min},h_{\max}]$ from the error model of its Appendix~B,
 \begin{equation}
 E(h)=\alpha\,h^{p}+\beta\,h^{-s},\qquad s=1\ \text{(worst-case round-off)},\quad s=\tfrac12\ \text{(independent round-off errors)}.
 \label{eq:model}
 \end{equation}
-We tested both on the two ranges we have: the log ladder (16 levels, $\bar h=\PLLogHmin$ to
+The order observed between the two ends of the range is then (Proposition ``observed order'' there)
+\begin{equation}
+p_{\mathrm{obs}}(h_{\min},h_{\max})\;=\;p\;-\;
+\frac{\ln\!\big(1+\rho(h_{\min})\big)-\ln\!\big(1+\rho(h_{\max})\big)}{\ln\!\big(h_{\max}/h_{\min}\big)},
+\qquad \rho(h)=\frac{\beta}{\alpha\,h^{p+s}},
+\label{eq:pobs}
+\end{equation}
+where $\rho(h)$ is the ratio of the round-off term to the discretization term at resolution $h$
+($\rho=1$ at the crossover resolution $h_\ast$). This is the formula used in this report. When the
+coarsest level is purely in the discretization regime and the finest purely in the round-off regime,
+$\rho(h_{\max})\ll1\ll\rho(h_{\min})$, it reduces to
+$\ln(\alpha h_{\max}^{p}h_{\min}^{s}/\beta)/\ln(h_{\max}/h_{\min})$ (the Corollary), and with
+$p=2$, $s=1$, $\alpha=1$, $\beta=\epsilon$ to the simple formula of the main text and Appendix~A,
+\begin{equation}
+p_{\max}\;\approx\;\frac{\ln\!\big(h_{\max}^{2}\,h_{\min}/\epsilon\big)}{\ln\!\big(h_{\max}/h_{\min}\big)} .
+\label{eq:pmax}
+\end{equation}
+We have two ranges: the log ladder (16 levels, $\bar h=\PLLogHmin$ to
 $\PLLogHmax$) and the doubling ladder, which is not log-spaced and much wider
 ($\bar h=\PLDblHmin$ to $\PLDblHmax$, 15 levels). The two ladders use \emph{different networks}
-(572k and 969k parameters) trained on different resolutions. The calculation is in
-Appendix~\ref{app:pl}; the tool takes further ranges as they are measured.
+(572k and 969k parameters) trained on different resolutions. \emph{Both ranges are used together to
+fit the parameters of Eq.~\eqref{eq:pobs}}: $\alpha$ and $p$ belong to a network and are fitted per
+ladder; the round-off term $\beta$ belongs to the arithmetic and is one number shared by the two.
+The calculation is in Appendix~\ref{app:pl}; the tool takes further ranges as they are measured.
 
-\paragraph{1. Plugging in.} Table~\ref{tab:pl_plugin}. With the article's $\epsilon=10^{-6}$ the
-formula gives \PLLogPmaxArticle{} for the log ladder, where we measure
-\PLLogPls$\,\pm\,$\PLLogPlsErr, and \PLDblPmaxArticle{} for the doubling ladder, where we measure
-\PLDblPls$\,\pm\,$\PLDblPlsErr. The $\epsilon$ that each ladder implies is \PLLogEpsImpl{} and
-\PLDblEpsImpl: a factor three apart. The single value that fits both best,
-$\epsilon=\PLepsCommon$, gives \PLLogPmaxCommon{} and \PLDblPmaxCommon{} --- within
-one to two standard errors of both measurements. With float32 machine epsilon
-($1.19\times10^{-7}$) the formula overshoots (\PLLogPmaxFthirtyTwo{} and \PLDblPmaxFthirtyTwo).
+\paragraph{1. The Appendix-B formula on both ranges.} Table~\ref{tab:pl_appB}. The joint fit with
+$s=1$ gives $p=\PLBLogPOne\,\pm\,\PLBLogPErrOne$, $\alpha=\PLBLogAlphaOne$ for the log-ladder
+network, $p=\PLBDblPOne\,\pm\,\PLBDblPErrOne$, $\alpha=\PLBDblAlphaOne$ for the doubling-ladder
+network, and the shared $\beta=\PLBbetaOne$; the crossover resolutions are $h_\ast=\PLBLogHstarOne$
+and \PLBDblHstarOne. Eq.~\eqref{eq:pobs} is evaluated on the range the model describes, i.e.\ from
+the finest level up to the coarsest level before the collapse of the learned solver:
+\begin{itemize}
+\item log ladder, levels \PLBLogFitLevels{} ($\bar h=\PLBLogFitHmin$ to \PLBLogFitHmax):
+  $p_{\mathrm{obs}}=\PLBLogFitPobsOne\,\pm\,\PLBLogFitPobsErrOne$; measured between the same two
+  levels \PLBLogFitTwoPt$\,\pm\,$\PLBLogFitTwoPtErr{} (least squares over the range:
+  \PLBLogFitLS$\,\pm\,$\PLBLogFitLSErr);
+\item doubling ladder, levels \PLBDblFitLevels{} ($\bar h=\PLBDblFitHmin$ to \PLBDblFitHmax):
+  $p_{\mathrm{obs}}=\PLBDblFitPobsOne\,\pm\,\PLBDblFitPobsErrOne$; measured
+  \PLBDblFitTwoPt$\,\pm\,$\PLBDblFitTwoPtErr{} (least squares: \PLBDblFitLS$\,\pm\,$\PLBDblFitLSErr).
+\end{itemize}
+The formula is within \PLBmaxDevFit{} of the measured order on both ranges; the simple formula on
+the same ranges is off by up to \PLBmaxDevFitSimple. With $s=\tfrac12$ the result is the same within
+0.02 (\PLBLogFitPobsHalf{} and \PLBDblFitPobsHalf). Three remarks:
+\begin{itemize}
+\item \emph{The order lost to round-off differs between the ladders.} On the log ladder the
+  finest level is still above the crossover ($\rho(h_{\min})=\PLBLogFitRhoMinOne$), so the attainable
+  order is only 0.07 below the network's $p$. On the doubling ladder the finest level is well below
+  it ($\rho(h_{\min})=\PLBDblFitRhoMinOne$) and the attainable order is 0.47 below $p$. The low
+  order of the doubling ladder is therefore mostly the floor, not a worse network.
+\item \emph{The two-regime limit is not reached on the log ladder.} The Corollary requires
+  $\rho(h_{\min})\gg1$; it gives \PLBLogFitPcorOne{} there, an overestimate, and
+  \PLBDblFitPcorOne{} on the doubling ladder, where the condition holds. Eq.~\eqref{eq:pobs} must be
+  used in its full form.
+\item \emph{On the full ranges} (coarsest level $\bar h=0.985$) the formula gives
+  \PLBLogFullPobsOne{} and \PLBDblFullPobsOne{} against measured two-point orders of
+  \PLBLogFullTwoPt{} and \PLBDblFullTwoPt. The difference is the collapse of the learned solver on
+  the coarsest meshes, which lowers $E(h_{\max})$ below $\alpha h_{\max}^{p}$ and which the model
+  does not contain. These rows are an extrapolation and are not a test of the formula.
+\end{itemize}
+The agreement on the fitted ranges is a consistency check and not an independent prediction: the
+five parameters were fitted to the same 25 levels.
 
-\paragraph{2. The two assumptions.} Table~\ref{tab:pl_assumptions}. Neither holds as stated. At the
-coarsest level the error is \emph{not} $h_{\max}^{2}$: it is \PLLogCoarseRatio{} (log ladder) and
-\PLDblCoarseRatio{} (doubling ladder) of it, because the coarsest meshes are in the regime where the
-learned solver has collapsed, which the model does not describe. At the finest level the error is
-0.65 and 0.09 of $\epsilon/h_{\min}$. On the log ladder the two deviations nearly cancel, which
-is why $\epsilon=10^{-6}$ looks exact there; the agreement of 3.51 with 3.53 is therefore partly
-a coincidence and should not be quoted as a confirmation.
-
-\paragraph{3. The full model.} Table~\ref{tab:pl_fits}, Figure~\ref{fig:pl_model}. Fitting
+\paragraph{2. The fit behind it.} Table~\ref{tab:pl_fits}, Figure~\ref{fig:pl_model}. Fitting
 Eq.~\eqref{eq:model} to both ladders at once, on the levels on the fine side of the collapse, with
 $\alpha$ and $p$ per network and \emph{one shared floor term}:
 \begin{itemize}
@@ -299,18 +535,34 @@ $\alpha$ and $p$ per network and \emph{one shared floor term}:
   float32 machine epsilon --- an order-one constant, as the model requires.
 \end{itemize}
 
-\paragraph{4. Sub-ranges.} Table~\ref{tab:pl_windows}, Figure~\ref{fig:pl_windows}. On the
-\PLwindowsN{} sub-ranges of at least five levels, Eq.~\eqref{eq:pmax} is off by \PLwindowsRMS{}
-(root mean square): it needs both regimes inside the range. The fitted model~\eqref{eq:model},
-evaluated on the same levels, is off by \PLmodelRMSone. This is a consistency check, not an
-independent prediction, since the model was fitted to these data.
+\paragraph{3. Sub-ranges.} Table~\ref{tab:pl_windows}, Figure~\ref{fig:pl_windows}. On the
+\PLwindowsN{} sub-ranges of at least five levels, the fitted model~\eqref{eq:model}, evaluated on
+the same levels, differs from the measured least-squares order by \PLmodelRMSone{} (root mean
+square). The simple formula~\eqref{eq:pmax} is off by \PLwindowsRMS: it needs both regimes inside
+the range. This is again a consistency check, since the model was fitted to these data.
 
-\paragraph{Answer.} The ranges are suitable for the \emph{model} (both reach the fine-level floor
-and have ten or more levels above it), and the measured orders are what the model gives. They are
-not suitable for the \emph{simple formula} as a quantitative statement: its coarse-end assumption
-fails on both ladders because of the collapse, and it should be replaced, in the article, by the
-general expression of Appendix~B (Proposition ``observed order''), with $\alpha$, $p$, $\beta$
-fitted. For planning a ladder the simple formula is still a useful first estimate.
+\paragraph{4. The simple formula, for comparison.} Tables~\ref{tab:pl_plugin}
+and~\ref{tab:pl_assumptions}. Eq.~\eqref{eq:pmax} on the full ranges with the article's
+$\epsilon=10^{-6}$ gives \PLLogPmaxArticle{} for the log ladder (measured least-squares order
+\PLLogPls$\,\pm\,$\PLLogPlsErr) and \PLDblPmaxArticle{} for the doubling ladder
+(\PLDblPls$\,\pm\,$\PLDblPlsErr). The $\epsilon$ that each ladder implies is \PLLogEpsImpl{} and
+\PLDblEpsImpl, a factor three apart; the single value that fits both best,
+$\epsilon=\PLepsCommon$, gives \PLLogPmaxCommon{} and \PLDblPmaxCommon; float32 machine epsilon
+($1.19\times10^{-7}$) overshoots (\PLLogPmaxFthirtyTwo{} and \PLDblPmaxFthirtyTwo). These numbers
+look acceptable, but neither assumption of the formula holds. At the coarsest level the error is
+\PLLogCoarseRatio{} (log ladder) and \PLDblCoarseRatio{} (doubling ladder) of $h_{\max}^{2}$,
+because the coarsest meshes are in the collapsed regime. At the finest level the error is 0.65 and
+0.09 of $\epsilon/h_{\min}$. On the log ladder the two deviations nearly cancel, which is why
+$\epsilon=10^{-6}$ looks exact there: the agreement of 3.51 with 3.53 is partly a coincidence, and
+on the ranges without the collapse (paragraph~1) the same formula is off by up to
+\PLBmaxDevFitSimple. For this reason the simple formula is not used for any number of this report
+outside this paragraph.
+
+\paragraph{Answer.} The ranges are suitable for the Appendix-B formula: both reach the fine-level
+floor and have ten or more levels above it, one shared round-off term describes both, and
+Eq.~\eqref{eq:pobs} returns the measured orders to within \PLBmaxDevFit. In the article the simple
+formula should likewise be replaced by Eq.~\eqref{eq:pobs} with $\alpha$, $p$, $\beta$ fitted. For
+planning a ladder before any data exist, the simple formula is still a useful first estimate.
 
 \paragraph{What is not shown.} The fit establishes that there is a floor, that it is common to two
 different networks, and that it has the size of float32 round-off under the stochastic
@@ -326,6 +578,19 @@ accumulation law. It does \emph{not} show that the floor is caused by round-off:
   (Table~\ref{tab:pl_forecast}).
 \end{itemize}
 The experiments that decide this are in Section~\ref{sec:plan-precision}.
+
+\upd{Two of these points are now settled for the log-ladder network
+(Section~\ref{sec:upd-below}). (i)~The arithmetic of the inference is not the limit: the same
+weights run in float64 give the same errors to within \UFsfMaxDiff\% on meshes up to sixteen
+times finer than the trained ones. (ii)~On those finer meshes the error neither rises nor keeps
+falling; it stays near $10^{-5}$ (order \UOrdEzeroBelow$\,\pm\,$\UOrdEzeroBelowErr), because the
+error of a single update becomes proportional to $\bar h$. In the terms of
+Eq.~\eqref{eq:model} this is a floor that does not depend on the resolution ($s=0$), set by the
+accuracy of the fitted network. Two limits of this evidence: it is measured \emph{outside} the
+trained range, whereas Eq.~\eqref{eq:model} was fitted inside it; and the forecast of
+Table~\ref{tab:pl_forecast} concerns the doubling-ladder network at $V=435{,}200$, which was not
+evaluated. Whether \emph{training} in float64 lowers the floor is still open: a short
+fine-tune showed no gain, but it was not completed.}
 
 \begin{figure}[t]
 \centering
@@ -367,10 +632,782 @@ evaluation restricted to levels far coarser than the reference (only the \TosLev
 levels, $\bar h\ge\TosHok$, satisfy that for order 3.5 today). Section~\ref{sec:plan-data} lists
 the options.
 
+\upd{TOSCA was rebuilt with the sphere recipe and evaluated on held-out shapes, with the
+baseline trained on the same data (Section~\ref{sec:upd-tosca}). The order is
+\UTlOrdOurs$\,\pm\,$\UTlOrdOursErr, which is what the argument above allows; the ground-truth
+budget itself has not been verified yet.}
+
+\FloatBarrier
+% ════════════════════════════════════════════════════════════════════════════
+\section{Experiments completed after 24 November}
+\label{sec:update}
+
+\noindent\upd{This section is new.} It covers three rounds, run between 25 November and
+14 December. Every number is computed from the stored evaluations by the script that builds this
+report. One training run stands behind every row unless seeds are named.
+
+\subsection{Robustness of the comparison on spheres}
+\label{sec:upd-robust}
+
+Ten trainings, each a copy of a configuration of Section~\ref{sec:results} with one named
+setting changed, each evaluated on the same 320 meshes with the protocol of Section~2
+(Table~\ref{tab:upd_robust}; ratios per level in Table~\ref{tab:upd_ratios}).
+
+\input{gen/tab_upd_robust}
+\input{gen/tab_upd_ratios}
+
+\paragraph{Seeds.} A seed changes the train/validation split, the initial weights and the order
+of the examples together; the three are not separated. Our solver is stable: finest-level error
+\USeedOursMin--\USeedOursMax{} over three seeds, order \UOrdOursSeedMin--\UOrdOursSeedMax, and on
+the twelve finest levels no two seeds differ by more than a factor \USeedOursSpreadMax. The
+baseline is not: two seeds agree and the third is \USeedHubSpread$\times$ worse at the finest
+level (\USeedHubMin{} to \USeedHubMax), with order \UOrdHubSeedMin{} instead of
+\UOrdHubSeedMax; on the twelve finest levels two seeds differ by up to a factor
+\USeedHubSpreadMax. The factor \SeedOurs{} that Section~3.4 took as our run-to-run variation at
+the finest level (the full-data sweep trial against the main run) is not reproduced by the seeds
+there (\USeedOursSpread). That trial differs from the main run in more than its seed, and we
+have not looked for the reason.
+
+Two ways to compare the methods with seeds (Table~\ref{tab:upd_ratios}, rows 1--2):
+\begin{itemize}
+\item \emph{Geometric mean over the three seeds of each method:} ours is the more accurate on
+  \UGmeanWins{} of 16 levels, by \UGmeanFinest$\times$ at the finest; the baseline is the more
+  accurate on levels \UGmeanLostLevels. The baseline's third seed raises its mean, so this row
+  flatters our solver.
+\item \emph{Worst seed of ours against the best seed of the baseline, level by level:} ours is
+  the more accurate on levels \USepWinLevels{} (\USepFinest$\times$ at the finest, up to
+  \USepFineMax$\times$ at level 9). On levels 3--5 the best baseline seed is the more accurate,
+  by up to \USepFineWorst$\times$; on levels 13--16, where both methods have collapsed (errors
+  of 0.1 to 0.25), the best baseline seed is equal or better.
+\end{itemize}
+The claim the data support is therefore: lower error at the two finest levels and at levels
+6--12, for every pairing of seeds; no separation at levels 3--5.
+
+\paragraph{Equal supports.} Our solver trained with a 3-ring support has order
+\UOrdOursRingThree$\,\pm\,$\UOrdOursRingThreeErr{} and is \URingCostFinest$\times$ less accurate
+than the 4-ring model at the finest level. Against the 3-ring baseline (seed 42 for both) it is
+the more accurate on \URingThreeWins{} of 16 levels, by \URingThreeFinest$\times$ at the finest
+and up to \URingThreeMax$\times$; on levels \URingThreeLostLevels{} the baseline is the more
+accurate (ratio down to \URingThreeMin). The advantage in the main table is thus not produced by
+the larger support alone, but with equal supports the gap at the finest level is
+\URingThreeFinest$\times$, not \RatMainFinest$\times$.
+
+\paragraph{Positional encoding.} The same model trained without the geodesic positional encoding
+is less accurate at all 16 levels: \UNoPeRatioFinest$\times$ at the finest, up to
+\UNoPeRatioMax$\times$ at level \UNoPeRatioMaxLevel, and within 10\% on the four collapsed coarse
+levels. Only this variant was trained; the Euclidean and fast-marching variants of the encoding
+listed in the plan were not.
+
+\paragraph{Baseline recipe.} Three settings were tried for the 3-ring $V^{4}$ baseline: learning
+rate $3\times10^{-4}$, $10^{-4}$ and $10^{-3}$, each with 10 warm-up epochs (the original:
+$10^{-3}$, no warm-up). None lowers the finest-level error; the best reaches
+\UTuneBestRatio$\times$ the original and the worst \UTuneWorstRatio$\times$. Taking at every
+level the best of the four recipes, our model (seed 42) is still the more accurate on
+\UTuneVsOursWins{} of 16 levels (\RatMainWins{} against the original recipe alone). At learning
+rate $10^{-3}$ the baseline ends at one of two error levels at the finest resolution, about
+$4\times10^{-5}$ (seeds 42 and 43) or about $1.3\times10^{-4}$ (seed 44, and seed 42 with
+warm-up). We read this as an unstable optimization at that learning rate; we did not test that
+reading. If seeds of the baseline are shown in the paper, the setting $3\times10^{-4}$ with
+warm-up may be the safer recipe; it was run once.
+
+\paragraph{The setting of the original paper.} The 3-ring baseline with uniform examples,
+propagated without floors, was rerun for the full 200 epochs without early stopping. Its
+finest-level error improves from \UEsFinestNf{} to \UNoesFinestNf{} and its order from
+\OrdHubPaper$\,\pm\,$\OrdHubPaperErr{} to \UOrdNoesNf$\,\pm\,$\UOrdNoesNfErr. Early stopping was
+not what kept the order low. The remaining candidate is the difference in data: the paper
+trains on another sphere dataset and resolution range.
+
+\subsection{TOSCA$^*$ with the sphere recipe}
+\label{sec:upd-tosca}
+
+\paragraph{What was built.} A new ladder of 16 log-spaced levels per shape
+($V=\UTlVfine\to\UTlVcoarse$, ratio 1.45), obtained by decimating the existing finest mesh with
+the source vertices locked. The reference mesh ($\sim$2M vertices), the sources and the exact
+polyhedral distances are those of Section~\ref{sec:tosca}, unchanged. All 84 shapes pass the
+mesh validation on all 16 levels. 18 shapes (about a fifth of the poses of every subject) are
+held out and never used in training. The training set has $8.0$M examples with allocation
+$\propto V^{4}$, which places examples on levels \UTlTrainedLevels{} only; the data path is
+float64 with a float32 network, while the labels and coordinates stay float32 on disk. Our
+network is the 2-layer sphere network (572{,}162 parameters, counted on the checkpoint); the
+baseline is the 3-ring model trained on the same examples without early stopping.
+
+\input{gen/tab_upd_tl_mae}
+\input{gen/tab_upd_tl_order}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.56\textwidth]{gen/fig_upd_tosca_log.pdf}
+\caption{Convergence on the \UTlShapes{} held-out TOSCA$^*$ shapes, 16 log-spaced resolutions.
+Legend: fitted order over all resolutions, then over the automatically detected asymptotic
+range.}
+\label{fig:upd_tosca}
+\end{figure}
+
+\paragraph{Results} (Table~\ref{tab:upd_tl_mae}, Figure~\ref{fig:upd_tosca}).
+\begin{itemize}
+\item \emph{Against the baseline:} our error is lower at all \UTlHubWins{} levels, by
+  \UTlHubRatMin--\UTlHubRatMax$\times$ (\UTlOursFinest{} against \UTlHubFinest{} at the finest).
+\item \emph{Against exact polyhedral distances:} lower on levels \UTlVtpWinLevels{}
+  (\UTlVtpRatFinest$\times$ at the finest, at most \UTlVtpRatMax$\times$); on levels
+  \UTlVtpLostLevels{}, far outside the trained levels, it is up to 5\% higher.
+\item \emph{Order} (Table~\ref{tab:upd_tl_order}): ours \UTlOrdOurs$\,\pm\,$\UTlOrdOursErr, the
+  baseline \UTlOrdHub$\,\pm\,$\UTlOrdHubErr, exact polyhedral \UTlOrdVtp$\,\pm\,$\UTlOrdVtpErr. On
+  the trained levels \UTlTrainedLevels{} alone: ours \UTlOrdOursTrained$\,\pm\,$\UTlOrdOursTrainedErr,
+  the baseline \UTlOrdHubTrained$\,\pm\,$\UTlOrdHubTrainedErr, exact polyhedral
+  \UTlOrdVtpTrained$\,\pm\,$\UTlOrdVtpTrainedErr.
+\item \emph{The baseline needs the floors here.} Propagated without them (Algorithm~1 of the
+  original paper) it diverges on \UTlNfDiverged{} of \UTlNfMeshes{} meshes
+  (\UTlNfDivergedShapes{} shapes), with errors above $10^{30}$ at some vertices; with the floors
+  all \UTlNfMeshes{} runs are regular. On spheres the floors changed little (Section~3.3). Our
+  solver was not run without floors on TOSCA.
+\end{itemize}
+
+\paragraph{Reading.} The sphere recipe carried over what it could: one network for both
+datasets, a held-out evaluation, a baseline trained on the same data, and a lower error than
+both the baseline and the polyhedral distances on the trained levels. It did not carry over the
+order: \UTlOrdOurs{} on TOSCA against \OrdOurs{} on spheres. Repeating the estimate of
+Section~\ref{sec:tosca} on the new ladder, the reference has an error of about \UTlGtErr, our
+error at the finest level is only \UTlOursOverGt{} times larger, and the largest order the ladder
+can certify is about \UTlPcert. On the trained levels our order equals that of the exact
+polyhedral distances, which are themselves measured against the same second-order reference.
+Both facts are what a reference-limited measurement would give, and both are also what a solver
+that is second order on these shapes would give. This experiment cannot tell the two apart; a
+reference that is accurate enough can (plan item B.1).
+
+Limits: one seed; the held-out shapes are unseen poses of subjects seen in training, not unseen
+subjects; the numbers of Section~\ref{sec:tosca} (\TosOrdOurs{} on 70 training shapes, other
+levels, another network) are not comparable with these, so the change from \TosOrdOurs{} to
+\UTlOrdOurs{} is not evidence of a higher order.
+
+\subsection{SMAL with the same recipe: unseen species}
+\label{sec:upd-smal}
+
+% [updated 25.12] whole subsection added on 2026-12-25
+\upde{Experiment E5 (Appendix~F of the experiment plan), first dataset. Everything below was run with
+the recipe of Section~\ref{sec:upd-tosca} unchanged; only the shapes differ.}
+
+\paragraph{What was built.} SMAL\_r: 49 animal meshes of 8 species (low-resolution templates of
+about 5{,}200 vertices, research licence), each refined to a reference mesh of $\sim$2M vertices
+(butterfly subdivision $\times 4$, then isotropic remeshing), 64 farthest-point sources with exact
+polyhedral distances computed on the reference mesh, and the same 16 log-spaced levels
+($V=\USlVfine\to\USlVcoarse$, ratio 1.45) obtained by decimation with the sources locked. All 49
+shapes pass the mesh validation on all levels. The split is by species: 29 training shapes (cow,
+dog, fox, lion, wolf) and \USlShapes{} held-out shapes of three species that never appear in
+training (cougar, hippopotamus, horse). The training set has $8.0$M examples with allocation
+$\propto V^{4}$ (levels \USlTrainedLevels{} only), float64 data path, float32 network; the
+neighbour caps were re-derived on these meshes (saved 103 / 166, model 39 / 67 for 3 / 4 rings).
+The two networks and all hyper-parameters are those of the TOSCA$^*$ run: ours is the 2-layer
+network (572{,}162 parameters), the baseline the 3-ring model of Huberman et al.\ trained on the
+same examples without early stopping. Both trainings ran to their last epoch without a restart;
+best validation errors $1.76\times10^{-4}$ (ours) and $6.30\times10^{-4}$ (baseline), against
+$2.51\times10^{-4}$ and $8.03\times10^{-4}$ on TOSCA$^*$. The checkpoints are kept for the transfer
+experiments of E5 under \texttt{checkpoints/smal\_r/mesh\_multilevel\_log\_v2/}.
+
+\input{gen/tab_upd_sl_mae}
+\input{gen/tab_upd_sl_order}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.56\textwidth]{gen/fig_upd_smal_log.pdf}
+\caption{Convergence on the \USlShapes{} held-out SMAL shapes (three species unseen in
+training), 16 log-spaced resolutions. Legend: fitted order over all resolutions, then over the
+automatically detected asymptotic range.}
+\label{fig:upd_smal}
+\end{figure}
+
+\paragraph{Results} (Table~\ref{tab:upd_sl_mae}, Figure~\ref{fig:upd_smal}).
+\begin{itemize}
+\item \emph{Against the baseline:} our error is lower at \USlHubWins{} of \USlLevels{} levels, by
+  \USlHubRatMin--\USlHubRatMax$\times$ (\USlOursFinest{} against \USlHubFinest{} at the finest).
+\item \emph{Against exact polyhedral distances:} lower on levels \USlVtpWinLevels{}
+  (\USlVtpRatFinest$\times$ at the finest, at most \USlVtpRatMax$\times$); on levels
+  \USlVtpLostLevels{} the ratio falls to \USlVtpRatMin.
+\item \emph{Order} (Table~\ref{tab:upd_sl_order}): ours \USlOrdOurs$\,\pm\,$\USlOrdOursErr, the
+  baseline \USlOrdHub$\,\pm\,$\USlOrdHubErr, exact polyhedral \USlOrdVtp$\,\pm\,$\USlOrdVtpErr. On
+  the trained levels \USlTrainedLevels{} alone: ours \USlOrdOursTrained$\,\pm\,$\USlOrdOursTrainedErr,
+  the baseline \USlOrdHubTrained$\,\pm\,$\USlOrdHubTrainedErr, exact polyhedral
+  \USlOrdVtpTrained$\,\pm\,$\USlOrdVtpTrainedErr.
+% [updated 26.12] the no-floor pass is complete (320 meshes); the sentence states the result instead of a count in progress
+\item \emph{Without the floors} (Algorithm~1 of the original paper) the baseline diverges on
+  \USlNfDiverged{} of \USlNfMeshes{} meshes here, against \UTlNfDiverged{} of \UTlNfMeshes{} on
+  TOSCA$^*$; its error without the floors is \USlNfRatioMin--\USlNfRatioMax{} times the error with them
+  (mean over the levels \USlNfRatioMean), so on these meshes the floors change little, as on spheres.
+\end{itemize}
+
+\paragraph{Reading.} This is the first test on shapes whose species the networks never saw, and
+the picture of Section~\ref{sec:upd-tosca} largely repeats: the same network, trained on the same
+amount of data with the same allocation, is more accurate than the baseline at every level, and
+more accurate than the exact polyhedral distances computed on the evaluated mesh on
+\USlVtpWins{} of \USlLevels{} levels (on levels \USlVtpLostLevels{} it is up to
+$1/\USlVtpRatMin\approx1.2\times$ higher). The orders are those of the polyhedral distances
+themselves: ours \USlOrdOurs, exact polyhedral \USlOrdVtp{} over all levels, and
+\USlOrdOursTrained{} against \USlOrdVtpTrained{} on the trained levels. Unlike TOSCA$^*$, the
+reference is not the visible limit here: its error is about \USlGtErr, \USlOursOverGt{} times
+below our finest error, and the ladder could certify an order of about \USlPcert, above what is
+measured; on these meshes the solver follows the second-order behaviour of the polyhedral
+distances it was trained on. The cross-dataset transfers of E5 (TOSCA $\to$ SMAL, SMAL $\to$
+TOSCA, spheres $\to$ both) use these checkpoints and are not run yet. Limits: one seed; 29
+training shapes, fewer than TOSCA's 66.   % [updated 26.12] no-floor pass complete
+
+\subsection{Below the trained range, an embedding of the mesh size, and a correction to fast marching}
+\label{sec:upd-below}
+
+\paragraph{Questions} (raised by Eldad Haber). (1)~A solver trained on resolutions in
+$[h_{\min},h_{\max}]$: does it keep its order on meshes with $h_{\min}/2$, $/4$, $/8$, $/16$?
+(2)~Does an embedding of the mesh size $h$, added to the network the way a time embedding is
+added to a diffusion model, improve the accuracy or the order? (3)~Is it better to learn a
+correction $u_C$ in $u=u_{\mathrm{FMM}}+h\,u_C$ than the solution $u$?
+
+\paragraph{Set-up.} Base: the log-ladder sphere models of Section~\ref{sec:results} (2-layer
+transformer, 4-ring), with both the $V^{4}$ and the uniform allocation, since with $V^{4}$ most
+examples come from the finest level. Models:
+\begin{itemize}
+\item E0: the existing models (full solution, no embedding).
+\item E1: sinusoidal features of $\log h$ ($h$ = local mean edge length at the target vertex)
+  through a small network whose last layer starts at zero, added to every token. E1L: the same
+  with the raw value of $h$. E1ft: E1 started from the E0 weights, 30 epochs.
+\item E2: the network output is read as $u_C$ and $u=u_{\mathrm{FMM}}+h\,u_C$ is formed before
+  the loss; $u_{\mathrm{FMM}}$ is fast marching on the whole mesh from the same source. E3: E2
+  with the embedding of E1.
+\end{itemize}
+Evaluation, always on held-out spheres with one source and the analytic distance: the 16
+trained levels; \UBetweenN{} new resolutions between them ($V=\UBetweenVmax$ to \UBetweenVmin),
+which no model saw; and finer meshes with $V=27{,}200$ and $108{,}800$ (20 spheres),
+$435{,}200$ (5 spheres) and $1{,}740{,}800$ (5 spheres, main model only), i.e.\
+$\bar h=h_{\min}/2$ to $h_{\min}/16$ with $h_{\min}=\UHmin$.
+
+\input{gen/tab_upd_below}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{gen/fig_upd_below.pdf}
+\caption{Error against resolution, inside and below the trained range (shaded), for the four
+main models and the two allocations. Points left of the shaded band are meshes finer than any
+used in training.
+% [updated 22.12]
+\protect\updd{Grey, dotted: fast marching on the same meshes and from the same source
+(\HembFmmLevels{} resolutions, down to $V=\HembFmmFinestV$); it has no training data, so the curve
+is the same in both panels. Its error is \HembFmmHmin{} at $h_{\min}$ and \HembFmmEighth{} at
+$h_{\min}/8$, \HembFmmOverEzeroHmin{} and \HembFmmOverEzeroEighth{} times that of the main $V^{4}$ model.}}
+\label{fig:upd_below}
+\end{figure}
+
+\paragraph{1. Inside the range the order holds, also at resolutions that were not trained.}
+Over the \UInRangeN{} resolutions (16 trained, \UBetweenN{} in between) the main model has order
+\UOrdEzeroIn$\,\pm\,$\UOrdEzeroInErr, against \OrdOurs$\,\pm\,$\OrdOursErr{} over the 16 trained
+ones (Table~\ref{tab:upd_below}). Without the five coarsest resolutions ($V<48$), where both the
+collapse of Section~\ref{sec:results} and the next point act, it is
+\UOrdEzeroInFE$\,\pm\,$\UOrdEzeroInFEErr.
+
+\paragraph{2. Below the range no model keeps its order.} The error of the main model is
+\UEzeroHmin{} at $h_{\min}$ and stays between \UEzeroFineMin{} and \UEzeroFineMax{} from
+$h_{\min}/2$ to $h_{\min}/16$: order \UOrdEzeroBelow$\,\pm\,$\UOrdEzeroBelowErr{}
+(Figure~\ref{fig:upd_below}). Had the order of the range continued, the error at $h_{\min}/16$
+would be \UEzeroPredSixteenth; the measured one is \UEzeroSixteenth. The uniform model behaves
+in the same way at its own level (\UUniEzeroHmin{} at $h_{\min}$, nearly flat below). The error does
+not grow, so the solver remains usable on finer meshes, with the accuracy it has at $h_{\min}$.
+% [updated 18.12]
+\updb{Three resolutions were added between these, and caps at $h_{\min}/16$ and $h_{\min}/32$;
+the complete ladder and the form of the remaining error are in Section~\ref{sec:upd-e1}.}
+
+\input{gen/tab_upd_onestep}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{gen/fig_upd_onestep.pdf}
+\caption{One-step test. Solid: error after a normal propagation. Dashed, open markers: error of
+single updates that receive the exact distances of their neighbours. Shaded: trained range.}
+\label{fig:upd_onestep}
+\end{figure}
+
+\paragraph{3. Why: the single update stops improving faster than $\bar h$.} In the one-step test
+every vertex is predicted once from the \emph{exact} distances of its accepted neighbours, so
+the error of one update is measured without accumulation (Table~\ref{tab:upd_onestep},
+Figure~\ref{fig:upd_onestep}). For the main model it falls with order
+\UOsOrdIn$\,\pm\,$\UOsOrdInErr{} inside the range and \UOsOrdBelow$\,\pm\,$\UOsOrdBelowErr{} below
+it: \UOsHmin, \UOsHalf{} and \UOsQuarter{} at $h_{\min}$, $h_{\min}/2$ and $h_{\min}/4$. Divided
+by $\bar h$ it is nearly constant there (\UOsRelMin{} to \UOsRelMax), while the ratio of the propagated
+error to the single-update error grows (\UOsRatHmin, \UOsRatHalf, \UOsRatQuarter). An update
+error proportional to $\bar h$, accumulated over a path of about $1/\bar h$ updates, gives an
+error that does not depend on $\bar h$: the plateau. Below the range the network keeps a
+relative accuracy of about $10^{-4}$ per update and no more.
+
+\paragraph{4. It is not the arithmetic of the inference.} The same float32 weights evaluated in
+float64 arithmetic give the same errors on all four finer resolutions, to within
+\UFsfMaxDiff\%. A second test asks whether float64 \emph{weights} help: the main model was
+trained for 10 more epochs at a small learning rate with a float64 network, with an identical
+float32 run as control. Best validation error of the local solver: \UValFtS{} (float32, 10
+epochs) and \UValFtD{} (float64; the run ended during epoch 8 of 10 when its GPU
+allocation was lost), against \UValEzero{} for the main model. The float32 control, propagated,
+reproduces the main model (\UFtSHmin{} at $h_{\min}$). The float64 checkpoint has not been
+propagated. So far nothing indicates that precision is what limits the fit, but this test is
+short and incomplete.
+
+\paragraph{5. The embedding of $h$ does not help.} Inside the range E1 and E1L equal the main
+model within its seed variation (\UEoneHmin{} and \UEoneLHmin{} against \UEzeroHmin{} at
+$h_{\min}$; the seeds of Section~\ref{sec:upd-robust} span \USeedOursMin--\USeedOursMax). Below
+the range they are worse, and increasingly so: E1 gives \UEoneHalf{} at $h_{\min}/2$ and
+\UEoneQuarter{} at $h_{\min}/4$, \UEoneWorseHalf{} and \UEoneWorseQuarter{} times the main
+model, i.e.\ a negative order (\UOrdEoneBelow$\,\pm\,$\UOrdEoneBelowErr). Feeding $h_{\min}$ to
+the embedding on the finer meshes instead of the true $h$ is not a repair: at $h_{\min}/2$ it
+makes the two models trained from scratch worse (E1: \UHfixEoneHalf{} on \UHfixEoneHalfN{}
+spheres; E1L: \UHfixEoneLHalf) and improves only the fine-tuned one (\UHfixEoneFtHalf{} against
+\UEoneFtHalf), which still does not reach the main model. A likely reason for the failure is
+that the embedding receives values of $h$ it never saw in training; and on a unit sphere $h$ is
+already visible to the network as the curvature of the patch in units of its size. Neither
+reason was tested.
+% [updated 21.12]
+\updc{The first reason is now tested in part: a model with the embedding that received examples
+on all 16 levels fails below the range in the same way (Section~\ref{sec:upd-e23}, point~3). The
+values of $h$ below $h_{\min}$ are still unseen in that training.}
+
+% [updated 22.12] the rest of point 5 is new (2026-12-22)
+\updd{Both reasons are now tested, on the existing models and evaluations and with one new
+evaluation; no model was trained. The result: the two reasons are one. On spheres of radius one,
+$h$ is the mesh size in units of the radius of curvature, so the embedding hands the network the
+curvature of the surface; the network takes a term proportional to $h^{2}$ from it instead of
+reading it from the patch, and below the range nothing fixes that term.}
+
+{\color{violet!75!black}
+\emph{(a) The extra error is a line in the distance.} Below the range the error of every model
+with the embedding is $c+a\,d$, with $d$ the distance from the source, as for the main model in
+Section~\ref{sec:upd-e1}. With the line removed, \HembResidMin{} to \HembResidMax{} is left for
+the three $V^{4}$ models with the embedding, against \HembResidEzeroMin{} to \HembResidEzeroMax{}
+for the main model. The embedding adds a relative bias to every update and nothing else; there
+is no instability.
+
+\emph{(b) With $h$ frozen, one law in five models.} When the embedding receives $h_{\min}$ on
+the finer spheres, the slope is $a=A\,\bigl(1-(\bar h/h_{\min})^{2}\bigr)$: $A$ taken from the
+spheres at $h_{\min}/2$ gives the slope at $h_{\min}/4$ to within \HembFrozenMaxDiff\%
+(Table~\ref{tab:upd_hemb_frozen}). E1 and E1L were trained separately, with different features
+of $h$, and have the same $A$ (\HembAEone{} and \HembAEoneL, that is $\HembAEoneOverHsq\,h_{\min}^{2}$).
+A term in $h^{2}$ is how curvature enters one update on a sphere of radius one. That the two
+models agree suggests that they take the whole of that term from the embedding; this is not
+shown.
+
+\emph{(c) The same inside the trained range.} On \HembPatches{} patches of the training set, with the
+exact values of the neighbours and no dropout, the embedded value was replaced by
+$h_{\mathrm{fed}}$. One update of E1 then changes by
+$\HembC\,(h_{\mathrm{fed}}^{2}-h^{2})\,h$, with the constant equal within \HembCSpread\% on the
+four finest levels. Feeding $\sqrt2\,h$, a value that occurs in the training set, gives a bias
+\HembRatioMin{} to \HembRatioMax{} times the error of one update.
+
+\emph{(d) Radius test (the new evaluation).} E1 was propagated on the \HembRadiusN{} held-out
+spheres at $h_{\min}$ with the embedded value frozen at $\sqrt2\,h_{\min}=0.0658$. Up to the
+variation of $h$ over a mesh, this is what the model receives on the same spheres scaled to
+radius $\sqrt2$: the normalized patch does not change with the scale, only $h$ does. Predicted
+from (c) before the run: a slope of \HembRadiusPred. Measured: \HembRadiusSlope, and an error of
+\HembRadiusMAE, \HembRadiusOverBase{} times the \HembBaseMAE{} of the same model with the true
+$h$. Every input of this run lies inside the trained range. The model with the embedding is
+therefore tied to the radius of the training spheres. The main model is not: its input is
+normalized by the patch, so by construction it gives the same relative error on a sphere of
+any radius.
+
+\emph{(e) Below the range.} There the term should fall to zero as $h^{2}$. What each model does
+instead was read on patches at $h_{\min}$ that were fed $h_{\min}/2$, $/4$ and $/8$, and
+converted to a slope with one factor (a bias of one update, in units of $h$, is \HembKappa{} times
+the slope it produces; from one run, E1 frozen at $h_{\min}$ on the spheres at $h_{\min}/2$).
+The slopes obtained in this way are within 20\% of the measured ones in \HembPredWithinTwenty{} of
+\HembPredN{} cases, and never further than \HembPredWorstAbs{} from them (Table~\ref{tab:upd_hemb_pred}). In E1 and in the floor model the term turns round and grows; in
+E1ft it keeps falling in proportion to $\ln h$; in E1L it ends below zero.
+
+\emph{(f) What was checked and is not the cause.} The zero last layer trains: its weights reach
+a standard deviation of \HembWtwoStdMin{} to \HembWtwoStdMax{} in the models trained from
+scratch, and with the true $h$ the embedding lowers the error of one update on the floor data
+(\HembOsEtwoB{} against \HembOsEtwoA, in units of $h$, at $h_{\min}$). The size of the vector: its
+norm is \HembENormMin{} to \HembENormMax, against \HembTokMin{} to \HembTokMax{} for the tokens of the
+neighbours. One defect was found; it shapes the extrapolation and does not cause it. The first
+layer of the embedding is initialized by the general rule of the model (standard deviation
+$0.02$), and the wavelengths (12 to 96) are longer than the span of $\ln h$. The hidden layer
+then stays in its linear part (largest input \HembPreMax{} in E1) and the vector moves along one
+direction (\HembRankOne\% of its variation), a straight line in $\ln h$ to within
+\HembAffineResid\%. Below the range it keeps moving: at $h_{\min}/4$ it is \HembDeQuarter{} away
+from its value at $h_{\min}$, more than across the whole trained range (\HembDeSpan).
+
+\emph{(g) What follows.} The absolute mesh size is not a variable of the local problem: an
+update is the same on a patch scaled by any factor, and the quantity without units, mesh size
+times curvature, is already in the normalized patch. An embedding of $h$ in the units of the
+mesh can learn only the radius of the training set. The design of 20 December (four statistics
+of the edge lengths) has the same problem if the statistics are in the units of the mesh;
+ratios to the mean edge length do not. Not done: the frozen-$h$ control for the floor model,
+$h_{\min}/8$ for E1 and E1L, and the training that would test the statement directly, the same
+model with the embedded $h$ multiplied by a random factor for each example.
+
+\begin{table}[!ht]
+\centering
+\caption{Embedding of $h$, with $h$ frozen at $h_{\min}$ on finer spheres. Slope $a$ of the line
+fitted to prediction minus truth on $0.5\le d\le2.9$; the law $a=A(1-(\bar h/h_{\min})^{2})$ with
+$A$ from $h_{\min}/2$, checked at $h_{\min}/4$ (20 spheres; 19 and 13 for E1).}
+\label{tab:upd_hemb_frozen}
+\begin{small}
+\input{analysis/tab_hemb_frozen}
+\end{small}
+\end{table}
+
+\begin{table}[!ht]
+\centering
+\caption{Embedding of $h$, with the true $h$ below the range. Slope $a$ predicted from the
+response of one update on patches at $h_{\min}$ (point (e)), and measured after propagation on
+the finer spheres (20 spheres; 5 at $h_{\min}/8$). ``--'': not evaluated.}
+\label{tab:upd_hemb_pred}
+\begin{small}
+\resizebox{\textwidth}{!}{%
+\input{analysis/tab_hemb_pred}}
+\end{small}
+\end{table}
+}
+
+\paragraph{6. The correction to fast marching is less accurate than the full solution.} E2 gives
+\UEtwoHmin{} at $h_{\min}$, \UEtwoOverEzero{} times the main model, with order
+\UOrdEtwoIn$\,\pm\,$\UOrdEtwoInErr{} in the range (\UOrdEtwoInFE$\,\pm\,$\UOrdEtwoInFEErr{} for
+$V\ge48$) and no convergence below it. The one-step test shows where this comes from: its
+single-update error at $h_{\min}$ is \UOsCorrHmin, \UOsCorrOverFull{} times that of the main
+model, and propagation amplifies it by \UOsCorrRat{} instead of \UOsRatHmin. A property of our
+fast-marching baseline makes the target harder than it looks: on these meshes its error follows
+$\UFmmB\,h\ln(1/h)-\UFmmA\,h$ (root-mean-square log-residual \UFmmRmsLog{} for $h<0.3$; a pure
+power law: \UFmmRmsPow), first order only up to a logarithm. The quantity to learn,
+$u_C=(u-u_{\mathrm{FMM}})/h$, is therefore not bounded as $h\to0$; its mean magnitude is
+\UFmmUcHmin{} at $\bar h=\UFmmUcHminH$ and \UFmmUcFine{} at $\bar h=\UFmmUcFineH$. E3 (correction
+with the embedding) is worse than E2 at $h_{\min}$ (\UEthreeHmin) and irregular, with
+\UEthreeSpike{} at the in-between resolution $V=\UEthreeSpikeV$, which we have not examined.
+% [updated 21.12]
+\updc{Bounding $u_C$ does not change the result, and a different formulation, the additive
+factorisation, fails in the propagation (Section~\ref{sec:upd-e23}, points~4 and~5).}
+
+\paragraph{7. One model failed at start-up, not in evaluation.} The uniform E2 model gives
+\UUniEtwoHmin{} at $h_{\min}$, \UUniEtwoOverKfour{} times its $V^{4}$ counterpart. The error is a constant
+positive offset on each sphere, created in the first updates next to the source, where a
+vertex is predicted from one or two accepted neighbours. With the first ring fixed at its
+Euclidean value the same model gives \UUniEtwoSeeded{} (the uniform main model under the same
+protocol: \UUniEzeroSeeded). The last two rows of Table~\ref{tab:upd_below} give this protocol;
+all other rows use the standard one.
+
+\paragraph{Limits of this round.} One seed per model. $h_{\min}/8$ and $h_{\min}/16$ use 5
+spheres, and $h_{\min}/16$ exists for the main $V^{4}$ model only. The evaluations at
+$h_{\min}/8$ of E1, E1L and E2 ($V^{4}$) were interrupted when the GPU allocations were lost and
+are open, and the frozen-$h$ run of E1 lacks one sphere.
+% [updated 18.12]
+\updb{For the main $V^{4}$ model the ladder is now complete (Section~\ref{sec:upd-e1}); for the
+other models these evaluations are still open.}
+At the three
+coarsest levels ($V=14$, $21$, $32$) nearly all held-out spheres are congruent to training
+spheres (20, 19 and 18 of 20, checked on 7 December and not recomputed for this report), so
+those levels do not test generalization; this is the reason for the $V\ge48$ column.
+
+\paragraph{What follows for the paper.} The order to report is the one measured inside the
+trained range, \UOrdEzeroIn$\,\pm\,$\UOrdEzeroInErr{} over \UInRangeN{} resolutions of which
+\UBetweenN{} were not trained. The behaviour below the range is a limitation to state, together
+with its cause. Neither modification is a candidate for the method. The next experiment on this
+question is prepared: training the $V^{4}$ model on a ladder extended to $V=27{,}200$ (geometry
+and configurations done), to see whether the flat level moves down with the trained range.
+
+% ──────────────────────────────────────────────────────────────────────────────────────────
+% [updated 18.12] this whole subsection is new (2026-12-18)
+\subsection{Below the trained range: the complete ladder}
+\label{sec:upd-e1}
+
+\updb{This subsection is new. It completes point~2 of Section~\ref{sec:upd-below} for the main
+$V^{4}$ model. It is the first experiment of the plan of 15 December (``$h\to0$ beyond the
+trained range''; in that plan it is called E1, which is not the model E1 of
+Section~\ref{sec:upd-below}). No training was involved.}
+
+\paragraph{What was added.} (i)~Three resolutions between the existing ones, $V=13{,}600$ and
+$54{,}400$ (20 spheres each) and $217{,}600$ (5 spheres), so that below $h_{\min}$ the area per
+vertex halves at every step: \EoneNbelow{} resolutions from $h_{\min}$ to $h_{\min}/16$.
+(ii)~Spherical caps, evaluated as open meshes with the analytic distance as reference: five caps
+with $1/16$ of the area cut out of the five spheres at $h_{\min}/16$, five caps generated
+directly at $h_{\min}/16$, and five generated at $h_{\min}/32$ ($1/64$ of the area; about
+$109{,}000$ vertices each). On a cap the error is read only at the vertices closer to the source
+than a radius (\EoneRadiusCapSixteen{} and \EoneRadiusCapThirtyTwo) inside which every vertex is at
+least five rings from the border, so every 4-ring patch that is used is complete.
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=0.74\textwidth]{gen/fig_e1_below_range.pdf}
+\caption{Main $V^{4}$ model. Mean absolute error against the mean edge length; the shaded band
+is the range that received training examples. Blue and orange: all vertices, and all vertices
+without the 2-ring of the source. Green: only the vertices closer to the source than
+\EoneRadiusCapThirtyTwo; the cross is the same region on caps cut out of the finest spheres, the
+diamonds are caps generated at $h_{\min}/16$ and $h_{\min}/32$.}
+\label{fig:upd_e1_ladder}
+\end{figure}
+
+\paragraph{1. The error over the sphere stays near $10^{-5}$.} Inside the range (the six
+resolutions that received examples) the order is \EoneOrderIn; over the \EoneNbelow{}
+resolutions from $h_{\min}$ to $h_{\min}/16$ it is \EoneOrderBelow{}
+(Figure~\ref{fig:upd_e1_ladder}, Table~\ref{tab:upd_e1_bias}). The error is \EoneMAEhmin{} at
+$h_{\min}$ and \EoneMAEfinest{} at $h_{\min}/16$.
+
+\paragraph{2. What remains is a straight line in the distance.} Figure~\ref{fig:upd_e1_profile}
+shows prediction minus truth against the distance $d$ from the source. Below the range every
+curve is close to a line $c+a\,d$. The slope $a$ grows from \EoneBiasRateHmin{} at $h_{\min}$ and
+settles at \EoneBiasRate{} per unit of distance: the predicted distance is short by
+\EoneBiasRatePPM{} parts per million. The offset $c$ falls with order \EoneBiasOffsetOrder. So one
+part of the error still converges and one does not. At $h_{\min}/16$ the mean of $|c+a\,d|$ over
+the sphere is \EoneMAEofBiasLine, the measured error is \EoneMAEfinest: nothing else is left
+there. The mean of $|a|\,d$ over the sphere is $|a|\,\pi/2=$ \EonePlateauFromBias; as $c\to0$ the
+error tends to this value from below, which is why it rises slightly from $\bar h=0.0116$ on.
+This is the accumulated form of point~3 of Section~\ref{sec:upd-below}: a single-update error
+proportional to $\bar h$ with a systematic part adds up to an error proportional to the
+distance, independent of $\bar h$.
+
+\paragraph{3. Close to the source the error keeps falling.} There the term $a\,d$ is small.
+Restricted to $d\le\EoneRadiusCapSixteen$ the error falls from \EoneSphereHminWithinSixteen{} at
+$h_{\min}$ to \EoneSphereFinestWithinSixteen{} at $h_{\min}/16$, with order
+\EoneOrderWithinCapSixteen. The generated caps carry this one level further: on
+$d\le\EoneRadiusCapThirtyTwo$ the error is \EoneSphereFinestWithinThirtyTwo{} at $h_{\min}/16$ and
+\EoneCapGenThirtyTwo{} at $h_{\min}/32$, and the order from $h_{\min}$ down is
+\EoneOrderWithinCapThirtyTwo.
+
+\paragraph{Checks.}
+\begin{itemize}
+\item Float64 arithmetic with the same weights, at $h_{\min}/16$: the error differs by
+  \EoneFloatSixtyFourDiffPercent\%, and the slope is \EoneBiasRateFloatSixtyFour{} against
+  \EoneBiasRate.
+\item Caps against full spheres at $h_{\min}/16$, on $d\le\EoneRadiusCapSixteen$: \EoneCapCutSixteen{}
+  on the cut caps and \EoneCapGenSixteen{} on the generated ones, against
+  \EoneSphereFinestWithinSixteen{} on the same region of the full spheres. An open mesh can stand
+  in for the sphere.
+\item The slope is the same on every sphere: the \EoneNfinest{} spheres at $h_{\min}/16$ give
+  between \EoneBiasRatePPMlow{} and \EoneBiasRatePPMhigh{} parts per million.
+\end{itemize}
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=0.72\textwidth]{gen/fig_e1_error_profile.pdf}
+\caption{Main $V^{4}$ model. Prediction minus truth against the distance from the source,
+averaged over the spheres of each level, for $h_{\min}=0.0465$ and the seven finer levels.}
+\label{fig:upd_e1_profile}
+\end{figure}
+
+\begin{table}[!ht]
+\centering
+\caption{Main $V^{4}$ model below the trained range. Slope $a$ and offset $c$ of the line fitted
+to prediction minus truth on $0.5\le d\le2.9$; the mean of $|c+a\,d|$ over the sphere, to compare
+with the measured error; and the error restricted to two distances from the source. The last
+rows are the caps (five each).}
+\label{tab:upd_e1_bias}
+\begin{small}
+\resizebox{\textwidth}{!}{%
+\input{gen/tab_e1_bias}}
+\end{small}
+\end{table}
+
+\paragraph{Limits.} One trained model and one source per sphere. The origin of the
+\EoneBiasRatePPM{} parts per million is not shown: the error of the network on planar patches,
+the $\bar h\to0$ limit of its input, was not measured. The evaluation is not exactly repeatable,
+because patches with fewer neighbours than the model size are filled with randomly chosen copies
+of their own rows; repeated runs of one sphere at $h_{\min}$ gave $1.46$ to
+$1.80\times10^{-5}$. The random choice is not the cause of the slope (it is the same on every
+sphere); whether the filling as such contributes to it is not tested. The level $h_{\min}/32$
+exists only on caps, so nothing is known there about the error far from the source. The other
+models of Section~\ref{sec:upd-below} were not evaluated on the new levels.
+
+
+% ──────────────────────────────────────────────────────────────────────────────────────────
+% [updated 21.12] this whole subsection is new (2026-12-21)
+\subsection{A weighted loss, a floor in the allocation, and two correction formulations}
+\label{sec:upd-e23}
+
+\updc{This subsection is new. It reports experiments 2 and 3 of the plan of 15 December: five
+trainings, each evaluated like the main model in Section~\ref{sec:upd-e1}, down to $h_{\min}/8$.
+In that plan, and in the legends of the figures below, they are called E2(a)--(c) and
+E3(a)--(b). These are not the models E2 and E3 of Section~\ref{sec:upd-below}; here those appear
+as ``the previous round''.}
+
+\paragraph{Questions.} (1)~The $V^{4}$ allocation gives the best accuracy on the fine levels,
+but only the six finest levels receive examples. Can the other levels be trained without losing
+that accuracy, by a floor in the allocation or by weighting the loss instead of the data?
+(2)~Does the embedding of $h$ help once every level has examples? (3)~Does a bound on the
+correction $u_C$, or another way of splitting off a known part of the solution, do better than
+the unbounded correction of Section~\ref{sec:upd-below}?
+
+\paragraph{Set-up.} The network of the main model (2-layer transformer, 4-ring), up to 150 epochs.
+\begin{itemize}
+\item \emph{Floor}: the $V^{4}$ allocation, but every level receives at least 1\% of the
+  examples.
+\item \emph{Floor with embedding}: the same data, with the embedding of $h$ of
+  Section~\ref{sec:upd-below}.
+\item \emph{Weighted loss}: the same number of examples on every level (the uniform data); the
+  loss of an example is multiplied by a weight proportional to $h^{-4}$, scaled to mean 1.
+\item \emph{Bounded correction}: $u=u_{\mathrm{FMM}}+h\,u_C$ with $u_C$ limited smoothly (by a
+  hyperbolic tangent) to $\pm0.78$, which is 1.5 times its largest value in the training data.
+  $V^{4}$ data.
+\item \emph{Additive factorisation}: $u=|x-x_0|+u_1$, where $x_0$ is the source; the network
+  receives $u_1$ of the neighbours and predicts $u_1$. $V^{4}$ data.
+\end{itemize}
+Evaluation on the held-out spheres, one source each: the \EtwoCNlevelsAll{} resolutions with
+$\bar h\ge h_{\min}$ (16 of the ladder, \UBetweenN{} between them) and six finer ones, $V=13{,}600$
+to $435{,}200$ (20 spheres; 5 on the two finest). The two correction models were evaluated with
+and without the floors of the propagation.
+
+\begin{table}[!ht]
+\centering
+\caption{Mean absolute error at six resolutions ($h_{\min}=0.0465$); the order fitted over the
+\EtwoCNlevelsAll{} resolutions with $\bar h\ge h_{\min}$ and over those below $h_{\min}$; and the
+slope $a$ of the line $c+a\,d$ fitted to prediction minus truth at $h_{\min}/8$
+(Section~\ref{sec:upd-e1}, point~2). ``Uniform, no weights'' is the uniform model of
+Section~\ref{sec:results}.}
+\label{tab:upd_e23}
+\begin{small}
+\resizebox{\textwidth}{!}{%
+\input{gen/tab_e23_models}}
+\end{small}
+\end{table}
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=0.72\textwidth]{gen/fig_e23_weighted.pdf}
+\caption{The weighted-loss model (E2(c) in the legend) against the main model and the existing
+models with uniform and $V^{2}$ data. The shaded band is the range in which the main model
+received examples.}
+\label{fig:upd_e23_weighted}
+\end{figure}
+
+\paragraph{1. Weighting the loss works.} The weighted-loss model has \EtwoCMAEHmin{} at
+$h_{\min}$, \EtwoCRatioHmin{} times the main model, and \EtwoCMAEEighth{} at $h_{\min}/8$ against
+\RefMAEEighth{} (Table~\ref{tab:upd_e23}, Figure~\ref{fig:upd_e23_weighted}). Below the range it
+is level, like the main model (order \EtwoCOrderBelow{} against \RefOrderBelow). Above the six
+finest levels it keeps converging where the main model, which has no examples there, loses
+accuracy quickly: its error is \EtwoCRatioMid{} times lower at $\bar h=0.130$ and
+\EtwoCRatioCoarse{} times lower at $\bar h=0.364$, and its order over all \EtwoCNlevelsAll{}
+resolutions is \EtwoCOrderAll. The gain comes from the weights: the same uniform data without
+them gives \UniMAEHmin{} at $h_{\min}$. For $0.05\le\bar h\le0.35$ the curve lies on that of the
+existing $V^{2}$ model.
+
+\paragraph{2. A floor in the allocation costs accuracy on the fine levels.} With 1\% of the
+examples on every level the error is \EtwoAMAEHmin{} at $h_{\min}$, \EtwoARatioHmin{} times the
+main model, and \EtwoAMAEEighth{} at $h_{\min}/8$, \EtwoARatioEighth{} times
+(Figure~\ref{fig:upd_e23_floor}). Below the range it is close to the uniform model without
+weights (\UniMAEEighth).
+
+\paragraph{3. The embedding of $h$ fails below the range also when every level is trained.}
+Inside the range it improves on the floor model (\EtwoBMAEHmin{} against \EtwoAMAEHmin{} at
+$h_{\min}$). Below it the error grows with order \EtwoBOrderBelow, to \EtwoBMAEEighth{} at
+$h_{\min}/8$, as for the embedding model of the previous round.
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=0.72\textwidth]{gen/fig_e23_floor_hemb.pdf}
+\caption{The floor model (E2(a)) and the floor model with the embedding of $h$ (E2(b)) against
+the main model and the embedding model of the previous round (E1 of
+Section~\ref{sec:upd-below}).}
+\label{fig:upd_e23_floor}
+\end{figure}
+
+\paragraph{4. A bound on the correction changes nothing.} The bounded model gives
+\EthreeAMAEHmin{} at $h_{\min}$, \EthreeARatioHmin{} times the main model, and its curve lies on
+that of the unbounded model of the previous round (Figure~\ref{fig:upd_e23_corr}). Below the
+range the error rises, to \EthreeAMAEEighth{} at $h_{\min}/8$.
+
+\paragraph{5. The additive factorisation is accurate in one update and unstable in the
+propagation.} Its error is \EthreeBMAEHmin{} at $h_{\min}$ and \EthreeBMAEEighth{} at
+$h_{\min}/8$. The single update is not the cause: given the exact values of the neighbours, one
+update has a mean absolute error of $1.4\times10^{-5}$ at $h_{\min}$ (one sphere; the main
+model: \UOsHmin). When the propagation is started from exact values up to distance $1.0$ from the
+source, the error just beyond is $3.3\times10^{-4}$ and at distance $2.25$ it is
+$3.4\times10^{-2}$: it grows about 8-fold over the first five mesh steps. An error in the
+neighbours' $u_1$ is therefore amplified from step to step. Why this model amplifies and the
+others do not is not established.
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=0.72\textwidth]{gen/fig_e23_correction.pdf}
+\caption{The bounded correction (E3(a)) and the additive factorisation (E3(b)) against the main
+model and the unbounded correction of the previous round (E2 of Section~\ref{sec:upd-below}).}
+\label{fig:upd_e23_corr}
+\end{figure}
+
+\paragraph{6. The part of the error proportional to the distance.} Section~\ref{sec:upd-e1}
+left the question whether the embedding or a correction formulation removes the slope $a$. They
+do not; both make it larger (Table~\ref{tab:upd_e23}, last column). The main model and the
+weighted-loss model, which differ in data and in loss, have the same slope at $h_{\min}/8$:
+\RefSlopeEighth{} and \EtwoCSlopeEighth. This suggests that the slope comes from something the
+two share and not from the allocation; it is an observation on two models, and nothing here
+identifies the cause.
+
+\paragraph{Checks.} Float64 arithmetic with the same weights, at $h_{\min}/2$ and $h_{\min}/4$:
+each of the five errors changes by less than 1\%. Without the floors of the propagation the
+bounded correction changes by 5\% at $h_{\min}$, and the additive factorisation fails in the same
+way. All evaluations completed (610 for each of the first three models, 1{,}130 for each of the
+last two), none with a non-finite or unvisited vertex.
+
+\paragraph{Limits.} One training per variant and one source per sphere. The trainings are not
+equally clean: the cluster interrupted four of the five (the floor model 6 times, the floor model
+with embedding 7, the weighted-loss model 4, the additive factorisation 5). At every restart the
+cosine schedule of the learning rate was rebuilt over the remaining epochs, and the earlier
+restarts went back to the best checkpoint and repeated epochs. Only the bounded correction ran
+without interruption. The additive factorisation stopped early at epoch 104 of 150; the others
+ran 150 epochs. The size of this effect is not measured, so factors such as \EtwoCRatioHmin{}
+between the weighted-loss model and the main model should not be read as final. These models
+were evaluated to $h_{\min}/8$, not $h_{\min}/16$. The two tests of point~5 used one sphere. The
+five trainings are not yet in the tables of Appendix~\ref{app:models}.
+
+\paragraph{What follows.} The weighted loss is the candidate: it gives one model for the whole
+ladder at nearly the fine-level accuracy of the $V^{4}$ model. A second training of it without
+interruptions is the next run. Neither correction formulation nor the embedding is a candidate
+for the method. The origin of the slope $a$ is open; the direct test is the error of the network
+on planar patches (Section~\ref{sec:upd-e1}, Limits).
+
 \FloatBarrier
 % ════════════════════════════════════════════════════════════════════════════
 \section{Plan}
 \label{sec:plan}
+
+\noindent\upd{Status of the plan below. The text of the plan is unchanged; Table~\ref{tab:plan_status}
+gives what was done in the three weeks since. The time went to part~C (complete except for
+variants of the positional encoding), to B.2--B.3, which were done ahead of their slot, and to
+the study of Section~\ref{sec:upd-below}, which was not in the plan. Part~A was not started as
+written; its question was answered in part by another route.}
+
+\begin{table}[h]
+\centering
+\begin{small}
+\begin{tabular}{p{0.27\textwidth}p{0.12\textwidth}p{0.53\textwidth}}
+\toprule
+Item & Status & Detail \\
+\midrule
+A.1 finer level, float32 & not run & The doubling-ladder network was not evaluated at $V=435{,}200$. Related: the log-ladder network on meshes up to 16 times finer (Section~\ref{sec:upd-below}). \\
+A.2 float16 & not run & \\
+A.3 planned ladders & prepared & One wider ladder (to $V=27{,}200$) built and validated; not trained. \\
+A.4 float64 & partly & Arithmetic test done: no effect. Training: a 10-epoch fine-tune only, incomplete. \\
+Controlled-precision run & not run & \\
+B.1 ground-truth budget & not run & Estimate repeated on the new ladder (about \UTlPcert); not verified. \\
+B.2 TOSCA, sphere recipe & done & Section~\ref{sec:upd-tosca}; the $^*$ stays until B.1. \\
+B.3 Huberman on TOSCA & done & 3-ring, same data; not tuned. \\
+B.4 SMAL and SMPL & blocked & The model files are licence-gated downloads and are not on the cluster. \\
+B.5 cross-dataset, B.6 spheroid & not run & \\
+C.1 seeds & done & Three seeds for ours and for the main baseline, spheres only. \\
+C.2 tuned baseline & done & Three settings, none better; paper-style run repeated without early stopping. \\
+C.3 ring ablation & done & Ours with a 3-ring support. \\
+C.4 positional-encoding ablation & partly & `No encoding' done; Euclidean and fast-marching variants not. \\
+C.5 one architecture & done & The 572k network on the spheres and on the TOSCA log ladder; the doubling-ladder model is still the 969k one. \\
+\bottomrule
+\end{tabular}
+\end{small}
+\caption{Status of the plan on 16 December.}
+\label{tab:plan_status}
+\end{table}
+
+\noindent\upd{Proposed order for the remaining time (about six weeks to the assumed deadline;
+no job is running now and none of our four GPU slots is in use).}
+\begin{enumerate}
+\item Finish the open evaluations of Section~\ref{sec:upd-below} and propagate the float64
+  checkpoint (evaluation only).
+\item Train the $V^{4}$ model on the wider ladder (about two days on one GPU): does the flat
+  level start below $V=27{,}200$, and is it lower?
+\item B.1, the ground-truth budget on TOSCA. It now decides what can be claimed on TOSCA at
+  all, and it is the only item between the present results and removing the $^*$.
+\item Decide what remains of part~A. The round-off explanation of the floor has lost its main
+  support (float64 arithmetic changes nothing; the single-update error explains the plateau).
+  A.2(a), existing weights in float16 arithmetic, still costs a day and shows at which
+  precision arithmetic begins to matter. A.2(b), A.3 and the float64 training of A.4 are worth
+  their cost only if the theory section is kept in its present form.
+\item Paper output: seeds as a spread in the main table, the paper-style baseline replaced by
+  its rerun, a footnote on the three coarsest levels. The generated paper tables were left
+  unchanged in this update.
+\item B.4--B.5 once the SMAL and SMPL files are available.
+\end{enumerate}
 
 \noindent\textbf{Assumption.} The ICML 2027 deadline is taken as late January 2027; the exact date
 is not known to us and must be confirmed. That leaves about nine weeks. All four GPUs of our quota
@@ -441,6 +1478,10 @@ resolution everywhere.
   fixed topology. They are low-resolution templates (a few thousand vertices), so they need the
   same refinement and the same ground-truth budget as TOSCA; their value is breadth and the
   standard benchmarks built on them, not a cleaner truth.
+  % [updated 25.12]
+  \upde{SMAL\_r is built (49 shapes, Section~\ref{sec:upd-smal}) and FAUST\_r (100 human bodies,
+  the SMPL stand-in of the URSSM bundle) is built and validated with the same pipeline; the
+  SMAL run with the sphere recipe is in Section~\ref{sec:upd-smal}.}
 \item \todoexp{Cross-dataset generalization.} Train on one dataset, test on another (spheres
   $\to$ TOSCA, TOSCA $\to$ SMAL/SMPL). The local solver is scale-invariant and sees only a patch,
   so this is the experiment that tests the claim of the abstract that the geodesic positional
@@ -509,6 +1550,9 @@ read from the checkpoint, training time and early-stopping events from the train
 \setlength{\textwidth}{\linewidth}% the generated tables scale themselves to \textwidth
 \input{gen/tab_models_arch}
 \input{gen/tab_models_train}
+\clearpage
+\input{gen/tab_upd_models_arch}
+\input{gen/tab_upd_models_train}
 \end{landscape}
 
 \noindent Points that the verification brought up:
@@ -522,6 +1566,20 @@ read from the checkpoint, training time and early-stopping events from the train
   the model width; the readout is the class token concatenated with a max pool.
 \item The 3-ring uniform baseline stopped at epoch 95 of 200 (early stopping); the first 4-ring
   $V^{4}$ baseline stopped at epoch 69 and was discarded and rerun.
+\end{itemize}
+
+\noindent\upd{Tables~\ref{tab:umodels_arch} and~\ref{tab:umodels_train} list the \UNewModels{}
+trainings added since, verified in the same way (all \UNewModels{} checkpoints were rebuilt and
+counted).}
+\begin{itemize}
+\item The TOSCA$^*$ log-ladder model has the same 572{,}162 parameters as the sphere model; only
+  the largest neighbourhood differs (69 instead of 60).
+\item The embedding of $h$ adds 18{,}816 parameters (590{,}978), its linear variant 16{,}768; the
+  correction formulation adds 256; the model without positional encoding has 563{,}841.
+\item The float64 fine-tune is the only model whose weights are float64; its best checkpoint is
+  its first epoch.
+\item \emph{Finest MAE} of the models of Section~\ref{sec:upd-below} is at $h_{\min}$
+  ($V=6800$), not on the finer meshes.
 \end{itemize}
 
 \FloatBarrier
@@ -587,6 +1645,24 @@ standard error is the number used in the summary, and the asymptotic order is se
 All quantities use the per-level MAE of our $V^{4}$ models on the held-out spheres. The Huberman
 3-ring curve and the exact polyhedral curve are listed for context and do not enter the fits.
 
+\input{analysis/tab_pl_appB}
+
+\paragraph{The Appendix-B formula.} Table~\ref{tab:pl_appB} evaluates Eq.~\eqref{eq:pobs} with the
+parameters of the joint fit described under ``Model fits'' below ($s=1$ and $s=\tfrac12$). The
+measured order in that table is the slope between the two end levels $a$ (finest) and $b$
+(coarsest) of the range, $\ln(E_b/E_a)/\ln(h_b/h_a)$, because that is the quantity
+Eq.~\eqref{eq:pobs} describes; its $\pm$ is
+$\sqrt{(\sigma_a/E_a)^2+(\sigma_b/E_b)^2}\,/\,\big(\sqrt{20}\,\ln(h_b/h_a)\big)$ with $\sigma$ the
+standard deviation of a level's MAE over the 20 spheres. The $\pm$ on $p_{\mathrm{obs}}$ is the
+standard error propagated to first order from the covariance of the fitted parameters; it does not
+include the choice between $s=1$ and $s=\tfrac12$, which changes $p_{\mathrm{obs}}$ by at most 0.03.
+The least-squares slope of the fitted model over the same levels is \PLBLogFitLSModelOne{} (log
+ladder) and \PLBDblFitLSModelOne{} (doubling ladder), equal to the measured least-squares orders
+to two decimals.
+
+\paragraph{The simple formula.} The next two tables and the common $\epsilon$ concern
+Eq.~\eqref{eq:pmax} only and are kept for comparison.
+
 \input{analysis/tab_pl_plugin}
 \input{analysis/tab_pl_assumptions}
 
@@ -627,7 +1703,11 @@ the common $\epsilon$ (left; values above 8 are cut off) and against the fitted 
 
 \paragraph{How to add a range.} Add the curve to the file \path{precision_limit.yaml} in
 \path{scripts/sphere_mesh/iso_log/analysis/} and rerun \path{precision_limit.py} there; the common
-$\epsilon$, the joint fit and all tables update.
+$\epsilon$, the joint fit and all tables update. Table~\ref{tab:pl_appB} and the macros of
+Eq.~\eqref{eq:pobs} are written by \path{analysis/appendixB_order.mjs} in the folder of this report
+(run with Node); it repeats the joint fit from the per-level errors of
+Tables~\ref{tab:sphere_mae_full} and~\ref{tab:precision} and should be merged into
+\path{precision_limit.py}.
 
 \FloatBarrier
 % ════════════════════════════════════════════════════════════════════════════
@@ -668,6 +1748,51 @@ Listed without filtering, most important first.
   Appendix~\ref{app:range}). The article was not edited.
 \end{enumerate}
 
+\noindent\upd{Status of the points above.} Point 3 (one seed): closed for the two main sphere
+models, open everywhere else. Point 4 (baseline not tuned): three settings tried, none better;
+the seeds show two outcomes at learning rate $10^{-3}$. Point 5 (order 3.02 not
+reproduced): still not, after the rerun without early stopping. Point 6 (unequal supports):
+closed; our 3-ring model is trained. Point 7 (precision claim untested): tested for the
+arithmetic of the inference, with a negative result for the round-off explanation; float64
+training open. Point 8 (TOSCA$^*$): a baseline, held-out shapes and one network now exist; the
+order and the reference are unchanged. Points 1, 2, 9 and 10 stand.
+
+\medskip
+\noindent\upd{New points, most important first.}
+\begin{enumerate}
+\item \textbf{At levels 3--5 on spheres the two methods are not separated.} The best seed of
+  the baseline is up to \USepFineWorst$\times$ more accurate there than the worst seed of ours,
+  and with equal 3-ring supports the baseline is the more accurate on levels
+  \URingThreeLostLevels.
+\item \textbf{The order does not extend below the trained range} (Section~\ref{sec:upd-below}).
+  A reader who expects a third-order method to gain a factor of ten per halving of $\bar h$ on
+  any mesh will not find that outside the resolutions used in training.
+\item \textbf{The order on TOSCA$^*$ is 2}, with the recipe that gives 3.5 on spheres, and we
+  cannot yet say whether the solver or the reference is the reason.
+\item \textbf{The precision-limit section of the article rests on an explanation that the new
+  tests do not support.} The fits of Section~\ref{sec:formula} are unchanged, but their
+  reading as round-off is weakened.
+\item \textbf{The baseline has few seeds and two outcomes.} Its mean over three seeds is
+  dominated by one run; a fourth and fifth seed, or the more stable recipe, would be needed for
+  a fair spread.
+\item \textbf{The round of Section~\ref{sec:upd-below} is single-seed and has open
+  evaluations}; one irregular result (E3 at $V=\UEthreeSpikeV$) is unexplained.
+\item \textbf{TOSCA$^*$ held-out shapes are unseen poses, not unseen subjects}, and the baseline
+  there was run with one recipe.
+\item \textbf{An error in the result loader was found and corrected while this update was
+  built.} A model's result folder can now hold evaluations on several sets of meshes whose level
+  numbers coincide; the loader of the tables read all of them as one ladder, which would have
+  altered the row of the uniform model (525 results read instead of 320). It now reads only the
+  meshes of the dataset in question. The tables of 24 November were regenerated with the
+  corrected loader and are identical to the earlier ones, to the last digit.
+% [updated 21.12]
+\item \updc{\textbf{The five trainings of Section~\ref{sec:upd-e23} are single runs, and four of
+  them were interrupted and resumed} (4 to 7 times each), with the learning-rate schedule rebuilt
+  at every restart. The comparison between them, and with the main model, which was trained
+  without interruption, carries this uncertainty. The instability of the additive factorisation
+  in the propagation is unexplained.}
+\end{enumerate}
+
 % ════════════════════════════════════════════════════════════════════════════
 \section{Complete tables}
 \label{app:tables}
@@ -687,6 +1812,27 @@ Listed without filtering, most important first.
 \item Rebuild it with \path{build_experiments_report.py} in
   \path{scripts/sphere_mesh/iso_log/report/}
 \item Experiment registry: \path{scripts/sphere_mesh/iso_log/EXPERIMENTS.md}
+\item Update of 16 December: tables and figures by \path{report_update.py} (same folder as
+  the build script)
+% [updated 21.12]
+\item \updc{Updates of 18 and 21 December: results, figures and two short notes in\\
+  \path{report_presentation/experiments_E1_E3_2026-12/}, written by the skill\\
+  \path{geodesic-experiment-run} from the registry
+  \path{scripts/sphere_mesh/iso_log/experiment_plan.yaml};\\ record:
+  \path{plans/report_experiment_run_E1_E3_2026-12-17.md}}
+% [updated 25.12]
+\item \upde{Update of 25 December: dataset \path{TrainData/SMAL_r/mesh_multilevel_log_v2}
+  (built by \path{scripts/real_shapes/}); checkpoints and training configurations in\\
+  \path{checkpoints/smal_r/mesh_multilevel_log_v2/} and
+  \path{models/configs/smal_r/mesh_multilevel_log_v2/}; evaluations in\\
+  \path{geodesic_propagation/eval_propagation_debug/smal_r/mesh_multilevel_log_v2/};\\
+  tables, figure and macros by \path{report_update.py}; record:
+  \path{plans/report_smal_log_v2_fig5_2026-12-23.md}}
+\item Records of the three rounds, in \path{plans/}: \path{plan_must_run_2026-11-25.md},\\
+  \path{plan_haber_h_embedding_correction_2026-12-01.md},\\
+  \path{handoff_haber_round_2026-12-14.md}
+\item Results of Section~\ref{sec:upd-below} (collected on \UHbCollected):\\
+  \path{report_presentation/haber_report_2026-12-14/results.json}
 \end{itemize}
 
 \end{document}

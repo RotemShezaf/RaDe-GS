@@ -67,7 +67,7 @@ def main():
         for name in ("config.yaml", "generation_metadata.json"):
             src = next(parts.glob(f"*/*/{name}"), None)
             if src is not None:
-                shutil.copy(src, out / name)
+                shutil.copyfile(src, out / name)   # copyfile: no chmod (CIFS targets refuse it)
 
     if problems:
         print(f"\nPROBLEMS ({len(problems)}):")

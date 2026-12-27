@@ -1,0 +1,296 @@
+# Registry of the ICML 2027 experiment plan (E1-E6) — read by the geodesic-experiment-run skill
+#   python ~/.claude/skills/geodesic-experiment-run/scripts/exp_run.py --stage status
+#
+# Source of the questions: report_presentation/experiments_report_2026-11-24/experiment_plan.tex
+# Decisions behind every entry:  plans/plan_experiment_run_E1_E3_2026-12-17.md
+#
+# An item is launched only when `approved: true` (set after the user approved the plan that
+# lists it). `existing: true` marks results that were produced before this registry (the
+# Haber round, 1-14 December 2026); they are read, never re-run.
+
+version: 1
+source_tex: report_presentation/experiments_report_2026-11-24/experiment_plan.tex
+plan: plans/plan_experiment_run_E1_E3_2026-12-17.md
+
+limits:
+  max_gpus: 4                    # account QOS `fourgpu`; counts every GPU job of the user
+  host_prefix: plan_host         # SLURM job name and tmux session: plan_host_<slot>
+  host_cpus: 34                  # asked per host; lowered to what the node has free
+  host_min_cpus: 20
+  host_time: "5-00:00:00"
+  # User, 2026-12-18 23:05: "use the free GPU with the highest number (for example 11 > 9) and
+  # always make sure you allocated enough GPU" -> nodes in DESCENDING number; a host without a
+  # `node:` below takes the first one of this list that has a free GPU. (gipdeep14 is not in
+  # partition `all`.)
+  node_preference: [gipdeep13, gipdeep12, gipdeep11, gipdeep10, gipdeep9, gipdeep8, gipdeep7]
+
+# Per-host settings (user, 2026-12-18: 1 GPU on gipdeep12, 2 on gipdeep10, 1 on gipdeep7; 24 hours).
+# A pinned host is opened on its node and nowhere else; `queue: true` leaves the request pending
+# when the node is full. Hosts without an entry follow `limits`.
+#   A  gipdeep12  E2a and E2b share its GPU (E2c moved to host B on 18 December 19:15: it would not end inside 24 h)
+#                 note of 18:30: the three E2 trainings share its GPU (a training is bound by one CPU thread:
+#                 measured 0-76 % GPU use, 1.3 GB of GPU memory); 18 loader workers each -> 64 CPUs
+#   B  gipdeep13  (user, 18 December 19:00: "try gipdeep13" — gipdeep10 had no free GPU, 6 of 8 held
+#                 by the owners' partition). E3b moves here from gipdeep7. No 24-hour limit: the user
+#                 said the 24 hours were an estimate. Host A keeps the limit it was opened with.
+#   C  gipdeep7   open since 17 December (E3a), 5-day limit
+#   D  gipdeep7   released on 18 December (E3b moved to host B)
+#
+# 2026-12-18 21:52: hosts A (gipdeep12) and B (gipdeep13) were PREEMPTED together — the owners'
+# partition (tamar) took every GPU of gipdeep9/11/12/13; gipdeep10 is full too. Only gipdeep7 has
+# free GPUs, and the user allowed ONE GPU there, so:
+#   C  gipdeep7   E3a + E2c share it (measured: one training uses ~17 of its 34 CPUs, 1.3 GB of GPU)
+#   A  gipdeep12  E2a + E2b — request left PENDING (`queue: true`), starts when a GPU is free
+#   B  gipdeep13  E3b       — request left PENDING (`queue: true`)
+# 22:08: host A got a GPU on gipdeep12 (E2a, E2b resumed). 22:15: E3b joins them on host A (sized
+# for three trainings) and host B's pending request (estimated start 03:53) is withdrawn.
+# A's 24-hour limit is dropped (the user: the 24 hours were an estimate) -> default 5 days.
+#
+# 2026-12-18 23:20 (user: GPUs are free on gipdeep13/12/11/9 — highest number first, enough GPUs):
+# the FOUR GPUs of the account are used, one training per GPU except the E2a/E2b pair. Only C is
+# pinned (E3a has run there without interruption since 17 December); the others follow
+# `node_preference`, also after a preemption. `cpus` = what the slot asks for (one training
+# keeps ~18 loader workers busy).
+#   A  E2a + E2b      B  E2c      C  E3a (gipdeep7)      D  E3b
+hosts:
+  A: {cpus: 56}
+  B: {cpus: 28}
+  C: {cpus: 28}
+  D: {cpus: 28}
+
+paths:
+  eval_base: geodesic_propagation/eval_propagation_debug
+  state_dir: geodesic_propagation/eval_propagation_debug/_plan_run
+  results_dir: report_presentation/experiments_E1_E3_2026-12
+
+ladder:
+  h_min: 0.0465                  # finest trained level of the log ladder (V = 6800)
+  below_range_roles: [fine, cap]
+
+# ── models ────────────────────────────────────────────────────────────────────────────
+# trained_h = range of h that received training examples (V^4 without a floor: levels 1-6).
+models:
+  ours_k4:
+    label: "Ours, V^4 (reference)"
+    train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k4_geo_ring4.yaml
+    checkpoint: checkpoints/sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k4_geo_ring4/best_model.pth
+    trained_h: [0.0465, 0.13]
+  ours_k2:
+    label: "Ours, V^2 (existing)"
+    train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_k2_geo_ring4.yaml
+    checkpoint: checkpoints/sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_k2_geo_ring4/best_model.pth
+    trained_h: [0.0465, 0.36]
+  ours_uniform:
+    label: "Ours, uniform (existing)"
+    train_config: models/configs/sphere/mesh_multilevel_iso_log/combined_sphere_iso_log_mm_80_uniform_geo_ring4.yaml
+    checkpoint: checkpoints/sphere/mesh_multilevel_iso_log/sphere_iso_log_mm_80_uniform_geo_ring4/best_model.pth
+    trained_h: [0.0465, 0.98]
+  haber_hemb_k4:
+    label: "h-embedding, exact V^4 (Haber round)"
+    train_config: models/configs/sphere/mesh_multilevel_iso_log_haber/combined_sphere_iso_log_mm_80_k4_hfmm_hemb_ring4.yaml
+    checkpoint: checkpoints/sphere/mesh_multilevel_iso_log_haber/sphere_iso_log_mm_80_k4_hfmm_hemb_ring4/best_model.pth
+    trained_h: [0.0465, 0.13]
+  haber_corr_k4:
+    label: "u_FMM + h u_C, unbounded (Haber round)"
+    train_config: models/configs/sphere/mesh_multilevel_iso_log_haber/combined_sphere_iso_log_mm_80_k4_hfmm_corr_ring4.yaml
+    checkpoint: checkpoints/sphere/mesh_multilevel_iso_log_haber/sphere_iso_log_mm_80_k4_hfmm_corr_ring4/best_model.pth
+    trained_h: [0.0465, 0.13]
+  e2a:
+    label: "E2(a) V^4 + 1% floor"
+    train_config: models/configs/sphere/mesh_multilevel_iso_log_plan/combined_sphere_iso_log_mm_80_k4f1_hfmm_base_ring4.yaml
+    checkpoint: checkpoints/sphere/mesh_multilevel_iso_log_plan/sphere_iso_log_mm_80_k4f1_hfmm_base_ring4/best_model.pth
+    trained_h: [0.0465, 0.98]
+  e2b:
+    label: "E2(b) V^4 + 1% floor + h-embedding"
+    train_config: models/configs/sphere/mesh_multilevel_iso_log_plan/combined_sphere_iso_log_mm_80_k4f1_hfmm_hemb_ring4.yaml
+    checkpoint: checkpoints/sphere/mesh_multilevel_iso_log_plan/sphere_iso_log_mm_80_k4f1_hfmm_hemb_ring4/best_model.pth
+    trained_h: [0.0465, 0.98]
+  e2c:
+    label: "E2(c) uniform, loss weight h^-4"
+    train_config: models/configs/sphere/mesh_multilevel_iso_log_plan/combined_sphere_iso_log_mm_80_uniform_hfmm_w4_ring4.yaml
+    checkpoint: checkpoints/sphere/mesh_multilevel_iso_log_plan/sphere_iso_log_mm_80_uniform_hfmm_w4_ring4/best_model.pth
+    trained_h: [0.0465, 0.98]
+  e3a:
+    label: "E3(a) u_FMM + h u_C, bounded"
+    train_config: models/configs/sphere/mesh_multilevel_iso_log_plan/combined_sphere_iso_log_mm_80_k4_hfmm_corrb_ring4.yaml
+    checkpoint: checkpoints/sphere/mesh_multilevel_iso_log_plan/sphere_iso_log_mm_80_k4_hfmm_corrb_ring4/best_model.pth
+    trained_h: [0.0465, 0.13]
+  e3b:
+    label: "E3(b) |x - x0| + u_1"
+    train_config: models/configs/sphere/mesh_multilevel_iso_log_plan/combined_sphere_iso_log_mm_80_k4_hfmm_addfac_ring4.yaml
+    checkpoint: checkpoints/sphere/mesh_multilevel_iso_log_plan/sphere_iso_log_mm_80_k4_hfmm_addfac_ring4/best_model.pth
+    trained_h: [0.0465, 0.13]
+
+# ── evaluation sets (held-out spheres only: 80-99) ─────────────────────────────────────
+# role: trained | between | fine | cap.   parallel = concurrent propagations in one fleet.
+eval_sets:
+  trained:  {mesh_root: TrainData/Sphere/mesh_multilevel_iso_log,     levels: "1-16", shapes: "80-99", role: trained, parallel: 8}
+  between:  {mesh_root: TrainData/Sphere/mesh_multilevel_iso_log_mid, levels: "1-8",  shapes: "80-99", role: between, parallel: 8}
+  d13600:   {mesh_root: TrainData/Sphere/mesh_multilevel_iso, levels: "6", shapes: "80-99", role: fine, parallel: 8}   # h = 0.0329
+  fine2:    {mesh_root: TrainData/Sphere/mesh_multilevel_iso, levels: "5", shapes: "80-99", role: fine, parallel: 8}   # h_min/2
+  d54400:   {mesh_root: TrainData/Sphere/mesh_multilevel_iso, levels: "4", shapes: "80-99", role: fine, parallel: 8}   # h = 0.0164
+  fine4:    {mesh_root: TrainData/Sphere/mesh_multilevel_iso, levels: "3", shapes: "80-99", role: fine, parallel: 8}   # h_min/4
+  d217600:  {mesh_root: TrainData/Sphere/mesh_multilevel_iso, levels: "2", shapes: "80-84", role: fine, parallel: 5}   # h = 0.0082
+  fine8:    {mesh_root: TrainData/Sphere/mesh_multilevel_iso, levels: "1", shapes: "80-84", role: fine, parallel: 5}   # h_min/8
+  fine16:   {mesh_root: TrainData/Sphere/mesh_multilevel_iso_fine, levels: "1", shapes: "80-84", role: fine, parallel: 5}  # h_min/16
+  cap16_cut: {mesh_root: TrainData/Sphere/mesh_caps_iso_cut16, levels: "1", shapes: "80-84", role: cap, parallel: 5, read_family: cap16}
+  cap16_gen: {mesh_root: TrainData/Sphere/mesh_caps_iso_gen16, levels: "1", shapes: "80-84", role: cap, parallel: 5, read_family: cap16}
+  cap32_gen: {mesh_root: TrainData/Sphere/mesh_caps_iso_gen32, levels: "1", shapes: "80-84", role: cap, parallel: 5, read_family: cap32}
+
+# ── experiments ───────────────────────────────────────────────────────────────────────
+# item kinds: eval (runs = list of {sets, mode}; mode f32 | f64arith | nofloor | nofloor_f64arith)
+#             train (model) | prepare (outputs must exist; command is informative) | note
+experiments:
+  - id: E1
+    title: "h -> 0 beyond the trained range (evaluation only)"
+    question: "Does the error keep falling for h below the trained range?"
+    items:
+      - id: E1.ladder
+        kind: eval
+        model: ours_k4
+        existing: true
+        runs:
+          - {sets: [trained, between, fine2, fine4, fine8, fine16], mode: f32}
+          - {sets: [fine2, fine4, fine8, fine16], mode: f64arith}
+      - id: E1.mid
+        kind: eval
+        model: ours_k4
+        approved: true
+        host: A
+        gpu_hours: 4
+        runs:
+          - {sets: [d13600, d54400], mode: f32}
+      - id: E1.mid217
+        kind: eval
+        model: ours_k4
+        approved: true
+        host: B
+        gpu_hours: 8
+        runs:
+          - {sets: [d217600], mode: f32}
+      - id: E1.caps_mesh
+        kind: prepare
+        approved: true
+        command: "see scripts/sphere_mesh/iso_log/plan/ (cap generator: GenerateData/sphere_mesh/create_sphere_cap.py)"
+        outputs:
+          - TrainData/Sphere/mesh_caps_iso_cut16/sphere84/level_1_*/cap_info.json
+          - TrainData/Sphere/mesh_caps_iso_gen16/sphere84/level_1_*/cap_info.json
+          - TrainData/Sphere/mesh_caps_iso_gen32/sphere84/level_1_*/cap_info.json
+      - id: E1.caps
+        kind: eval
+        model: ours_k4
+        approved: true
+        host: C
+        gpu_hours: 10
+        depends_on: [E1.caps_mesh]
+        runs:
+          - {sets: [cap16_cut, cap16_gen, cap32_gen], mode: f32}
+
+  - id: E2
+    title: "h-embedding and weighted loss (3 trainings)"
+    question: "Does an h embedding change the accuracy or the order?"
+    items:
+      - id: E2.data
+        kind: prepare
+        approved: true
+        command: "python scripts/sphere_mesh/iso_log/plan/make_floor_rowlists.py && python scripts/sphere_mesh/iso_log/plan/make_loss_weights.py && python scripts/sphere_mesh/iso_log/plan/make_model_configs.py"
+        outputs:
+          - models/configs/sphere/mesh_multilevel_iso_log_plan/combined_sphere_iso_log_mm_80_k4f1_hfmm_base_ring4.yaml
+          - models/configs/sphere/mesh_multilevel_iso_log_plan/combined_sphere_iso_log_mm_80_k4f1_hfmm_hemb_ring4.yaml
+          - models/configs/sphere/mesh_multilevel_iso_log_plan/combined_sphere_iso_log_mm_80_uniform_hfmm_w4_ring4.yaml
+      - {id: E2a.train, kind: train, model: e2a, approved: true, host: A, gpu_hours: 14, depends_on: [E2.data]}
+      - {id: E2b.train, kind: train, model: e2b, approved: true, host: A, gpu_hours: 14, depends_on: [E2.data]}
+      # Fifth training on four GPUs: queued behind E2a on the same host (trainings are CPU-bound).
+      - {id: E2c.train, kind: train, model: e2c, approved: true, host: B, gpu_hours: 14, depends_on: [E2.data]}   # 2026-12-18 22:10: on host C beside E3a (host B was preempted at 21:52)
+      - id: E2a.eval
+        kind: eval
+        model: e2a
+        approved: true
+        host: A
+        gpu_hours: 22
+        depends_on: [E2a.train]
+        runs: &new_model_runs
+          - {sets: [trained, between, d13600, fine2, d54400, fine4], mode: f32}
+          - {sets: [fine2, fine4], mode: f64arith}
+          - {sets: [d217600, fine8], mode: f32}
+      - {id: E2b.eval, kind: eval, model: e2b, approved: true, host: A, gpu_hours: 22, depends_on: [E2b.train], runs: *new_model_runs}
+      - {id: E2c.eval, kind: eval, model: e2c, approved: true, host: B, gpu_hours: 22, depends_on: [E2c.train], runs: *new_model_runs}
+
+  - id: E3
+    title: "Correction instead of the full solution (2 trainings)"
+    question: "Correction or full solution?"
+    items:
+      - id: E3.data
+        kind: prepare
+        approved: true
+        command: "python scripts/sphere_mesh/iso_log/plan/make_model_configs.py  (+ the Euclidean-term preparation, see scripts/sphere_mesh/iso_log/plan/README.md)"
+        outputs:
+          - models/configs/sphere/mesh_multilevel_iso_log_plan/combined_sphere_iso_log_mm_80_k4_hfmm_corrb_ring4.yaml
+          - models/configs/sphere/mesh_multilevel_iso_log_plan/combined_sphere_iso_log_mm_80_k4_hfmm_addfac_ring4.yaml
+      - {id: E3a.train, kind: train, model: e3a, approved: true, host: C, gpu_hours: 14, depends_on: [E3.data]}
+      - {id: E3b.train, kind: train, model: e3b, approved: true, host: D, gpu_hours: 14, depends_on: [E3.data]}   # 2026-12-18 22:15: third training on host A (64 CPUs); host B's request was still pending
+      - id: E3a.eval
+        kind: eval
+        model: e3a
+        approved: true
+        host: C
+        gpu_hours: 30
+        depends_on: [E3a.train]
+        runs: &correction_runs
+          - {sets: [trained, between, d13600, fine2, d54400, fine4], mode: f32}
+          - {sets: [trained, between, fine2, fine4], mode: nofloor}
+          - {sets: [fine2, fine4], mode: f64arith}
+          - {sets: [d217600, fine8], mode: f32}
+      - {id: E3b.eval, kind: eval, model: e3b, approved: true, host: D, gpu_hours: 30, depends_on: [E3b.train], runs: *correction_runs}
+
+  # Decision 11: h_min/16 and the caps only for a new model whose error still falls at h_min/8.
+  # Not approved in advance: look at the h_min/8 result, then set approved: true for that model.
+  - id: E1x
+    title: "New models below h_min/8 (conditional)"
+    question: "Only for a model whose error still falls at h_min/8"
+    items:
+      - {id: E1x.e2a, kind: eval, model: e2a, approved: false, host: A, gpu_hours: 50, depends_on: [E2a.eval], runs: [{sets: [fine16, cap16_gen, cap32_gen], mode: f32}]}
+      - {id: E1x.e2b, kind: eval, model: e2b, approved: false, host: A, gpu_hours: 50, depends_on: [E2b.eval], runs: [{sets: [fine16, cap16_gen, cap32_gen], mode: f32}]}
+      - {id: E1x.e2c, kind: eval, model: e2c, approved: false, host: B, gpu_hours: 50, depends_on: [E2c.eval], runs: [{sets: [fine16, cap16_gen, cap32_gen], mode: f32}]}
+      - {id: E1x.e3a, kind: eval, model: e3a, approved: false, host: C, gpu_hours: 50, depends_on: [E3a.eval], runs: [{sets: [fine16, cap16_gen, cap32_gen], mode: f32}]}
+      - {id: E1x.e3b, kind: eval, model: e3b, approved: false, host: D, gpu_hours: 50, depends_on: [E3b.eval], runs: [{sets: [fine16, cap16_gen, cap32_gen], mode: f32}]}
+
+  # ── stubs: defined when their plan is written (numbers from the .tex) ────────────────
+  - id: E4
+    stub: true
+    title: "Efficiency: parameters x examples grid, seeds, encoding ablations, one graph baseline"
+    question: "How few examples and parameters are enough?"
+    trainings: 27
+    gpu_hours: 223
+    when: "weeks 2-3"
+  - id: E5
+    stub: true
+    title: "Real shapes: TOSCA, FAUST, SMAL; transfer between datasets"
+    question: "Does it hold on real shapes?"
+    trainings: 12
+    gpu_hours: 195
+    when: "weeks 2-4"
+  - id: E6
+    stub: true
+    title: "Level-set positional encoding (one exploratory comparison on a torus)"
+    question: "Does a curvature x h encoding help where the curvature varies?"
+    trainings: 2
+    gpu_hours: 28
+    when: "if time"
+
+# ── not scheduled (user decides) ──────────────────────────────────────────────────────
+not_scheduled:
+  - "E1: Huberman baseline (ring-3 V^4) below the trained range — not selected on 2026-12-17"
+  - "E1: planar-patch test of the one-update error (note B2) — not selected on 2026-12-17"
+  - "E2: h = patch mean edge / shape diameter — on TOSCA, if there is time"
+  - "E3(c): u_poly + h^2 u_C — if time is left"
+  - "Haber handoff: h_min/8 for the h-embedding and unbounded-correction arms"
+  - "Haber handoff: propagation of the float64-weights checkpoint (ft64)"
+  - "Haber handoff: wider-ladder V^4 training (27,200 ... 9,617)"
+
+# ── figures of the collect stage (one curve per model, at most four per figure) ───────
+# The order of `models` fixes the colours: the reference is always first.
+figures:
+  - {name: fig_e2_models, models: [ours_k4, e2a, e2b, haber_hemb_k4]}
+  - {name: fig_e2c_weighted, models: [ours_k4, ours_k2, e2c, ours_uniform]}
+  - {name: fig_e3_models, models: [ours_k4, e3a, e3b, haber_corr_k4]}
